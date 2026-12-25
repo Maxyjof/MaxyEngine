@@ -1,26 +1,32 @@
-# MaxyEngine · Maxy 0.2 三维预览版
+# MaxyEngine · Maxy 0.3
 
-Windows x64，.NET 10，Avalonia + Stride.Graphics / Direct3D 11 + Jolt。打开 Maxy.exe 编辑 Cube Run，按 F5 试玩。独立版运行 CubeRun.exe。详见 [0.2 操作、架构和验证记录](Docs/07-MaxY-0.2.md)。
+用 C# 写游戏，也可以从编辑器里的空场景开始。Windows x64，.NET 10，Vulkan 1.3。这个版本提供三个能编辑、试玩和独立导出的项目，默认打开 Sandbox 展厅。
 
-右键环绕、中键平移、滚轮缩放，W/E/R 编辑变换，Ctrl+S 保存。程序内可以添加预制体和挂载已编译的脚本。游戏里用 WASD 移动，收齐金色晶体后进入传送门。Esc 返回编辑或退出游戏。
+## 第一次运行
 
-## 从源码运行
+解压完整发布包，双击 Maxy.exe。选中珊瑚色圆环，在检查器里把 Spin 的 Speed 改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。
 
-用 .NET 10 SDK 和 Rider 打开 MaxyEngine.slnx。图形宿主选 Maxy.Studio。首次还原需要 NuGet。
+[0.3 操作指南、四阶段验收与已知限制](Docs/08-Maxy-0.3.md) · [Vulkan 实测](Docs/Vulkan.md) · [依赖说明](Docs/Dependencies.md) · [历史设计](Docs/README.md)
+
+## 从源码开始
+
+在 PowerShell 7 使用 .NET 10 SDK，也可用 Rider 打开 MaxyEngine.slnx。首次还原需要 NuGet。
 
 ```powershell
 dotnet build MaxyEngine.slnx -c Release
-dotnet run --project src/Maxy.Studio -c Release
-dotnet run --project src/Maxy.Studio -c Release -- --game
-dotnet run --project tests/Maxy.Checks -c Release
 dotnet run --project samples/FirstGame -c Release
+dotnet run --project tests/Maxy.Core.Checks -c Release
+dotnet run --project tests/Maxy.Playback.Checks -c Release
+dotnet run --project tests/Maxy.Checks -c Release
 ./Publish.ps1
+./artifacts/Maxy-0.3/Maxy.exe
 ```
 
-Publish.ps1 生成 artifacts/Maxy-时间戳，已存在时请传 -Destination 指定新目录。源码运行时编辑的是 bin 中的场景副本。要更新默认关卡，请把确认后的副本保存回 samples/CubeRun/Main.scene。
+发布脚本会编译模块、空项目 SDK 和两个自包含宿主。重复发布请加 -Destination 指定新目录。单独调试宿主可使用下面的命令。游戏源目录的 bin 是 MSBuild 工作目录，编辑器需要发布后含 Bin/模块名.dll 的项目目录。
 
-## 阅读顺序
+```powershell
+dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3/Projects/Sandbox
+dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3/Projects/PhysicsPlayground
+```
 
-从 [FirstGame 组件](samples/FirstGame/Player.cs) 和 [宿主](samples/FirstGame/Program.cs) 入门。再读 [Cube Run](samples/CubeRun/Run.cs)、[Jolt 适配层](src/Maxy.Physics3D.Jolt/BoardPhysics.cs) 与 [编辑器](src/Maxy.Studio/Studio.cs)。设计历史与后续工作见 [Docs](Docs/README.md)。
-
-Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖各自遵循 [相应许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。
+编辑器内新建与导出依赖发布包内 Templates 和 Player。Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖遵循[各自许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。

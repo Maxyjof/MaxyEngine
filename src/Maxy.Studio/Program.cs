@@ -2,22 +2,34 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
-using CubeRun;
+using Maxy.Runtime;
 
 namespace Maxy.Studio;
 
 sealed class Program : Application
 {
     public static readonly string Root = AppContext.BaseDirectory;
-    public static readonly string FilePath = Path.Combine(Root, "Main.scene");
-    public static bool Standalone => File.Exists(Path.Combine(Root, "player.mode")) || Args.Contains("--game");
+
+
     public static string[] Args = [];
+    public static Queue<string> VerifyQueue = new();
     [STAThread]
     public static int Main(string[] args)
     {
         Args = args;
         try
         {
+            if (args is ["--new", var folder])
+            {
+                ProjectFiles.Create(Root, Path.GetFullPath(folder));
+                return 0;
+            }
+            if (args is ["--export", var path])
+            {
+                using var project = GameProject.Open(path);
+                ProjectFiles.Export(project, project.Scene, Root);
+                return 0;
+            }
             return AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception e)
@@ -34,25 +46,21 @@ sealed class Program : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime life)
-            life.MainWindow = new Studio(Scene.Load(FilePath));
+        {
+            int index = Array.IndexOf(Args, "--project");
+            string manifest = index >= 0 ? Args[index + 1] : Projects().FirstOrDefault() ?? throw new FileNotFoundException("先执行 Publish.ps1 或传入 --project Game.maxy");
+            if (Args.Contains("--verify-all"))
+            {
+                VerifyQueue = new Queue<string>(Projects().Where(p => !string.Equals(p, manifest, StringComparison.OrdinalIgnoreCase)));
+                Args = [.. Args, "--verify"];
+            }
+            life.MainWindow = new Studio(GameProject.Open(manifest));
+        }
         base.OnFrameworkInitializationCompleted();
     }
-
-    // Only ship files listed by the publisher. Never include user files, saves or previous builds.
-    public static string Export(Scene scene)
+    public static IEnumerable<string> Projects()
     {
-        scene.Validate();
-        var manifest = Path.Combine(Root, "runtime.txt");
-        if (!File.Exists(manifest)) throw new IOException("请先运行 Publish.ps1 生成可打包版本");
-        string folder = Path.Combine(Root, "Builds", "CubeRun-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
-        Directory.CreateDirectory(folder);
-        foreach (string name in File.ReadLines(manifest))
-        {
-            if (Path.GetFileName(name) != name || name is "" or "." or "..") throw new InvalidDataException(name);
-            File.Copy(Path.Combine(Root, name), Path.Combine(folder, name == "Maxy.exe" ? "CubeRun.exe" : name));
-        }
-        scene.Save(Path.Combine(folder, "Main.scene"));
-        File.WriteAllText(Path.Combine(folder, "player.mode"), "Cube Run");
-        return folder;
+        var root = Path.Combine(Root, "Projects");
+        return Directory.Exists(root) ? Directory.GetDirectories(root).OrderByDescending(d => File.Exists(Path.Combine(d, "Startup.project"))).ThenBy(d => d).Select(d => Path.Combine(d, "Game.maxy")).Where(File.Exists) : [];
     }
 }

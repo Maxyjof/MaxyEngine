@@ -1,0 +1,211 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using System.Runtime.InteropServices;
+using Maxy.Runtime;
+using System.Diagnostics;
+using System.Numerics;
+using System.Text.Json;
+
+namespace Maxy.Player;
+
+sealed class GameWindow : Window
+{
+    private const double FixedStep = 1d / 60;
+    private const int WarmupFrames = 10;
+    private const int SampleFrames = 90;
+    private readonly GameProject project;
+    private readonly string? verifyDirectory;
+    private readonly GameSurface surface = new();
+    private readonly TextBlock hud = Label(16), hint = Label(13), message = Label(22);
+    private readonly Border popup;
+    private readonly HashSet<Key> keys = [];
+    private readonly PeriodicTimer timer = new(TimeSpan.FromMilliseconds(16));
+    private bool preciseTimer, closed;
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint milliseconds);
+    [DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint milliseconds);
+    private readonly Stopwatch clock = new();
+    private readonly List<double> rendering = new(SampleFrames), intervals = new(SampleFrames);
+    private IPlaySession play;
+    private double lastTick, accumulator;
+    private int steps, rendered, inputSteps;
+    private bool paused;
+    private Size drawnSize;
+
+    public GameWindow(GameProject game, string? verifyDirectory)
+    {
+        project = game;
+        this.verifyDirectory = verifyDirectory;
+        Title = game.Name;
+        Width = 1280;
+        Height = 800;
+        MinWidth = 640;
+        MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Brush.Parse("#131B2B");
+        play = Playback.Start(game.Module, game.Scene);
+        popup = Overlay(message, VerticalAlignment.Center);
+        popup.IsVisible = false;
+        Content = new Grid
+        {
+            Children = { surface, Overlay(hud, VerticalAlignment.Top), Overlay(hint, VerticalAlignment.Bottom), popup }
+        };
+        KeyDown += (_, e) =>
+        {
+            if (!keys.Add(e.Key)) return;
+            switch (e.Key)
+            {
+                case Key.Space when play.Result == null: SetPaused(!paused); break;
+                case Key.Escape: Close(); break;
+                case Key.R: Restart(); break;
+                case Key.F11:
+                    WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+                    break;
+            }
+        };
+        KeyUp += (_, e) => keys.Remove(e.Key);
+        Deactivated += (_, _) =>
+        {
+            keys.Clear();
+            if (verifyDirectory == null && play.Result == null) SetPaused(true);
+        };
+        Opened += async (_, _) =>
+        {
+            // A periodic source avoids adding frame execution time to the next deadline.
+            preciseTimer = timeBeginPeriod(1) == 0;
+            clock.Start();
+            while (await timer.WaitForNextTickAsync() && !closed) Tick();
+        };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            timer.Dispose();
+            if (preciseTimer) timeEndPeriod(1);
+            play.Dispose();
+            surface.Dispose();
+        };
+    }
+
+    private static TextBlock Label(int size) => new()
+    {
+        FontFamily = new FontFamily("Microsoft YaHei UI"),
+        FontSize = size,
+        Foreground = Brushes.White,
+        FontWeight = size >= 16 ? FontWeight.Bold : FontWeight.Normal,
+        TextWrapping = TextWrapping.Wrap,
+        TextAlignment = TextAlignment.Center
+    };
+
+    private static Border Overlay(TextBlock text, VerticalAlignment alignment) => new()
+    {
+        Child = text,
+        Background = Brush.Parse("#EB182236"),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = alignment,
+        Margin = new Thickness(18),
+        Padding = new Thickness(19, 11),
+        CornerRadius = new CornerRadius(8),
+        IsHitTestVisible = false
+    };
+
+    private void SetPaused(bool value)
+    {
+        paused = value;
+        lastTick = clock.Elapsed.TotalSeconds;
+        accumulator = 0;
+        UpdateLabels();
+    }
+
+    private void Restart()
+    {
+        play.Dispose();
+        play = Playback.Start(project.Module, project.Scene);
+        steps = 0;
+        SetPaused(false);
+        drawnSize = default;
+    }
+
+    private void UpdateLabels()
+    {
+        hud.Text = play.Hud;
+        hint.Text = $"{play.Hint}     空格 暂停     R 重开     F11 全屏     Esc 退出";
+        popup.IsVisible = paused || play.Result != null;
+        if (popup.IsVisible) message.Text = play.Result is { } result ? $"{result}    /    R 再来一局" : "已暂停    /    空格继续";
+    }
+
+    private Vector2 Input()
+    {
+        if (verifyDirectory != null) return steps < 72 ? -Vector2.UnitY : Vector2.UnitY;
+        int Down(Key a, Key b) => keys.Contains(a) || keys.Contains(b) ? 1 : 0;
+        return new(Down(Key.D, Key.Right) - Down(Key.A, Key.Left), Down(Key.S, Key.Down) - Down(Key.W, Key.Up));
+    }
+
+    private void Tick()
+    {
+        var now = clock.Elapsed.TotalSeconds;
+        var interval = now - lastTick;
+        lastTick = now;
+        bool active = !paused && play.Result == null;
+        if (!active && drawnSize == surface.Bounds.Size && verifyDirectory == null) return;
+        if (active)
+        {
+            accumulator += Math.Min(.1, interval);
+            while (accumulator >= FixedStep && play.Result == null)
+            {
+                var input = Input();
+                play.Step(input);
+                if (input != Vector2.Zero) inputSteps++;
+                accumulator -= FixedStep;
+                steps++;
+            }
+        }
+        UpdateLabels();
+        var start = Stopwatch.GetTimestamp();
+        if (!surface.Present(project, play, (float)(steps * FixedStep))) return;
+        drawnSize = surface.Bounds.Size;
+        if (verifyDirectory == null || ++rendered <= WarmupFrames) return;
+        rendering.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        intervals.Add(interval * 1000);
+        if (rendering.Count == SampleFrames) FinishVerification(verifyDirectory);
+    }
+
+    private static object Stats(List<double> samples)
+    {
+        var ordered = samples.Order().ToArray();
+        return new
+        {
+            meanMs = Math.Round(samples.Average(), 3),
+            p95Ms = Math.Round(ordered[(int)Math.Ceiling(samples.Count * .95) - 1], 3)
+        };
+    }
+
+    private void FinishVerification(string directory)
+    {
+        if (inputSteps == 0) throw new InvalidOperationException("No player input reached the simulation.");
+        using var screenshot = new RenderTargetBitmap(new((int)Bounds.Width, (int)Bounds.Height));
+        screenshot.Render(this);
+        screenshot.Save(Path.Combine(directory, "game.png"), new PngBitmapEncoderOptions());
+        var report = new
+        {
+            project.Name,
+            surface.Adapter,
+            target = surface.TargetSize.ToString(),
+            samples = rendering.Count,
+            warmup = WarmupFrames,
+            steps,
+            inputSteps,
+            meshVulkanAndReadback = Stats(rendering),
+            timerInterval = Stats(intervals),
+            sampling = "Wall clock on UI thread. Render includes mesh generation, Vulkan draw and bitmap readback. Timer cadence includes the 16 ms scheduling target. Neither number measures monitor FPS."
+        };
+        File.WriteAllText(Path.Combine(directory, "performance.json"),
+            JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        Close();
+    }
+}

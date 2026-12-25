@@ -1,26 +1,80 @@
-param([string]$Destination = "artifacts/Maxy-$(Get-Date -Format yyyyMMdd-HHmmss)")
+param(
+    [string]$Destination = 'artifacts/Maxy-0.3',
+    [switch]$ProjectsOnly
+)
+
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    if (Test-Path $Destination) { throw "请选择新目录，避免覆盖已有场景和构建产物。" }
-    dotnet publish src/Maxy.Studio -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $Destination
-    if ($LASTEXITCODE) { throw 'Publish failed' }
-    foreach ($symbol in 'libHarfBuzzSharp.pdb','libSkiaSharp.pdb') {
-        $path = Join-Path $Destination $symbol
-        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+    if (Test-Path -LiteralPath $Destination) {
+        throw "Destination already exists. Choose a new -Destination to keep previous builds and scenes intact."
     }
-    Copy-Item LICENSE,THIRD-PARTY.txt -Destination $Destination
-    $assets = Get-Content src/Maxy.Studio/obj/project.assets.json -Raw | ConvertFrom-Json
+    $Destination = [IO.Path]::GetFullPath($Destination, $PSScriptRoot)
+    $scratch = Join-Path $PSScriptRoot ('work/publish-' + [Guid]::NewGuid().ToString('N'))
+
+    function Publish-MaxyModule([string]$Name) {
+        $source = Join-Path $PSScriptRoot "samples/$Name"
+        $output = Join-Path $scratch $Name
+        $project = Join-Path $Destination "Projects/$Name"
+        $manifest = Get-Content -LiteralPath "$source/Game.maxy" -Raw | ConvertFrom-Json
+        if ($manifest.Module -ne $Name -or $manifest.Scene -ne 'Main.scene') {
+            throw "Project manifest does not match $Name"
+        }
+        dotnet publish "$source/$Name.csproj" -c Release -r win-x64 --self-contained false -p:DebugType=None -o $output
+        if ($LASTEXITCODE) { throw "Failed to build $Name" }
+        New-Item "$project/Bin" -ItemType Directory -Force | Out-Null
+        Copy-Item -LiteralPath "$source/Game.maxy","$source/Main.scene" -Destination $project
+        # Share contracts, Vulkan and .NET with the host. Only plugin-private libraries belong here.
+        $libraries = @("$Name.dll")
+        if ($Name -eq 'CubeRun') { $libraries += 'Maxy.Physics3D.Jolt.dll' }
+        if ($Name -in 'CubeRun','PhysicsPlayground') { $libraries += 'JoltPhysicsSharp.dll','joltc.dll' }
+        foreach ($library in $libraries) {
+            Copy-Item -LiteralPath "$output/$library" -Destination "$project/Bin"
+        }
+    }
+
+    function Publish-MaxyHost([string]$Name, [string]$ExeName, [string]$Target) {
+        $output = Join-Path $scratch $Name
+        dotnet publish "src/$Name/$Name.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $output
+        if ($LASTEXITCODE) { throw "Failed to publish $Name" }
+        New-Item $Target -ItemType Directory -Force | Out-Null
+        Copy-Item -LiteralPath "$output/$ExeName.exe" -Destination $Target
+    }
+
+    foreach ($name in 'CubeRun','Sandbox','PhysicsPlayground') { Publish-MaxyModule $name }
+    New-Item "$Destination/Projects/Sandbox/Startup.project" -ItemType File | Out-Null
+    $template = Join-Path $Destination 'Templates/Sandbox'
+    New-Item "$template/Bin" -ItemType Directory -Force | Out-Null
+    Copy-Item -LiteralPath "$Destination/Projects/Sandbox/Bin/Sandbox.dll" -Destination "$template/Bin"
+    Copy-Item -LiteralPath "$Destination/Projects/Sandbox/Game.maxy" -Destination $template
+    Copy-Item -LiteralPath 'samples/Sandbox/Empty.scene' -Destination "$template/Main.scene"
+    New-Item "$template/Code/SDK" -ItemType Directory -Force | Out-Null
+    Copy-Item -LiteralPath 'samples/Sandbox/GameModule.cs' -Destination "$template/Code"
+    Copy-Item -LiteralPath 'Templates/Game.csproj.template' -Destination "$template/Code/Game.csproj"
+    Copy-Item -Path "$scratch/Sandbox/Maxy.*.dll" -Destination "$template/Code/SDK"
+    Copy-Item -LiteralPath 'Templates/Sway.cs.template' -Destination "$template/Code/Sway.cs"
+    dotnet build "$template/Code/Game.csproj" -c Release -p:BaseIntermediateOutputPath="$scratch/template-obj/" -p:OutputPath="$scratch/template-bin/"
+    if ($LASTEXITCODE) { throw "Failed to compile starter code" }
+    if ($ProjectsOnly) {
+        Write-Host "Maxy projects: $Destination/Projects"
+        return
+    }
+
+    Publish-MaxyHost 'Maxy.Player' 'Maxy.Player' "$Destination/Player"
+    Publish-MaxyHost 'Maxy.Studio' 'Maxy' $Destination
+    Copy-Item -LiteralPath 'LICENSE','THIRD-PARTY.txt' -Destination $Destination
+    $assets = Get-Content 'src/Maxy.Studio/obj/project.assets.json' -Raw | ConvertFrom-Json
     $pack = $assets.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'Microsoft.NETCore.App.Runtime.win-x64/*' } | Select-Object -First 1
-    $cache = $assets.packageFolders.PSObject.Properties.Name | Select-Object -First 1
     if (!$pack) {
         $version = $assets.project.frameworks.'net10.0'.downloadDependencies | Where-Object name -eq 'Microsoft.NETCore.App.Runtime.win-x64'
         $pack = 'Microsoft.NETCore.App.Runtime.win-x64/' + ($version.version.Trim('[',']').Split(',')[0])
     }
-    $runtime=Join-Path $cache $pack
-    Copy-Item "$runtime/LICENSE.TXT" "$Destination/DotNet-LICENSE.txt"
-    Copy-Item "$runtime/THIRD-PARTY-NOTICES.TXT" "$Destination/DotNet-NOTICES.txt"
-    Get-ChildItem -LiteralPath $Destination -File | Where-Object Name -ne 'Main.scene' |
-        Select-Object -ExpandProperty Name | Set-Content "$Destination/runtime.txt" -Encoding utf8
+    $runtime = $assets.packageFolders.PSObject.Properties.Name | ForEach-Object { Join-Path $_ $pack } |
+        Where-Object { Test-Path -LiteralPath "$_/LICENSE.TXT" } | Select-Object -First 1
+    if (!$runtime) { throw 'Unable to locate .NET runtime license' }
+    Copy-Item -LiteralPath "$runtime/LICENSE.TXT" -Destination "$Destination/DotNet-LICENSE.txt"
+    Copy-Item -LiteralPath "$runtime/THIRD-PARTY-NOTICES.TXT" -Destination "$Destination/DotNet-NOTICES.txt"
     Write-Host "Maxy editor: $Destination/Maxy.exe"
-} finally { Pop-Location }
+} finally {
+    Pop-Location
+}

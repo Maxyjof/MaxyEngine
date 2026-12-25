@@ -1,50 +1,45 @@
-using System.Numerics;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using Maxy.Runtime;
 
 namespace CubeRun;
 
-public record Item(string Name, string Kind, float X, float Z, float Y = 0, float Yaw = 0, float Scale = 1, string Script = "")
+// Rules specific to the island and its XZ movement plane. Other modules are not subject to them.
+internal static class CubeRules
 {
-    [JsonIgnore] public Vector2 Position => new(X, Z);
-}
+    public static bool Decoration(Node n) => n.Kind is "Pine" or "Rock" or "Cube";
 
-public record Scene(float Speed, Item[] Items)
-{
-    [JsonIgnore] public int Total => Items.Count(i => i.Kind == "Gem");
-    public static Scene Load(string file)
+    public static void Validate(Document scene)
     {
-        var scene = JsonSerializer.Deserialize<Scene>(File.ReadAllText(file))
-            ?? throw new InvalidDataException("Empty scene");
         scene.Validate();
-        return scene;
-    }
+        if (!float.IsFinite(scene.Speed) || scene.Speed is < 1 or > 12 ||
+            scene.Items is not { Length: >= 3 and <= 64 } ||
+            scene.Items.Any(i => i == null || string.IsNullOrWhiteSpace(i.Name)) ||
+            scene.Items.Count(i => i.Kind == "Player") != 1 ||
+            scene.Items.Count(i => i.Kind == "Goal") != 1 ||
+            !scene.Items.Any(i => i.Kind == "Gem"))
+            throw new InvalidDataException("Cube Run 需包含一名玩家、一个传送门和至少一枚晶体，玩家速度范围为 1 到 12。");
 
-    public void Validate()
-    {
-        if (Speed is < 1 or > 12 || Items is not { Length: >= 3 and <= 64 } ||
-            Items.Any(i => i == null || string.IsNullOrWhiteSpace(i.Name) || Math.Abs(i.X) > 6.4 || Math.Abs(i.Z) > 4.4 || !float.IsFinite(i.Yaw) || i.Scale is < .5f or > 2 || i.Y is < 0 or > 4 ||
-            i.Kind is not ("Player" or "Wall" or "Gem" or "Goal" or "Pine" or "Rock" or "Cube") ||
-            i.Script == null || (i.Script != "" && (!ScriptCatalog.Contains(i.Script) || i.Kind is "Player" or "Wall" or "Goal")) ||
-            (i.Y != 0 && i.Kind is "Player" or "Wall" or "Goal" or "Gem") || (i.Kind == "Player" && i.Scale != 1)) ||
-            Items.Select(i => i.Name).Distinct().Count() != Items.Length ||
-            Items.Count(i => i.Kind == "Player") != 1 || Total < 1 ||
-            Items.Count(i => i.Kind == "Goal") != 1)
-            throw new InvalidDataException("Cube Run 场景格式错误");
-        foreach (var a in Items)
-            foreach (var b in Items)
+        foreach (var item in scene.Items)
+        {
+            if (!Decoration(item) && item.Kind is not ("Gem" or "Player" or "Goal" or "Wall"))
+                throw new InvalidDataException($"不支持的预制体 {item.Kind}");
+            if (!Decoration(item) && (item.Parent != null || item.Y != 0 || item.Pitch != 0 || item.Roll != 0 ||
+                item.ScaleY != 1 || item.ScaleZ != 1 || (item.Kind == "Player" && item.Scale != 1) ||
+                item.Scale is < .5f or > 2 || Math.Abs(item.X) > 6.4f || Math.Abs(item.Z) > 4.4f))
+                throw new InvalidDataException($"{item.Name} 需落在平台内，不可倾斜、设父级或非等比缩放。");
+            if (item.Script == null || (item.Script != "" &&
+                (!ScriptCatalog.Contains(item.Script) || item.Kind is "Player" or "Wall" or "Goal")))
+                throw new InvalidDataException($"{item.Name} 无法挂载脚本 {item.Script}");
+        }
+
+        var gameplay = scene.Items.Where(n => !Decoration(n)).ToArray();
+        for (var i = 0; i < gameplay.Length; i++)
+            for (var j = i + 1; j < gameplay.Length; j++)
             {
-                if (a.Kind is "Pine" or "Rock" or "Cube" || b.Kind is "Pine" or "Rock" or "Cube") continue;
-                var d = Vector2.Abs(a.Position - b.Position);
-                if (a != b && Math.Max(d.X, d.Y) < .575f * (a.Scale + b.Scale))
+                var a = gameplay[i];
+                var b = gameplay[j];
+                var delta = a.Position - b.Position;
+                if (Math.Max(Math.Abs(delta.X), Math.Abs(delta.Y)) < .575f * (a.Scale + b.Scale))
                     throw new InvalidDataException($"{a.Name} 和 {b.Name} 太近，请移开");
             }
-    }
-
-    public void Save(string file)
-    {
-        Validate();
-        File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(file + ".tmp", file, true);
     }
 }

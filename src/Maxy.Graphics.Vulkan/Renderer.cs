@@ -1,0 +1,350 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Silk.NET.Vulkan;
+using Buffer = Silk.NET.Vulkan.Buffer;
+
+
+namespace Maxy.Rendering;
+
+public readonly record struct Vertex(Vector3 Position, Vector3 Color);
+
+/// <summary>One Vulkan 1.3 offscreen renderer. Calls and disposal must be serialized on the owner thread.</summary>
+public sealed unsafe partial class Renderer : IDisposable
+{
+    private const int ShadowSize = 1536;
+    private const Format Bgra = Format.B8G8R8A8Unorm;
+    private const Format Depth = Format.D32Sfloat;
+    private readonly Vk vk = Vk.GetApi();
+    private Instance instance;
+    private PhysicalDevice gpu;
+    private Device device;
+    private Queue queue;
+    private CommandPool pool;
+    private CommandBuffer cmd;
+    private Fence fence;
+    private PhysicalDeviceMemoryProperties heaps;
+    private PipelineLayout layout;
+    private Pipeline worldPipeline, lightPipeline;
+    private DescriptorSetLayout setLayout;
+    private DescriptorPool descriptors;
+    private DescriptorSet set;
+    private Sampler sampler;
+    private HostBuffer vertices, uniforms, output;
+    private Texture lightMap, color, depth;
+    private int width, height;
+    private bool disposed;
+    public string Adapter { get; private set; } = "";
+    private static readonly Matrix4x4 Light =
+        Matrix4x4.CreateLookAt(new(-12, 20, -7.6f), default, Vector3.UnitY)
+        * Matrix4x4.CreateOrthographic(24, 24, .1f, 60);
+
+    private struct HostBuffer
+    {
+        public Buffer Handle;
+        public DeviceMemory Memory;
+        public void* Address;
+        public ulong Size;
+    }
+
+    private struct Texture
+    {
+        public Image Image;
+        public DeviceMemory Memory;
+        public ImageView View;
+        public ImageSubresourceRange Range;
+    }
+
+    private static void Check(Result result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? operation = null)
+    {
+        if (result != Result.Success) throw new InvalidOperationException($"{operation}: {result}");
+    }
+
+    public Renderer()
+    {
+        try
+        {
+            ApplicationInfo app = new() { SType = StructureType.ApplicationInfo, ApiVersion = Vk.Version13 };
+            InstanceCreateInfo create = new() { SType = StructureType.InstanceCreateInfo, PApplicationInfo = &app };
+            Check(vk.CreateInstance(in create, null, out instance));
+            vk.CurrentInstance = instance;
+            uint family = 0;
+            int best = -1;
+            foreach (var candidate in vk.GetPhysicalDevices(instance))
+            {
+                vk.GetPhysicalDeviceProperties(candidate, out var properties);
+                if (properties.ApiVersion < Vk.Version13) continue;
+                PhysicalDeviceVulkan13Features f13 = new() { SType = StructureType.PhysicalDeviceVulkan13Features };
+                PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &f13 };
+                vk.GetPhysicalDeviceFeatures2(candidate, &features);
+                if (!f13.DynamicRendering) continue;
+                vk.GetPhysicalDeviceFormatProperties(candidate, Depth, out var formats);
+                const FormatFeatureFlags need = FormatFeatureFlags.DepthStencilAttachmentBit | FormatFeatureFlags.SampledImageBit;
+                if ((formats.OptimalTilingFeatures & need) != need) continue;
+                uint total;
+                vk.GetPhysicalDeviceQueueFamilyProperties(candidate, &total, null);
+                var families = new QueueFamilyProperties[total];
+                fixed (QueueFamilyProperties* ptr = families) vk.GetPhysicalDeviceQueueFamilyProperties(candidate, &total, ptr);
+                var score = properties.DeviceType switch
+                {
+                    PhysicalDeviceType.DiscreteGpu => 3,
+                    PhysicalDeviceType.IntegratedGpu => 2,
+                    _ => 1
+                };
+                for (int i = 0; i < families.Length; i++)
+                {
+                    if (score <= best || (families[i].QueueFlags & QueueFlags.GraphicsBit) == 0) continue;
+                    best = score;
+                    gpu = candidate;
+                    Adapter = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
+                    family = (uint)i;
+                }
+            }
+            if (best < 0) throw new NotSupportedException("Maxy needs Vulkan 1.3 with dynamic rendering and sampled D32 depth.");
+            vk.GetPhysicalDeviceMemoryProperties(gpu, out heaps);
+            float priority = 1;
+            DeviceQueueCreateInfo q = new() { SType = StructureType.DeviceQueueCreateInfo, QueueCount = 1, QueueFamilyIndex = family, PQueuePriorities = &priority };
+            PhysicalDeviceVulkan13Features required = new() { SType = StructureType.PhysicalDeviceVulkan13Features, DynamicRendering = true };
+            DeviceCreateInfo dc = new() { SType = StructureType.DeviceCreateInfo, PNext = &required, PQueueCreateInfos = &q, QueueCreateInfoCount = 1 };
+            Check(vk.CreateDevice(gpu, in dc, null, out device));
+            vk.CurrentDevice = device;
+            vk.GetDeviceQueue(device, family, 0, out queue);
+            CommandPoolCreateInfo pc = new() { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = family, Flags = CommandPoolCreateFlags.TransientBit };
+            Check(vk.CreateCommandPool(device, in pc, null, out pool));
+            CommandBufferAllocateInfo ac = new() { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, CommandBufferCount = 1, Level = CommandBufferLevel.Primary };
+            Check(vk.AllocateCommandBuffers(device, in ac, out cmd));
+            FenceCreateInfo fc = new() { SType = StructureType.FenceCreateInfo };
+            Check(vk.CreateFence(device, in fc, null, out fence));
+            uniforms = NewBuffer(144, BufferUsageFlags.UniformBufferBit);
+            lightMap = NewTexture(ShadowSize, ShadowSize, true, true);
+            SetupBindings();
+            worldPipeline = NewPipeline(false);
+            lightPipeline = NewPipeline(true);
+        }
+        catch { Dispose(); throw; }
+    }
+
+    private DeviceMemory Allocate(MemoryRequirements req, MemoryPropertyFlags flags)
+    {
+        for (uint i = 0; i < heaps.MemoryTypeCount; i++)
+        {
+            if ((req.MemoryTypeBits & (1u << (int)i)) == 0 || (heaps.MemoryTypes[(int)i].PropertyFlags & flags) != flags) continue;
+            MemoryAllocateInfo ai = new() { SType = StructureType.MemoryAllocateInfo, AllocationSize = req.Size, MemoryTypeIndex = i };
+            Check(vk.AllocateMemory(device, in ai, null, out var memory));
+            return memory;
+        }
+        throw new NotSupportedException("No memory type for " + flags);
+    }
+
+    private HostBuffer NewBuffer(ulong bytes, BufferUsageFlags usage)
+    {
+        HostBuffer b = new() { Size = bytes };
+        try
+        {
+            BufferCreateInfo ci = new() { SType = StructureType.BufferCreateInfo, Size = bytes, Usage = usage };
+            Check(vk.CreateBuffer(device, in ci, null, out b.Handle));
+            vk.GetBufferMemoryRequirements(device, b.Handle, out var req);
+            const MemoryPropertyFlags mapped = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
+            var preferred = mapped | (usage == BufferUsageFlags.TransferDstBit ? MemoryPropertyFlags.HostCachedBit : 0);
+            try { b.Memory = Allocate(req, preferred); }
+            catch (NotSupportedException) when (preferred != mapped) { b.Memory = Allocate(req, mapped); }
+            Check(vk.BindBufferMemory(device, b.Handle, b.Memory, 0));
+            Check(vk.MapMemory(device, b.Memory, 0, bytes, 0, &b.Address));
+            return b;
+        }
+        catch { Release(ref b); throw; }
+    }
+
+    private Texture NewTexture(uint w, uint h, bool z, bool sampled = false)
+    {
+        Texture t = new();
+        try
+        {
+            ImageCreateInfo ci = new()
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Extent = new(w, h, 1),
+                Format = z ? Depth : Bgra,
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Usage = (z ? ImageUsageFlags.DepthStencilAttachmentBit : ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferSrcBit) |
+                      (sampled ? ImageUsageFlags.SampledBit : 0)
+            };
+            Check(vk.CreateImage(device, in ci, null, out t.Image));
+            vk.GetImageMemoryRequirements(device, t.Image, out var req);
+            t.Memory = Allocate(req, MemoryPropertyFlags.DeviceLocalBit);
+            Check(vk.BindImageMemory(device, t.Image, t.Memory, 0));
+            t.Range = new(z ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            ImageViewCreateInfo vi = new()
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = t.Image,
+                Format = ci.Format,
+                ViewType = ImageViewType.Type2D,
+                SubresourceRange = t.Range
+            };
+            Check(vk.CreateImageView(device, in vi, null, out t.View));
+            return t;
+        }
+        catch { Release(ref t); throw; }
+    }
+
+    private void Release(ref HostBuffer b)
+    {
+        if (b.Address != null) vk.UnmapMemory(device, b.Memory);
+        vk.DestroyBuffer(device, b.Handle, null);
+        vk.FreeMemory(device, b.Memory, null);
+        b = default;
+    }
+    private void Release(ref Texture t)
+    {
+        vk.DestroyImageView(device, t.View, null);
+        vk.DestroyImage(device, t.Image, null);
+        vk.FreeMemory(device, t.Memory, null);
+        t = default;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (device.Handle != 0)
+        {
+            vk.DeviceWaitIdle(device);
+            vk.DestroyCommandPool(device, pool, null);
+            vk.DestroyFence(device, fence, null);
+            vk.DestroyPipeline(device, worldPipeline, null);
+            vk.DestroyPipeline(device, lightPipeline, null);
+            vk.DestroyPipelineLayout(device, layout, null);
+            vk.DestroyDescriptorPool(device, descriptors, null);
+            vk.DestroyDescriptorSetLayout(device, setLayout, null);
+            vk.DestroySampler(device, sampler, null);
+            Release(ref vertices); Release(ref uniforms); Release(ref output);
+            Release(ref color); Release(ref depth); Release(ref lightMap);
+            vk.DestroyDevice(device, null);
+        }
+        if (instance.Handle != 0) vk.DestroyInstance(instance, null);
+        vk.Dispose();
+    }
+    private void Barrier(Texture texture, ImageLayout before, ImageLayout after,
+        PipelineStageFlags src, PipelineStageFlags dst, AccessFlags writes, AccessFlags reads)
+    {
+        ImageMemoryBarrier barrier = new()
+        {
+            SType = StructureType.ImageMemoryBarrier,
+            Image = texture.Image,
+            OldLayout = before,
+            NewLayout = after,
+            SubresourceRange = texture.Range,
+            SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+            SrcAccessMask = writes,
+            DstAccessMask = reads
+        };
+        vk.CmdPipelineBarrier(cmd, src, dst, 0, 0, null, 0, null, 1, &barrier);
+    }
+
+    private void Pass(bool shadow, uint count, bool preview)
+    {
+        var w = shadow ? ShadowSize : width;
+        var h = shadow ? ShadowSize : height;
+        var region = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)w, (uint)h));
+        var viewport = new Viewport(0, h, w, -h, 0, 1);
+        RenderingAttachmentInfo z = new()
+        {
+            SType = StructureType.RenderingAttachmentInfo,
+            ImageView = shadow ? lightMap.View : depth.View,
+            ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+            LoadOp = AttachmentLoadOp.Clear,
+            StoreOp = shadow ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
+            ClearValue = new() { DepthStencil = new(1, 0) }
+        };
+        RenderingAttachmentInfo rgb = new()
+        {
+            SType = StructureType.RenderingAttachmentInfo,
+            ImageView = color.View,
+            ImageLayout = ImageLayout.ColorAttachmentOptimal,
+            LoadOp = AttachmentLoadOp.Clear,
+            StoreOp = AttachmentStoreOp.Store,
+            ClearValue = new() { Color = preview ? new(.155f, .17f, .21f, 1f) : new(.70f, .82f, .91f, 1f) }
+        };
+        RenderingInfo info = new()
+        {
+            SType = StructureType.RenderingInfo,
+            LayerCount = 1,
+            RenderArea = region,
+            ColorAttachmentCount = shadow ? 0u : 1u,
+            PColorAttachments = &rgb,
+            PDepthAttachment = &z
+        };
+        vk.CmdBeginRendering(cmd, in info);
+        vk.CmdSetViewport(cmd, 0, 1, in viewport);
+        vk.CmdSetScissor(cmd, 0, 1, in region);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : worldPipeline);
+        if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
+        vk.CmdEndRendering(cmd);
+    }
+
+    public void Draw(ReadOnlySpan<Vertex> mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || pitch < w * 4 || dest == 0) throw new ArgumentException("Invalid BGRA output surface");
+        if (w != width || h != height)
+        {
+            Release(ref color); Release(ref depth); Release(ref output);
+            width = height = 0;
+            color = NewTexture((uint)w, (uint)h, false);
+            depth = NewTexture((uint)w, (uint)h, true);
+            output = NewBuffer((ulong)w * (ulong)h * 4, BufferUsageFlags.TransferDstBit);
+            width = w; height = h;
+        }
+        ulong bytes = (ulong)mesh.Length * (ulong)sizeof(Vertex);
+        if (vertices.Size < bytes)
+        {
+            Release(ref vertices);
+            vertices = NewBuffer(BitOperations.RoundUpToPowerOf2(Math.Max(65536UL, bytes)), BufferUsageFlags.VertexBufferBit);
+        }
+        if (bytes != 0)
+            fixed (Vertex* src = mesh) System.Buffer.MemoryCopy(src, vertices.Address, vertices.Size, bytes);
+        // Numerics uses row vectors. The matching transposed GLSL matrices are column-major.
+        var matrices = (Matrix4x4*)uniforms.Address;
+        matrices[0] = camera;
+        matrices[1] = Light;
+        *(Vector4*)(matrices + 2) = new(0, Math.Abs(distance), grid ? 1 : 0, 0);
+
+        Check(vk.ResetCommandPool(device, pool, 0));
+        CommandBufferBeginInfo start = new() { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+        Check(vk.BeginCommandBuffer(cmd, in start));
+        ulong offset = 0;
+        if (bytes != 0) vk.CmdBindVertexBuffers(cmd, 0, 1, in vertices.Handle, in offset);
+        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, layout, 0, 1, in set, 0, null);
+        const PipelineStageFlags zStages = PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit;
+        const AccessFlags zAccess = AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit;
+        Barrier(lightMap, ImageLayout.Undefined, ImageLayout.DepthStencilAttachmentOptimal,
+            PipelineStageFlags.TopOfPipeBit, zStages, 0, zAccess);
+        Barrier(depth, ImageLayout.Undefined, ImageLayout.DepthStencilAttachmentOptimal,
+            PipelineStageFlags.TopOfPipeBit, zStages, 0, zAccess);
+        Barrier(color, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal,
+            PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.ColorAttachmentOutputBit, 0, AccessFlags.ColorAttachmentWriteBit);
+        Pass(true, (uint)mesh.Length, false);
+        Barrier(lightMap, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal,
+            zStages, PipelineStageFlags.FragmentShaderBit, AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);
+        Pass(false, (uint)mesh.Length, distance < 0);
+        Barrier(color, ImageLayout.ColorAttachmentOptimal, ImageLayout.TransferSrcOptimal,
+            PipelineStageFlags.ColorAttachmentOutputBit, PipelineStageFlags.TransferBit,
+            AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
+        BufferImageCopy copy = new() { ImageSubresource = new(ImageAspectFlags.ColorBit, 0, 0, 1), ImageExtent = new((uint)w, (uint)h, 1) };
+        vk.CmdCopyImageToBuffer(cmd, color.Image, ImageLayout.TransferSrcOptimal, output.Handle, 1, in copy);
+        MemoryBarrier host = new() { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.HostReadBit };
+        vk.CmdPipelineBarrier(cmd, PipelineStageFlags.TransferBit, PipelineStageFlags.HostBit, 0, 1, &host, 0, null, 0, null);
+        Check(vk.EndCommandBuffer(cmd));
+        var commands = cmd;
+        SubmitInfo submit = new() { SType = StructureType.SubmitInfo, CommandBufferCount = 1, PCommandBuffers = &commands };
+        Check(vk.ResetFences(device, 1, in fence));
+        Check(vk.QueueSubmit(queue, 1, in submit, fence));
+        Check(vk.WaitForFences(device, 1, in fence, true, ulong.MaxValue));
+        if (pitch == w * 4) System.Buffer.MemoryCopy(output.Address, (void*)dest, output.Size, output.Size);
+        else for (int y = 0; y < h; y++) System.Buffer.MemoryCopy((byte*)output.Address + y * w * 4, (byte*)dest + (nint)y * pitch, pitch, w * 4);
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "Name": "Cube Run",
+  "Module": "CubeRun",
+  "NativeBindings": ["JoltPhysicsSharp"],
+  "Scene": "Main.scene"
+}

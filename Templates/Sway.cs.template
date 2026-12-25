@@ -1,0 +1,17 @@
+using Maxy.Runtime;
+
+// Select an object, add Sway in the inspector and press F5.
+public sealed class Sway : Behaviour
+{
+    public float Distance { get; set; } = 1;
+    public float Speed { get; set; } = 2;
+    private float origin, time;
+
+    public override void Start() => origin = Transform.Position.X;
+
+    public override void Update(float deltaSeconds)
+    {
+        time += deltaSeconds;
+        Transform.Position = Transform.Position with { X = origin + MathF.Sin(time * Speed) * Distance };
+    }
+}

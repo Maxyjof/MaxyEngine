@@ -1,0 +1,16 @@
+{
+  "Speed": 8,
+  "Items": [
+    { "Id": "51924323-ae85-409a-bdc7-251d24691201", "Name":"Loader 01", "Kind":"Driver", "X":0, "Z":3.35 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691202", "Name":"Port A1", "Kind":"Amber", "X":-3.85, "Z":-1.6 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691203", "Name":"Port A2", "Kind":"Cyan", "X":-2.65, "Z":-1.6 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691204", "Name":"Port B1", "Kind":"Cyan", "X":-1.2, "Z":-0.2 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691205", "Name":"Port B2", "Kind":"Violet", "X":0, "Z":-0.2 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691206", "Name":"Port B3", "Kind":"Cyan", "X":1.2, "Z":-0.2 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691207", "Name":"Port C1", "Kind":"Violet", "X":3.25, "Z":-2.5, "Yaw":15 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691208", "Name":"Port C2", "Kind":"Amber", "X":4.65, "Z":-2.7, "Yaw":15 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691209", "Name":"Port D1", "Kind":"Amber", "X":4.2, "Z":1.8, "Yaw":-22.5 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691210", "Name":"Port E1", "Kind":"Cyan", "X":-4.45, "Z":1.55, "Yaw":12 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691211", "Name":"Port F1", "Kind":"Amber", "X":0, "Z":-3.1 }
+  ]
+}

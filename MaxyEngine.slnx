@@ -2,14 +2,20 @@
   <Folder Name="/samples/">
     <Project Path="samples/CubeRun/CubeRun.csproj" />
     <Project Path="samples/FirstGame/FirstGame.csproj" />
+    <Project Path="samples/PhysicsPlayground/PhysicsPlayground.csproj" />
+    <Project Path="samples/Sandbox/Sandbox.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Maxy.Core/Maxy.Core.csproj" />
+    <Project Path="src/Maxy.Graphics.Vulkan/Maxy.Graphics.Vulkan.csproj" />
     <Project Path="src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
-    <Project Path="src/Maxy.Stride/Maxy.Stride.csproj" />
+    <Project Path="src/Maxy.Player/Maxy.Player.csproj" />
+    <Project Path="src/Maxy.Runtime/Maxy.Runtime.csproj" />
     <Project Path="src/Maxy.Studio/Maxy.Studio.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Maxy.Checks/Maxy.Checks.csproj" />
+    <Project Path="tests/Maxy.Core.Checks/Maxy.Core.Checks.csproj" />
+    <Project Path="tests/Maxy.Playback.Checks/Maxy.Playback.Checks.csproj" />
   </Folder>
 </Solution>

@@ -5,22 +5,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <StrideAssemblyProcessor>false</StrideAssemblyProcessor>
-    <StrideGraphicsApi>Direct3D11</StrideGraphicsApi>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Maxy.Stride/Maxy.Stride.csproj" />
-    <ProjectReference Include="../Maxy.Core/Maxy.Core.csproj" />
+    <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
-    <ProjectReference Include="../../samples/CubeRun/CubeRun.csproj" />
   </ItemGroup>
-  <!-- All assets in 0.2 are procedural. Do not distribute unused third party decoders. -->
-  <Target Name="OnlyProceduralContent" BeforeTargets="_ComputeFilesToBundle">
-    <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'SixLabors.ImageSharp' Or '%(Extension)' == '.xml' Or '%(Extension)' == '.pdb'" />
-    </ItemGroup>
-  </Target>
 </Project>

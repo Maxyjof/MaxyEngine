@@ -1,0 +1,56 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Maxy.Rendering;
+using Maxy.Runtime;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace Maxy.Player;
+
+sealed class GameSurface : Control, IDisposable
+{
+    private readonly Renderer renderer = new();
+    private WriteableBitmap? bitmap;
+    public string Adapter => renderer.Adapter;
+    public PixelSize TargetSize => bitmap?.PixelSize ?? default;
+
+    public bool Present(GameProject project, IPlaySession play, float seconds)
+    {
+        if (Bounds.Width < 2 || Bounds.Height < 2) return false;
+        double scale = Math.Min(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
+            Math.Min(1920 / Bounds.Width, 1080 / Bounds.Height));
+        var size = new PixelSize(Math.Max(2, (int)Math.Round(Bounds.Width * scale)),
+            Math.Max(2, (int)Math.Round(Bounds.Height * scale)));
+        if (bitmap?.PixelSize != size)
+        {
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        }
+
+        const float yaw = .13f, pitch = 1.02f, distance = 19;
+        float aspect = size.Width / (float)size.Height;
+        var direction = new Vector3(MathF.Sin(yaw) * MathF.Cos(pitch), MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
+        var eye = direction * distance * Math.Max(1, 1.42f / aspect);
+        var matrix = Matrix4x4.CreateLookAt(eye, Vector3.Zero, Vector3.UnitY)
+            * Matrix4x4.CreatePerspectiveFieldOfView(.77f, aspect, .08f, 300);
+        var mesh = Playback.Build(project.Module, project.Scene, play, seconds);
+        using (var frame = bitmap!.Lock())
+            renderer.Draw(CollectionsMarshal.AsSpan(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
+        InvalidateVisual();
+        return true;
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        if (bitmap != null) context.DrawImage(bitmap, new Rect(Bounds.Size));
+    }
+
+    public void Dispose()
+    {
+        bitmap?.Dispose();
+        renderer.Dispose();
+    }
+}

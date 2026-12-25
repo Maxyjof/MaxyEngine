@@ -1,0 +1,226 @@
+using Maxy.Runtime;
+using Maxy.Rendering;
+using System.Numerics;
+using static System.MathF;
+
+namespace Sandbox;
+
+/// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
+public sealed class GameModule : IGameModule
+{
+    public Prefab[] Prefabs { get; } =
+    [
+        new("Cube","方块",.5f,2,Tint:"4DB6AF"),
+        new("Sphere","球体",.55f,1.6f,Tint:"FFC142"),
+        new("Cylinder","圆柱",.5f,1.9f,Tint:"5370D5"),
+        new("Cone","圆锥",.65f,2.1f,Tint:"F48872"),
+        new("Torus","圆环",.69f,1.9f,Tint:"FC6244"),
+        new("Visitor","访客",.46f,1.7f,Tint:"EAB04D"),
+        new("Plinth","展台",.27f,3.2f),
+        new("Arch","拱门",1.97f,5.4f),
+        new("Print","版画",1.8f,5.4f),
+        new("Bench","木椅",.3f,3.5f)
+    ];
+    public string[] Scripts => [];
+    private readonly Dictionary<string, Vertex[]> models;
+    private readonly List<Vertex> frame = new(40000);
+    private readonly Vertex[] floor;
+
+    public GameModule()
+    {
+        models = Prefabs.ToDictionary(p => p.Kind, p => new Mesh().Create(p.Kind));
+        floor = new Mesh().Create("Floor");
+    }
+
+    public void Validate(Document scene)
+    {
+        scene.Validate();
+        foreach (var item in scene.Items)
+            if (!models.ContainsKey(item.Kind)) throw new InvalidDataException($"未知预制体 {item.Kind}");
+    }
+
+    public IPlaySession Start(Document scene)
+    {
+        Validate(scene);
+        return new Tour(scene);
+    }
+
+    public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview)
+    {
+        frame.Clear();
+        if (!preview) frame.AddRange(floor);
+        // The walked offset is in world space. Propagate it to descendants without editing the authored scene.
+        var tour = game as Tour;
+        foreach (var node in scene.Items)
+        {
+            var m = scene.Matrix(node);
+            if (tour?.Moving.Contains(node.Id) == true)
+                m.Translation += new Vector3(tour.Offset.X, 0, tour.Offset.Y);
+            foreach (var v in models[node.Kind])
+                frame.Add(new Vertex(Vector3.Transform(v.Position, m), v.Color));
+        }
+        return frame;
+    }
+
+    public void Dispose() { }
+
+    private sealed class Tour : IPlaySession
+    {
+        public Vector2 Offset { get; private set; }
+        public readonly HashSet<Guid> Moving = [];
+        readonly float speed;
+        readonly string? name;
+        public Tour(Document doc)
+        {
+            var subject = doc.Items.FirstOrDefault(n => n.Kind == "Visitor") ?? doc.Items.FirstOrDefault(n => n.Parent == null);
+            if (subject == null) return;
+            speed = doc.Speed;
+            name = subject.Name;
+            var children = doc.Items.ToLookup(n => n.Parent);
+            var pending = new Stack<Guid>();
+            pending.Push(subject.Id);
+            while (pending.TryPop(out var id))
+            {
+                Moving.Add(id);
+                foreach (var n in children[id]) pending.Push(n.Id);
+            }
+        }
+        public string Hud => name == null ? "空场景" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
+        public string Hint => name == null ? "返回编辑模式添加对象" : "WASD / 方向键    自由移动";
+        public string? Result => null;
+        public void Step(Vector2 input)
+        {
+            if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
+            Offset += input * (speed / 60f);
+        }
+        public void Dispose() { }
+    }
+}
+
+internal sealed class Mesh
+{
+    private readonly List<Vertex> vertices = [];
+    private static Vector3 RGB(int rgb) => new Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255f;
+    private void Tri(Vector3 a, Vector3 b, Vector3 c, int rgb)
+    {
+        var tint = RGB(rgb);
+        vertices.Add(new(a, tint)); vertices.Add(new(b, tint)); vertices.Add(new(c, tint));
+    }
+    private void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int rgb)
+    {
+        Tri(a, b, c, rgb); Tri(a, c, d, rgb);
+    }
+    private void Box(float x, float y, float z, float width, float height, float depth, int color)
+    {
+        float w = width * .5f, d = depth * .5f;
+        Vector3 a = new(x - w, y, z - d), b = new(x + w, y, z - d), c = new(x + w, y, z + d), e = new(x - w, y, z + d), h = new(0, height, 0);
+        Quad(a, b, c, e, color); Quad(a + h, b + h, c + h, e + h, color);
+        Quad(a, b, b + h, a + h, color); Quad(b, c, c + h, b + h, color);
+        Quad(c, e, e + h, c + h, color); Quad(e, a, a + h, e + h, color);
+    }
+    private void Surface(int u, int v, Func<float, float, Vector3> position, int color)
+    {
+        for (int i = 0; i < u; i++)
+            for (int j = 0; j < v; j++)
+            {
+                float a = (float)i / u, b = (float)(i + 1) / u, c = (float)j / v, d = (float)(j + 1) / v;
+                Quad(position(a, c), position(b, c), position(b, d), position(a, d), color);
+            }
+    }
+    private void Pillar(float y, float r, float top, float h, int color)
+    {
+        Vector3 Point(float u, float t) => new((r + (top - r) * t) * Cos(Tau * u), y + h * t, (r + (top - r) * t) * Sin(Tau * u));
+        Surface(24, 1, Point, color);
+        for (int i = 0; i < 24; i++)
+        {
+            float a = i / 24f, b = (i + 1) / 24f;
+            Tri(new(0, y, 0), Point(a, 0), Point(b, 0), color);
+            if (top > 0) Tri(new(0, y + h, 0), Point(b, 1), Point(a, 1), color);
+        }
+    }
+    private void Arc(float radius, float thickness, float centerY, float depth, int tint)
+    {
+        Vector3 P(float u, float d, float z) => new((radius + d) * Cos(PI * u), centerY + (radius + d) * Sin(PI * u), z * depth);
+        Surface(24, 1, (a, b) => P(a, b * thickness, .5f), tint);
+        Surface(24, 1, (a, b) => P(a, b * thickness, -.5f), tint);
+        Surface(24, 1, (a, b) => P(a, thickness, b - .5f), tint);
+        Surface(24, 1, (a, b) => P(a, 0, b - .5f), tint);
+        foreach (int s in new[] { -1, 1 }) Box(s * (radius + thickness * .5f), 0, 0, thickness, centerY, depth, tint);
+    }
+    public Vertex[] Create(string kind)
+    {
+        const int ivory = 0xF3EFE2, ink = 0x26384A, brass = 0xFFB632, jade = 0x25A49F, coral = 0xF15537;
+        switch (kind)
+        {
+            case "Floor":
+                Box(0, -.42f, 0, 14, .37f, 10, 0xB79877);
+                Box(0, -.055f, 0, 14, .053f, 10, 0xB7AA97);
+                for (int i = -7; i < 7; i++) for (int j = -5; j < 5; j++)
+                    Box(i + .5f, -.04f, j + .5f, .986f, .04f, .986f, (i + j) % 2 == 0 ? 0xE4D8BE : 0xEDDFC6);
+                Box(0, -.31f, 5.005f, 14, .12f, .03f, ink);
+                Box(0, -.31f, -5.005f, 14, .12f, .03f, ink);
+                foreach (int s in new[] { -1, 1 })
+                {
+                    Box(7.005f * s, -.31f, 0, .03f, .12f, 10, ink);
+                    Box(6.84f * s, .002f, 0, .08f, .01f, 9.65f, 0xAE793B);
+                    Box(0, .002f, 4.8f * s, 13.68f, .01f, .08f, 0xAE793B);
+                }
+                break;
+            case "Cube": Box(0, 0, 0, 1, 1, 1, jade); break;
+            case "Sphere":
+                Surface(20, 12, (u, v) => new Vector3(Cos(Tau * u) * Sin(PI * v), 1 - Cos(PI * v), Sin(Tau * u) * Sin(PI * v)) * .55f, brass);
+                break;
+            case "Cone": Pillar(0, .58f, 0, 1.3f, 0xF28068); break;
+            case "Cylinder": Pillar(0, .5f, .5f, 1, 0x456ED9); break;
+            case "Torus":
+                Surface(32, 10, (u, v) =>
+                {
+                    var r = .535f + .155f * Cos(Tau * v);
+                    return new(r * Cos(Tau * u), .69f + r * Sin(Tau * u), .155f * Sin(Tau * v));
+                }, coral);
+                break;
+            case "Plinth":
+                Pillar(0, .98f, .98f, .09f, ink);
+                Pillar(.09f, .92f, .92f, .34f, ivory);
+                Pillar(.43f, .94f, .94f, .045f, brass);
+                Pillar(.475f, 1, 1, .065f, ivory);
+                Box(0, .16f, .92f, .49f, .18f, .04f, ink);
+                Box(0, .23f, .946f, .32f, .035f, .013f, brass);
+                break;
+            case "Visitor":
+                Pillar(.05f, .35f, .32f, .1f, ink);
+                Box(0, .15f, 0, .68f, .57f, .57f, brass);
+                Box(0, .29f, .292f, .56f, .29f, .064f, ink);
+                Box(0, .72f, 0, .07f, .14f, .07f, ink);
+                Box(0, .86f, 0, .15f, .11f, .15f, coral);
+                foreach (int s in new[] { -1, 1 })
+                {
+                    Box(s * .14f, .36f, .325f, .075f, .14f, .025f, ivory);
+                    Box(s * .4f, .26f, 0, .12f, .28f, .28f, coral);
+                }
+                break;
+            case "Bench":
+                foreach (int s in new[] { -1, 1 }) Box(.91f * s, 0, 0, .14f, .47f, .7f, ink);
+                for (int i = -1; i <= 1; i++) Box(0, .47f, i * .28f, 2.55f, .12f, .254f, 0xB76B3A);
+                break;
+            case "Arch":
+                Arc(1.25f, .55f, 2.15f, .62f, 0x457479);
+                Arc(1.2f, .065f, 2.15f, .66f, brass);
+                break;
+            case "Print":
+                Box(0, 0, 0, 4.27f, 3.65f, .26f, ivory);
+                Box(0, .51f, .157f, 2.72f, 2.78f, .085f, ink);
+                Box(0, .59f, .206f, 2.58f, 2.62f, .02f, 0xF3D8AA);
+                for (int i = 0; i < 24; i++)
+                {
+                    Vector3 Sun(int j) => new(.36f + .57f * Cos(j * Tau / 24), 2.33f + .57f * Sin(j * Tau / 24), .23f);
+                    Tri(new(.36f, 2.33f, .23f), Sun(i), Sun(i + 1), coral);
+                }
+                Tri(new(-1.28f, .6f, .24f), new(-.44f, 2.18f, .24f), new(.95f, .6f, .24f), jade);
+                Tri(new(-.81f, .6f, .25f), new(1.28f, 1.87f, .25f), new(1.28f, .6f, .25f), ink);
+                for (int i = 0; i < 3; i++) Box(-.6f, .82f + .13f * i, .26f, .97f, .026f, .01f, ivory);
+                break;
+        }
+        return vertices.ToArray();
+    }
+}

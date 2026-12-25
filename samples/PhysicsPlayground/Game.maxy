@@ -1,0 +1,6 @@
+{
+  "Name": "Physics Playground",
+  "Module": "PhysicsPlayground",
+  "NativeBindings": ["JoltPhysicsSharp"],
+  "Scene": "Main.scene"
+}

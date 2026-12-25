@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Sandbox</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Maxy.Runtime" HintPath="SDK/Maxy.Runtime.dll" Private="false" />
+    <Reference Include="Maxy.Core" HintPath="SDK/Maxy.Core.dll" Private="false" />
+    <Reference Include="Maxy.Graphics.Vulkan" HintPath="SDK/Maxy.Graphics.Vulkan.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="InstallModule" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/../Bin" />
+  </Target>
+</Project>

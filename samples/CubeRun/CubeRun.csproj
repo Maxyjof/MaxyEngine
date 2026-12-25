@@ -5,8 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Maxy.Core/Maxy.Core.csproj" />
+    <ProjectReference Include="../../src/Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../../src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
-    <Content Include="Main.scene" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,18 +1,103 @@
 {
   "Speed": 5,
   "Items": [
-    { "Name": "Player", "Kind": "Player", "X": -5, "Z": 3 },
-    { "Name": "Sunstone 01", "Kind": "Gem", "Script":"Hover", "X": -5, "Z": -3 },
-    { "Name": "Sunstone 02", "Kind": "Gem", "Script":"Hover", "X": 0, "Z": 2 },
-    { "Name": "Sunstone 03", "Kind": "Gem", "Script":"Hover", "X": 4, "Z": -3 },
-    { "Name": "Portal", "Kind": "Goal", "X": 5, "Z": 3 },
-    { "Name": "Pillar 01", "Kind": "Wall", "X": -2.5, "Z": 0 },
-    { "Name": "Pillar 02", "Kind": "Wall", "X": 1.5, "Z": -1.5 },
-    { "Name": "Pillar 03", "Kind": "Wall", "X": 3, "Z": 2 },
-    { "Name":"Cedar 01","Kind":"Pine","X":-3.5,"Z":-3.8,"Scale":1.1 },
-    { "Name":"Cedar 02","Kind":"Pine","X":-2.6,"Z":-3.55,"Scale":0.65 },
-    { "Name":"Cedar 03","Kind":"Pine","X":5.95,"Z":-1.6,"Scale":1.15 },
-    { "Name":"Cedar 04","Kind":"Pine","X":-5.9,"Z":0.25,"Scale":0.75 },
-    { "Name":"Boulder","Kind":"Rock","X":-3.2,"Z":-2.8 }
+    {
+      "Name": "Player",
+      "Kind": "Player",
+      "X": -5,
+      "Z": 3,
+      "Id": "7015e8c6-c3f1-4cc3-a8e7-23c0c08f25b0"
+    },
+    {
+      "Name": "Sunstone 01",
+      "Kind": "Gem",
+      "Script": "Hover",
+      "X": -5,
+      "Z": -3,
+      "Id": "26394693-57e5-49f1-8c4b-76cdba0ae6e0"
+    },
+    {
+      "Name": "Sunstone 02",
+      "Kind": "Gem",
+      "Script": "Hover",
+      "X": 0,
+      "Z": 2,
+      "Id": "ce8dd4e2-63c0-4708-91df-9355a338735f"
+    },
+    {
+      "Name": "Sunstone 03",
+      "Kind": "Gem",
+      "Script": "Hover",
+      "X": 4,
+      "Z": -3,
+      "Id": "419fa0ef-3d6e-4945-a318-2e6b4f46d69d"
+    },
+    {
+      "Name": "Portal",
+      "Kind": "Goal",
+      "X": 5,
+      "Z": 3,
+      "Id": "9a28b572-8ea2-468e-b1f9-913b33bdf2aa"
+    },
+    {
+      "Name": "Pillar 01",
+      "Kind": "Wall",
+      "X": -2.5,
+      "Z": 0,
+      "Id": "fa3f64ac-6af0-4a23-9743-b45c1efe40b9"
+    },
+    {
+      "Name": "Pillar 02",
+      "Kind": "Wall",
+      "X": 1.5,
+      "Z": -1.5,
+      "Id": "01444d25-c2f5-4a6e-a189-bde3392620bd"
+    },
+    {
+      "Name": "Pillar 03",
+      "Kind": "Wall",
+      "X": 3,
+      "Z": 2,
+      "Id": "49924632-1cc5-4ef0-867b-526de0757897"
+    },
+    {
+      "Name": "Cedar 01",
+      "Kind": "Pine",
+      "X": -3.5,
+      "Z": -3.8,
+      "Scale": 1.1,
+      "Id": "ebadb764-e63f-4bf1-8a31-93e85f0c49d1"
+    },
+    {
+      "Name": "Cedar 02",
+      "Kind": "Pine",
+      "X": -2.6,
+      "Z": -3.55,
+      "Scale": 0.65,
+      "Id": "2c8d3e1f-21cd-468f-9d7a-359a8601c190"
+    },
+    {
+      "Name": "Cedar 03",
+      "Kind": "Pine",
+      "X": 5.95,
+      "Z": -1.6,
+      "Scale": 1.15,
+      "Id": "a89b8353-6978-409d-80c0-4f9b9680015e"
+    },
+    {
+      "Name": "Cedar 04",
+      "Kind": "Pine",
+      "X": -5.9,
+      "Z": 0.25,
+      "Scale": 0.75,
+      "Id": "38e79a16-0e83-46ad-a930-37f3b8f82058"
+    },
+    {
+      "Name": "Boulder",
+      "Kind": "Rock",
+      "X": -3.2,
+      "Z": -2.8,
+      "Id": "47dff12f-4249-4849-ae9c-32f2057d8b3f"
+    }
   ]
 }

@@ -1,9 +1,10 @@
 using System.Numerics;
 using Maxy.Rendering;
-using CubeRun;
+using Maxy.Runtime;
+
 using static System.MathF;
 
-namespace Maxy.Studio;
+namespace CubeRun;
 
 sealed class Island
 {
@@ -95,16 +96,14 @@ sealed class Island
         terrainCount = mesh.Count;
     }
 
-    public List<Vertex> Build(Scene scene, Run? run, float time)
+    public List<Vertex> Build(Document scene, Run? run, float time)
     {
         mesh.RemoveRange(terrainCount, mesh.Count - terrainCount);
+        run?.SyncVisuals(scene);
         foreach (var item in scene.Items)
         {
-            if (run?.Collected.Contains(item) == true) continue;
-            var pos = item.Kind == "Player" ? run?.Position ?? item.Position : item.Position;
-            var script = run?.Scripts.GetValueOrDefault(item);
-            local = Matrix4x4.CreateScale(item.Scale) * Matrix4x4.CreateRotationY(item.Yaw * PI / 180 + (script?.Angle ?? 0)) *
-              Matrix4x4.CreateTranslation(pos.X, item.Y + (script?.Lift ?? 0), pos.Y);
+            if (run?.Collected.Contains(item.Id) == true) continue;
+            local = run?.Matrix(item) ?? scene.Matrix(item);
             switch (item.Kind)
             {
                 case "Pine": Tree(0, 0, 0, 1); break;
@@ -135,7 +134,7 @@ sealed class Island
                 case "Gem":
                     Cone(0, .018f, 0, .46f, .41f, .09f, 8, 0x5A796B);
                     Cone(0, .11f, 0, .4f, .37f, .06f, 8, 0xFFCE55);
-                    var phase = time * .9f + pos.X;
+                    var phase = time * .9f + item.X;
                     Cone(0, .45f, 0, 0, .36f, .59f, 6, 0xFF8410, phase);
                     Cone(0, 1.04f, 0, .36f, .21f, .28f, 6, 0xFFD742, phase);
                     Cone(0, 1.32f, 0, .21f, 0, .12f, 6, 0x139F998, phase);
@@ -146,7 +145,7 @@ sealed class Island
                     }
                     break;
                 case "Goal":
-                    int glow = run?.Collected.Count == scene.Total ? 0x140FFD3 : 0xA476FF;
+                    int glow = run?.Unlocked == true ? 0x140FFD3 : 0xA476FF;
                     Cone(0, 0, 0, 1, .9f, .2f, 12, 0x545277);
                     Cone(0, .2f, 0, .82f, .79f, .06f, 12, glow);
                     Cone(0, .26f, 0, .67f, .66f, .025f, 12, 0x3E3956);

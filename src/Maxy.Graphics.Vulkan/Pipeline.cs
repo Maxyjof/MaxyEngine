@@ -1,0 +1,145 @@
+using Silk.NET.Vulkan;
+namespace Maxy.Rendering;
+
+public sealed unsafe partial class Renderer
+{
+    private void SetupBindings()
+    {
+        SamplerCreateInfo sc = new()
+        {
+            SType = StructureType.SamplerCreateInfo,
+            AddressModeU = SamplerAddressMode.ClampToEdge,
+            AddressModeV = SamplerAddressMode.ClampToEdge,
+            AddressModeW = SamplerAddressMode.ClampToEdge
+        };
+        Check(vk.CreateSampler(device, in sc, null, out sampler));
+        var bindings = stackalloc DescriptorSetLayoutBinding[2];
+        bindings[0] = new(0, DescriptorType.UniformBuffer, 1, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit);
+        bindings[1] = new(1, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
+        DescriptorSetLayoutCreateInfo lc = new() { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 2, PBindings = bindings };
+        Check(vk.CreateDescriptorSetLayout(device, in lc, null, out setLayout));
+        var sizes = stackalloc DescriptorPoolSize[2];
+        sizes[0] = new(DescriptorType.UniformBuffer, 1);
+        sizes[1] = new(DescriptorType.CombinedImageSampler, 1);
+        DescriptorPoolCreateInfo pc = new() { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PoolSizeCount = 2, PPoolSizes = sizes };
+        Check(vk.CreateDescriptorPool(device, in pc, null, out descriptors));
+        var sl = setLayout;
+        DescriptorSetAllocateInfo sa = new() { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = descriptors, DescriptorSetCount = 1, PSetLayouts = &sl };
+        Check(vk.AllocateDescriptorSets(device, in sa, out set));
+        var writes = stackalloc WriteDescriptorSet[2];
+        DescriptorBufferInfo values = new(uniforms.Handle, 0, uniforms.Size);
+        DescriptorImageInfo tex = new(sampler, lightMap.View, ImageLayout.DepthStencilReadOnlyOptimal);
+        writes[0] = new()
+        {
+            SType = StructureType.WriteDescriptorSet,
+            DstSet = set,
+            DstBinding = 0,
+            DescriptorCount = 1,
+            DescriptorType = DescriptorType.UniformBuffer,
+            PBufferInfo = &values
+        };
+        writes[1] = new()
+        {
+            SType = StructureType.WriteDescriptorSet,
+            DstSet = set,
+            DstBinding = 1,
+            DescriptorCount = 1,
+            DescriptorType = DescriptorType.CombinedImageSampler,
+            PImageInfo = &tex
+        };
+        vk.UpdateDescriptorSets(device, 2, writes, 0, null);
+        PipelineLayoutCreateInfo pl = new() { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &sl };
+        Check(vk.CreatePipelineLayout(device, in pl, null, out layout));
+    }
+    private ShaderModule Shader(string name)
+    {
+        using var stream = typeof(Renderer).Assembly.GetManifestResourceStream("Maxy.Graphics.Vulkan.Shaders." + name + ".spv")
+            ?? throw new FileNotFoundException(name);
+        var code = new byte[stream.Length];
+        stream.ReadExactly(code);
+        fixed (byte* bytes = code)
+        {
+            ShaderModuleCreateInfo ci = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)code.Length, PCode = (uint*)bytes };
+            Check(vk.CreateShaderModule(device, in ci, null, out var module));
+            return module;
+        }
+    }
+    private Pipeline NewPipeline(bool shadow)
+    {
+        var vert = Shader(shadow ? "shadow.vert" : "world.vert");
+        ShaderModule frag = default;
+        try
+        {
+            if (!shadow) frag = Shader("world.frag");
+            fixed (byte* main = "main\0"u8)
+            {
+                var stages = stackalloc PipelineShaderStageCreateInfo[2];
+                stages[0] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.VertexBit, Module = vert, PName = main };
+                stages[1] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.FragmentBit, Module = frag, PName = main };
+                VertexInputBindingDescription binding = new(0, 24, VertexInputRate.Vertex);
+                var attrs = stackalloc VertexInputAttributeDescription[2];
+                attrs[0] = new(0, 0, Format.R32G32B32Sfloat, 0);
+                attrs[1] = new(1, 0, Format.R32G32B32Sfloat, 12);
+                PipelineVertexInputStateCreateInfo input = new()
+                {
+                    SType = StructureType.PipelineVertexInputStateCreateInfo,
+                    VertexBindingDescriptionCount = 1,
+                    PVertexBindingDescriptions = &binding,
+                    VertexAttributeDescriptionCount = shadow ? 1u : 2u,
+                    PVertexAttributeDescriptions = attrs
+                };
+                PipelineInputAssemblyStateCreateInfo assembly = new() { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };
+                PipelineViewportStateCreateInfo view = new() { SType = StructureType.PipelineViewportStateCreateInfo, ViewportCount = 1, ScissorCount = 1 };
+                PipelineRasterizationStateCreateInfo raster = new() { SType = StructureType.PipelineRasterizationStateCreateInfo, LineWidth = 1 };
+                PipelineMultisampleStateCreateInfo ms = new() { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = SampleCountFlags.Count1Bit };
+                PipelineDepthStencilStateCreateInfo depthInfo = new()
+                {
+                    SType = StructureType.PipelineDepthStencilStateCreateInfo,
+                    DepthTestEnable = true,
+                    DepthWriteEnable = true,
+                    DepthCompareOp = CompareOp.Less
+                };
+                PipelineColorBlendAttachmentState outputInfo = new() { ColorWriteMask = (ColorComponentFlags)15 };
+                PipelineColorBlendStateCreateInfo blend = new()
+                {
+                    SType = StructureType.PipelineColorBlendStateCreateInfo,
+                    AttachmentCount = shadow ? 0u : 1u,
+                    PAttachments = &outputInfo
+                };
+                var dynamicStates = stackalloc DynamicState[] { DynamicState.Viewport, DynamicState.Scissor };
+                PipelineDynamicStateCreateInfo dyn = new() { SType = StructureType.PipelineDynamicStateCreateInfo, DynamicStateCount = 2, PDynamicStates = dynamicStates };
+                Format format = Bgra;
+                PipelineRenderingCreateInfo rendering = new()
+                {
+                    SType = StructureType.PipelineRenderingCreateInfo,
+                    ColorAttachmentCount = shadow ? 0u : 1u,
+                    PColorAttachmentFormats = &format,
+                    DepthAttachmentFormat = Depth
+                };
+                GraphicsPipelineCreateInfo info = new()
+                {
+                    SType = StructureType.GraphicsPipelineCreateInfo,
+                    PNext = &rendering,
+                    StageCount = shadow ? 1u : 2u,
+                    PStages = stages,
+                    PVertexInputState = &input,
+                    PInputAssemblyState = &assembly,
+                    PViewportState = &view,
+                    PRasterizationState = &raster,
+                    PMultisampleState = &ms,
+                    PDepthStencilState = &depthInfo,
+                    PColorBlendState = &blend,
+                    PDynamicState = &dyn,
+                    Layout = layout
+                };
+                Check(vk.CreateGraphicsPipelines(device, default, 1, in info, null, out var created));
+                return created;
+            }
+        }
+        finally
+        {
+            vk.DestroyShaderModule(device, vert, null);
+            vk.DestroyShaderModule(device, frag, null);
+        }
+    }
+}
