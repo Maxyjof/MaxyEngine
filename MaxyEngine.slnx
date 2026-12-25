@@ -1,8 +1,14 @@
 <Solution>
   <Folder Name="/samples/">
+    <Project Path="samples/CubeRun/CubeRun.csproj" />
     <Project Path="samples/FirstGame/FirstGame.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Maxy.Core/Maxy.Core.csproj" />
+    <Project Path="src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
+    <Project Path="src/Maxy.Studio/Maxy.Studio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Maxy.Checks/Maxy.Checks.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,13 @@
+{
+  "Speed": 5,
+  "Items": [
+    { "Name": "Player", "Kind": "Player", "X": -5, "Z": 3 },
+    { "Name": "Sunstone 01", "Kind": "Gem", "X": -5, "Z": -3 },
+    { "Name": "Sunstone 02", "Kind": "Gem", "X": 0, "Z": 2 },
+    { "Name": "Sunstone 03", "Kind": "Gem", "X": 4, "Z": -3 },
+    { "Name": "Portal", "Kind": "Goal", "X": 5, "Z": 3 },
+    { "Name": "Pillar 01", "Kind": "Wall", "X": -2.5, "Z": 0 },
+    { "Name": "Pillar 02", "Kind": "Wall", "X": 1.5, "Z": -1.5 },
+    { "Name": "Pillar 03", "Kind": "Wall", "X": 3, "Z": 2 }
+  ]
+}
