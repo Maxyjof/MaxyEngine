@@ -37,12 +37,15 @@ sealed class Viewport : Control, IDisposable
     public HashSet<int> Selection = [];
     public double Time;
     public bool GridVisible;
+    public bool Gizmos = true;
+    public bool Orthographic;
+    readonly Point[] compassTips = new Point[3];
     public Action<int[], bool>? SelectMany;
     public Action<Node[], bool>? Move;
     public string Tool = "移动";
-    public float Yaw = .42f, Pitch = .63f, Distance = 17.7f;
+    public float Yaw = .42f, Pitch = .63f, Distance = 18.6f;
     public Vector3 Target = new(0, .35f, 0);
-    public void Reset() { Target = new(0, .35f, 0); Pitch = .63f; Yaw = .42f; Distance = 17.7f; InvalidateVisual(); }
+    public void Reset() { Target = new(0, .35f, 0); Pitch = .63f; Yaw = .42f; Distance = 18.6f; InvalidateVisual(); }
     public void PlayCamera() { GameTab = true; InvalidateVisual(); }
     bool Valid(int i) => (uint)i < (uint)Scene.Items.Length;
     Prefab Metadata(Node n) => prefabs.TryGetValue(n.Kind, out var p) ? p : new(n.Kind, n.Kind, .5f, 2);
@@ -82,7 +85,9 @@ sealed class Viewport : Control, IDisposable
             var center = GameTab ? default : Target;
             var direction = new Vector3(Sin(yaw) * Cos(pitch), Sin(pitch), Cos(yaw) * Cos(pitch));
             Vector3 eye = center + direction * (GameTab ? 19 : Distance) * Math.Max(1f, 1.42f / Math.Max(.1f, ratio));
-            return Matrix4x4.CreateLookAt(eye, center, Vector3.UnitY) * Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, ratio), .08f, 300);
+            var height = Vector3.Distance(eye, center) * .81f;
+            var projection = Orthographic && !GameTab ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, .08f, 300) : Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, ratio), .08f, 300);
+            return Matrix4x4.CreateLookAt(eye, center, Vector3.UnitY) * projection;
         }
     }
     Point Screen(Vector3 v)
@@ -187,7 +192,7 @@ sealed class Viewport : Control, IDisposable
         double s = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / Math.Max(.01, dx * dx + dy * dy), 0, 1);
         return Gap(p, new(a.X + dx * s, a.Y + dy * s));
     }
-    float Radius(Vector3 center) => Math.Clamp(Vector4.Transform(new Vector4(center, 1), Camera).W * 58 / (float)Bounds.Height, .03f, 30f);
+    float Radius(Vector3 center) => Math.Clamp((Orthographic ? Distance : Vector4.Transform(new Vector4(center, 1), Camera).W) * 58 / (float)Bounds.Height, .03f, 30f);
     Vector3 Axis(Document doc, Node n, int axis)
     {
         if (Tool == "移动") return Axes[axis];
@@ -264,6 +269,7 @@ sealed class Viewport : Control, IDisposable
     public Viewport(IGameModule module)
     {
         this.module = module;
+        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
         prefabs = module.Prefabs.ToDictionary(p => p.Kind);
         ClipToBounds = Focusable = true;
         PointerWheelChanged += (_, e) =>
@@ -277,13 +283,22 @@ sealed class Viewport : Control, IDisposable
             if (GameTab) return;
             origin = last = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
+            if (props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
+            {
+                for (int axis = 0; axis < 3; axis++) if (Gap(compassTips[axis], origin) <= 11)
+                {
+                    Yaw = axis == 0 ? MathF.PI / 2 : 0;
+                    Pitch = axis == 1 ? 1.569f : .08f;
+                    InvalidateVisual(); return;
+                }
+            }
             additive = e.KeyModifiers.HasFlag(KeyModifiers.Control);
             handle = -1; moved = false;
             if (props.IsRightButtonPressed) gesture = Gesture.Orbit;
-            else if (props.IsMiddleButtonPressed) gesture = Gesture.Pan;
+            else if (props.IsMiddleButtonPressed || (Tool == "平移" && props.IsLeftButtonPressed)) gesture = Gesture.Pan;
             else if (props.IsLeftButtonPressed && Game == null)
             {
-                if (Valid(Selected) && !additive) handle = Handles(Scene.Items[Selected], origin, null);
+                if (Gizmos && Valid(Selected) && !additive) handle = Handles(Scene.Items[Selected], origin, null);
                 var hit = handle >= 0 ? Selected : Pick(origin);
                 if (hit < 0) gesture = Gesture.Marquee;
                 else if (additive) { SelectMany?.Invoke([hit], true); InvalidateVisual(); return; }
@@ -425,15 +440,21 @@ sealed class Viewport : Control, IDisposable
         return items;
     }
 
+    static readonly LinearGradientBrush Backdrop = new()
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops = { new GradientStop(Color.Parse("#7996BF"), 0), new GradientStop(Color.Parse("#B5D3ED"), .48), new GradientStop(Color.Parse("#D9E7F5"), 1) }
+    };
     public override void Render(DrawingContext c)
     {
         if (Bounds.Width < 1 || Bounds.Height < 1) return;
-        var scale = Math.Min(GameTab ? 1 : 1.25, Math.Min(1920 / Bounds.Width, 1200 / Bounds.Height));
+        var scale = Math.Min(GameTab ? 1 : 2, Math.Min(1920 / Bounds.Width, 1200 / Bounds.Height));
         var size = new PixelSize((int)Math.Max(2, Bounds.Width * scale), (int)Math.Max(2, Bounds.Height * scale));
         if (bitmap?.PixelSize != size)
         {
             bitmap?.Dispose();
-            bitmap = new(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            bitmap = new(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
             drawn = null;
         }
         var camera = Camera;
@@ -444,11 +465,12 @@ sealed class Viewport : Control, IDisposable
             long begin = Stopwatch.GetTimestamp();
             var mesh = GameTab && Game != null ? Playback.Build(module, Scene, Game, (float)Time) : module.Build(Scene, null, 0, false);
             using (var frame = bitmap!.Lock())
-                renderer.Draw(CollectionsMarshal.AsSpan(mesh), camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
+                renderer.Draw(CollectionsMarshal.AsSpan(mesh), camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: !GameTab);
             TriangleCount = mesh.Count / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             drawn = Scene; drawnCamera = camera; drawnGrid = grid; drawnGame = GameTab && Game != null;
         }
+        if (!GameTab) c.DrawRectangle(Backdrop, null, new Rect(Bounds.Size));
         c.DrawImage(bitmap!, new Rect(Bounds.Size));
         if (GameTab) return;
         var compass = new Point(Bounds.Width - 57, 56);
@@ -458,6 +480,7 @@ sealed class Viewport : Control, IDisposable
             var projected = Screen(Target + Axes[i] * Distance * .05f);
             double k = .77 / Bounds.Height * 560;
             var tip = new Point(compass.X + (projected.X - Bounds.Width / 2) * k, compass.Y + (projected.Y - Bounds.Height / 2) * k);
+            compassTips[i] = tip;
             c.DrawLine(RotationPens[i], compass, tip);
             c.DrawEllipse(Colors[i], null, tip, 8, 8);
             var label = AxisLabels[i];
@@ -468,7 +491,7 @@ sealed class Viewport : Control, IDisposable
             if (!Valid(index) || index == Selected) continue;
             c.DrawEllipse(SelectionFill, SelectionPen, Screen(Center(Scene.Items[index])), 9, 9);
         }
-        if (Valid(Selected) && Game == null && new Rect(Bounds.Size).Contains(Screen(Center(Scene.Items[Selected]))))
+        if (Gizmos && Tool != "平移" && Valid(Selected) && Game == null && new Rect(Bounds.Size).Contains(Screen(Center(Scene.Items[Selected]))))
             Handles(Scene.Items[Selected], default, c);
         if (gesture == Gesture.Marquee) c.DrawRectangle(SelectionFill, White, Box);
     }
@@ -481,9 +504,9 @@ sealed class Viewport : Control, IDisposable
         var center = Center(doc, item); var extent = Metadata(item).Extent;
         var camera = Matrix4x4.CreateLookAt(center + new Vector3(3, 2.4f, 5), center, Vector3.UnitY) *
             Matrix4x4.CreateOrthographic(extent, extent, .1f, 20);
-        var bmp = new WriteableBitmap(new(144, 144), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        var bmp = new WriteableBitmap(new(144, 144), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         using var buffer = bmp.Lock();
-        renderer.Draw(mesh, camera, -10, false, 144, 144, buffer.Address, buffer.RowBytes);
+        renderer.Draw(mesh, camera, -10, false, 144, 144, buffer.Address, buffer.RowBytes, true);
         return bmp;
     }
 

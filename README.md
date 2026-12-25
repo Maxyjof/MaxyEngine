@@ -1,4 +1,4 @@
-# MaxyEngine · Maxy 0.3
+# MaxyEngine · Maxy 0.3.1
 
 用 C# 写游戏，也可以从编辑器里的空场景开始。Windows x64，.NET 10，Vulkan 1.3。这个版本提供三个能编辑、试玩和独立导出的项目，默认打开 Sandbox 展厅。
 
@@ -6,7 +6,7 @@
 
 解压完整发布包，双击 Maxy.exe。选中珊瑚色圆环，在检查器里把 Spin 的 Speed 改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。
 
-[0.3 操作指南、四阶段验收与已知限制](Docs/08-Maxy-0.3.md) · [Vulkan 实测](Docs/Vulkan.md) · [依赖说明](Docs/Dependencies.md) · [历史设计](Docs/README.md)
+[0.3.1 编辑器布局](Docs/09-Studio-0.3.1.md) · [0.3 操作指南、四阶段验收与已知限制](Docs/08-Maxy-0.3.md) · [Vulkan 实测](Docs/Vulkan.md) · [依赖说明](Docs/Dependencies.md) · [历史设计](Docs/README.md)
 
 ## 从源码开始
 
@@ -19,14 +19,14 @@ dotnet run --project tests/Maxy.Core.Checks -c Release
 dotnet run --project tests/Maxy.Playback.Checks -c Release
 dotnet run --project tests/Maxy.Checks -c Release
 ./Publish.ps1
-./artifacts/Maxy-0.3/Maxy.exe
+./artifacts/Maxy-0.3.1/Maxy.exe
 ```
 
 发布脚本会编译模块、空项目 SDK 和两个自包含宿主。重复发布请加 -Destination 指定新目录。单独调试宿主可使用下面的命令。游戏源目录的 bin 是 MSBuild 工作目录，编辑器需要发布后含 Bin/模块名.dll 的项目目录。
 
 ```powershell
-dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3/Projects/Sandbox
-dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3/Projects/PhysicsPlayground
+dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3.1/Projects/Sandbox
+dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3.1/Projects/PhysicsPlayground
 ```
 
 编辑器内新建与导出依赖发布包内 Templates 和 Player。Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖遵循[各自许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。

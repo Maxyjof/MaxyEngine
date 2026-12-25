@@ -14,7 +14,7 @@ namespace Maxy.Studio;
 
 sealed partial class Studio : Window
 {
-    const string Mint = "90ABFF", White = "E9EBF3", Gray = "A4AAB9", PanelColor = "20222A", Dark = "14151B", Blue = "526DE5", Inset = "181A21";
+    const string Mint = "83B5ED", White = "E2E2E2", Gray = "C0C0C0", PanelColor = "383838", Dark = "202020", Blue = "416181", Inset = "2A2A2A";
     static SolidColorBrush Ink(string hex) => new(Color.Parse("#" + hex));
     static TextBlock Label(string text, string color = White, double size = 13, bool bold = false) => new()
     {
@@ -37,11 +37,11 @@ sealed partial class Studio : Window
         var b = new Button
         {
             Content = text,
-            Background = Ink(accent ? Blue : "30333F"),
+            Background = Ink(accent ? Blue : "555555"),
             Foreground = Ink(White),
             Padding = new Thickness(10, 5),
             FontSize = 12,
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(2),
             Focusable = false,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
@@ -56,7 +56,7 @@ sealed partial class Studio : Window
         for (int i = 0; i < controls.Length; i++) Put(g, controls[i], i);
         return g;
     }
-    static Control VectorIcon(string data, string color = Gray, double size = 16) => new Avalonia.Controls.Shapes.Path
+    internal static Control VectorIcon(string data, string color = Gray, double size = 16) => new Avalonia.Controls.Shapes.Path
     {
         Data = Geometry.Parse(data),
         Stroke = Ink(color),
@@ -70,7 +70,7 @@ sealed partial class Studio : Window
 
     readonly GameProject project;
     readonly Viewport view;
-    readonly StackPanel inspector = new() { Spacing = 9, Margin = new Thickness(12) }, tree = new() { Spacing = 2 };
+    readonly StackPanel inspector = new() { Spacing = 0, Margin = new Thickness(0) }, tree = new() { Spacing = 0 };
     readonly TextBlock status = Label("", Gray, 12), stats = Label("", Gray, 11), hud = Label("", White, 14, true), hint = Label("", White, 12);
     readonly TextBox search = new() { PlaceholderText = "搜索对象", FontSize = 12 };
     readonly HashSet<Key> keys = [];
@@ -85,10 +85,12 @@ sealed partial class Studio : Window
     bool paused, closing;
     double last, delay, nextStats;
     readonly Action<string> toolShortcut;
+    readonly StackPanel sceneCommands, sceneExtras;
 
     public Studio(GameProject opened)
     {
         project = opened;
+        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         Width = 1540; Height = 944; MinWidth = 1120; MinHeight = 740;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ink(Dark);
@@ -100,11 +102,12 @@ sealed partial class Studio : Window
             if (!end) { view.Scene = drag with { Items = nodes }; return; }
             view.Scene = drag; drag = null; Edit(view.Scene with { Items = nodes });
         };
-        var logo = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M0 24 L6 1 L14 13 L23 1 L29 24 H22 L20 14 L14 23 L8 14 L6 24 Z"), Fill = Ink("91A4FF"), Width = 29, Height = 24 };
-        var brand = Row(12);
-        brand.Children.Add(logo); brand.Children.Add(Label("Maxy", White, 19, true));
+        var logo = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M0 24 L6 1 L14 13 L23 1 L29 24 H22 L20 14 L14 23 L8 14 L6 24 Z"), Fill = Ink("91A4FF"), Width = 21, Height = 18, Stretch = Stretch.Uniform };
+        var brand = Row(6);
+        brand.Children.Add(logo); brand.Children.Add(Label("Maxy", White, 14, true)); brand.Children.Add(Divider());
         var projects = Btn(project.Name + "   ▾", () => { });
-        projects.MaxWidth = 190;
+        projects.MaxWidth = 170; projects.Height = 22; projects.Padding = new(7, 1);
+        ToolTip.SetTip(projects, "新建、打开或切换项目");
         projects.Click += (_, _) =>
         {
             var menu = new ContextMenu();
@@ -120,31 +123,53 @@ sealed partial class Studio : Window
             menu.Open(projects);
         };
         brand.Children.Add(projects);
-        var transport = Row(5);
-        play = Btn("▶   运行", Toggle, true); pause = Btn("Ⅱ   暂停", Pause); pause.IsEnabled = false;
-        transport.Children.Add(play); transport.Children.Add(pause);
-        var actions = Row(6); actions.HorizontalAlignment = HorizontalAlignment.Right;
-        actions.Children.Add(Btn("撤销", () => Restore(undo, redo))); actions.Children.Add(Btn("重做", () => Restore(redo, undo)));
-        actions.Children.Add(Btn("保存", () => Save())); actions.Children.Add(Btn("导出游戏 ↗", Export, true));
+        brand.Children.Add(fileState);
+        var transport = Row(1);
+        play = Command(PlayPath, "运行", "运行项目   F5", Toggle, true);
+        pause = Command(PausePath, "暂停", "暂停或继续   空格", Pause);
+        advance = Command("M2 2 L13 10 2 18 Z M17 2 V18", "", "单帧步进", OneStep);
+        play.Width = pause.Width = advance.Width = 32;
+        Transport();
+        transport.Children.Add(play); transport.Children.Add(pause); transport.Children.Add(advance);
+        var actions = Row(2); actions.HorizontalAlignment = HorizontalAlignment.Right;
+        back = Command("M7 3 L1 9 7 15 M1 9 H12 Q19 9 19 18", "", "撤销   Ctrl + Z", () => Restore(undo, redo));
+        forward = Command("M13 3 L19 9 13 15 M19 9 H8 Q1 9 1 18", "", "重做   Ctrl + Y", () => Restore(redo, undo));
+        actions.Children.Add(back); actions.Children.Add(forward); actions.Children.Add(Divider());
+        actions.Children.Add(Command(DiskPath, "保存", "保存场景   Ctrl + S", () => Save()));
+        actions.Children.Add(Command(BookPath, "入门", "快速入门   F1", () => Guide(!tutorial.IsVisible)));
+        var export = Command(ExportPath, "导出游戏", "导出独立游戏", Export);
+        export.Background = Ink("484848"); export.Margin = new Thickness(7, 0, 3, 0);
+        actions.Children.Add(export);
+        layoutChoice.Click += (_, _) => LayoutPopup(); layoutChoice.Height = 22; layoutChoice.Padding = new(7, 1); actions.Children.Add(layoutChoice);
 
-        var tabs = Row(4);
-        sceneTab = Btn("场景", () => Tab(false)); gameTab = Btn("游戏", () => Tab(true));
+        var tabs = Row(0);
+        sceneTab = Command(Cube, "场景", "编辑场景", () => Tab(false));
+        gameTab = Command("M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15", "游戏", "预览游戏相机", () => Tab(true));
         tabs.Children.Add(sceneTab); tabs.Children.Add(gameTab);
-        var tools = Row(4); tools.HorizontalAlignment = HorizontalAlignment.Right;
-        foreach (var tool in new[] { "移动", "旋转", "缩放" })
+        var tools = Row(2); tools.HorizontalAlignment = HorizontalAlignment.Left;
+        var gridButton = Command(GridPath, "网格", "地面网格", () => { });
+        gridButton.Click += (_, _) => { view.GridVisible = !view.GridVisible; gridButton.Background = view.GridVisible ? Ink("416181") : Ink("484848"); view.InvalidateVisual(); };
+        var projection = Btn("透视   ▾", () => { });
+        projection.Padding = new(8, 1); projection.Height = 21; projection.Background = Ink("484848");
+        projection.Click += (_, _) =>
         {
-            var b = Btn(tool, () => SetTool(tool)); tools.Children.Add(b);
-        }
-        void SetTool(string name)
-        {
-            view.Tool = name;
-            foreach (var b in tools.Children.OfType<Button>()) b.Background = Ink((string?)b.Content == name ? "3D5087" : "30333F");
-            view.InvalidateVisual();
-        }
+            var menu = new ContextMenu();
+            foreach (var name in new[] { "透视", "正交", "顶视", "前视", "右视" })
+            {
+                var item = new MenuItem { Header = name }; item.Click += (_, _) =>
+                {
+                    view.Orthographic = name != "透视";
+                    if (name is "顶视" or "前视" or "右视") { view.Pitch = name == "顶视" ? 1.569f : .08f; view.Yaw = name == "右视" ? MathF.PI / 2 : 0; }
+                    projection.Content = (view.Orthographic ? "正交" : "透视") + "   ▾"; view.InvalidateVisual();
+                }; menu.Items.Add(item);
+            }
+            menu.Open(projection);
+        };
+        tools.Children.Add(projection);
+        tools.Children.Add(gridButton);
+        tools.Children.Add(Command(FocusPath, "", "聚焦选择   F", view.FrameSelection));
+        tools.Children.Add(Command(RotatePath, "复位", "重置相机", view.Reset));
         toolShortcut = SetTool;
-        SetTool("移动");
-        tools.Children.Add(Btn("网格", () => { view.GridVisible = !view.GridVisible; view.InvalidateVisual(); }));
-        tools.Children.Add(Btn("复位", view.Reset));
         var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view);
         overlay = Box(hud, "DE181C29", 10, 6); help = Box(hint, "DE181C29", 8, 6);
         foreach (var box in new[] { overlay, help })
@@ -153,72 +178,39 @@ sealed partial class Studio : Window
             box.VerticalAlignment = box == overlay ? VerticalAlignment.Top : VerticalAlignment.Bottom;
             box.IsHitTestVisible = false; screen.Children.Add(box);
         }
-        var center = new Grid { RowDefinitions = new("44,*") };
-        Put(center, Box(Columns("Auto,*", tabs, tools), PanelColor, 6), 0); Put(center, screen, 0, 1);
-        search.TextChanged += (_, _) => Tree();
-        var hierarchy = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(8) };
-        Put(hierarchy, search, 0); Put(hierarchy, new ScrollViewer { Content = tree, Margin = new Thickness(0, 8) }, 0, 1);
-        var commands = Row(4);
-        var plus = Btn("＋ 添加", () => { }, true);
-        plus.Click += (_, _) =>
-        {
-            var menu = new ContextMenu();
-            foreach (var p in project.Module.Prefabs)
-            {
-                var item = new MenuItem { Header = p.Title }; item.Click += (_, _) => Add(p); menu.Items.Add(item);
-            }
-            menu.Open(plus);
-        };
-        commands.Children.Add(plus); commands.Children.Add(Btn("复制", Duplicate)); commands.Children.Add(Btn("删除", Delete));
-        Put(hierarchy, commands, 0, 2);
+        BuildRail(screen); SetTool("移动");
+        var center = new Grid { RowDefinitions = new("23,24,*") };
+        Put(center, Box(tabs, "2B2B2B", 0), 0);
+        var sceneActions = Row(2); sceneActions.HorizontalAlignment = HorizontalAlignment.Right;
+        var gizmo = Command(Cube, "Gizmos", "显示或隐藏变换手柄", () => { });
+        gizmo.Click += (_, _) => { view.Gizmos = !view.Gizmos; gizmo.Background = Ink(view.Gizmos ? Blue : "505050"); view.InvalidateVisual(); };
+        gizmo.Background = Ink(Blue); sceneActions.Children.Add(gizmo);
+        sceneCommands = tools; sceneExtras = sceneActions;
+        var sceneTools = Box(Columns("*,Auto", tools, sceneActions), "393939", 1);
+        Put(center, sceneTools, 0, 1); Put(center, screen, 0, 2);
+        var left = SplitVertical(Hierarchy(), consoleRows, "*,0,0");
+        var middle = SplitVertical(center, liveGame, "*,0,0");
         Closing += (_, e) => { if (!closing && saved != view.Scene) { e.Cancel = true; Dispatcher.UIThread.Post(async () => { if (await CanLeave()) { closing = true; Close(); } }); } };
-        dock = new(this, hierarchy, center, new ScrollViewer { Content = inspector }, Assets(), Path.Combine(Program.Root, "layout.json"));
-        var root = new Grid { RowDefinitions = new("54,*,28") };
+        dock = new(this, left, middle, new ScrollViewer { Content = inspector }, Assets(), Path.Combine(Program.Root, "layout.json"));
+        var root = new Grid { RowDefinitions = new("23,32,*,21") };
         transport.HorizontalAlignment = HorizontalAlignment.Center;
-        Put(root, Box(Columns("*,Auto,*", brand, transport, actions), Inset, 10), 0);
-        Put(root, dock, 0, 1);
+        Put(root, MainMenu(), 0);
+        var bar = Box(Columns("*,Auto,*", brand, transport, actions), "242424", 0); bar.Padding = new Thickness(7, 0);
+        Put(root, bar, 0, 1);
+        Put(root, dock, 0, 2);
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        Put(root, Box(Columns("Auto,*,Auto", Label("  VULKAN   /   0.3     ", Mint, 11, true), status, stats), Inset, 5), 0, 2);
-        Content = root;
+        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.1      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
+        Put(root, tutorial, 0, 2);
+        Content = root; SetupDual(left, middle);
         var initial = Array.FindIndex(view.Scene.Items, n => n.Components.Count > 0);
         Select(view.Scene.Items.Length > 0 ? [Math.Max(initial, 0)] : [], false); Tab(false);
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => keys.Clear();
         timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message); } };
         Opened += (_, _) => { timer.Start(); if (Program.Args.Contains("--verify")) Verify(); };
-        Closed += (_, _) => { timer.Stop(); view.Game?.Dispose(); DisposeAssets(); view.Dispose(); project.Dispose(); };
+        Closed += (_, _) => { timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
     }
 
-    void Tree()
-    {
-        tree.Children.Clear();
-        var items = view.Scene.Items;
-        tree.Children.Add(Box(Label("▾   " + Path.GetFileNameWithoutExtension(project.ScenePath) + "    ·    " + items.Length, Gray, 12, true), PanelColor, 6));
-        var grouped = items.Select((node, i) => (node, i)).ToLookup(pair => pair.node.Parent);
-        void Branch(Guid? parent, int depth)
-        {
-            foreach (var (n, i) in grouped[parent])
-            {
-                if (n.Name.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase))
-                {
-                    var selected = view.Selection.Contains(i);
-                    var line = Row(9); line.Margin = new Thickness(5 + depth * 13, 0, 0, 0);
-                    line.Children.Add(VectorIcon(Cube, project.Module.Prefabs.First(p => p.Kind == n.Kind).Tint, 13));
-                    line.Children.Add(Label(n.Name, selected ? White : "CFD3E1", 13, selected));
-                    var cell = Box(line, selected ? "3D5087" : PanelColor, 6, 4);
-                    cell.PointerPressed += (_, e) =>
-                    {
-                        Select([i], e.KeyModifiers.HasFlag(KeyModifiers.Control));
-                        if (e.ClickCount == 2) view.FrameSelection();
-                        view.Focus();
-                    };
-                    tree.Children.Add(cell);
-                }
-                Branch(n.Id, depth + 1);
-            }
-        }
-        Branch(null, 0);
-    }
     void Select(int[] indices, bool additive)
     {
         if (!additive) view.Selection.Clear();
@@ -228,7 +220,11 @@ sealed partial class Studio : Window
     }
     void Refresh()
     {
-        Title = $"{(saved != view.Scene ? "* " : "")}{project.Name}   /   Maxy 0.3";
+        Title = $"{(saved != view.Scene ? "* " : "")}{project.Name}   /   Maxy 0.3.1";
+        fileState.Text = saved == view.Scene ? "已保存" : "● 未保存";
+        fileState.Foreground = Ink(saved == view.Scene ? Gray : "FFC271");
+        back.IsEnabled = undo.Count > 0 && view.Game == null; forward.IsEnabled = redo.Count > 0 && view.Game == null;
+        back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
         Tree(); Inspect(); view.InvalidateVisual();
     }
     bool Locked()
@@ -356,8 +352,12 @@ sealed partial class Studio : Window
     }
     void Tab(bool game)
     {
-        view.GameTab = game;
-        gameTab.Background = Ink(game ? "3D5087" : "30333F"); sceneTab.Background = Ink(!game ? "3D5087" : "30333F");
+        game = game && !dock.Dual; view.GameTab = game;
+        sceneCommands.IsEnabled = sceneExtras.IsEnabled = !game; sceneCommands.Opacity = sceneExtras.Opacity = game ? .45 : 1;
+        gameTab.Background = game ? Ink(PanelColor) : Brushes.Transparent;
+        sceneTab.Background = !game ? Ink(PanelColor) : Brushes.Transparent;
+        navigation.IsVisible = palette.IsVisible = !game;
+        tutorial.IsVisible = false;
         overlay.IsVisible = help.IsVisible = game && view.Game != null;
         view.Focus(); view.InvalidateVisual();
     }
@@ -370,7 +370,7 @@ sealed partial class Studio : Window
                 project.Module.Validate(view.Scene);
                 view.Game = Playback.Start(project.Module, view.Scene);
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
-                play.Content = "■   停止"; pause.IsEnabled = true;
+                Transport();
                 Log("运行中   ·   F5 停止，空格暂停，R 重开"); Tab(true);
             }
             catch (Exception e) { Log(e.GetBaseException().Message); return; }
@@ -378,18 +378,20 @@ sealed partial class Studio : Window
         else
         {
             view.Game.Dispose(); view.Game = null; keys.Clear();
-            paused = false; pause.IsEnabled = false; pause.Content = "Ⅱ   暂停"; play.Content = "▶   运行";
+            paused = false; Transport();
             Tab(false); Log("已停止   ·   场景已恢复");
         }
-        inspector.IsEnabled = view.Game == null;
+        inspector.IsEnabled = view.Game == null; UpdateGameView(); Refresh();
     }
     void Pause()
     {
         if (view.Game == null) return;
-        paused = !paused; pause.Content = paused ? "▷   继续" : "Ⅱ   暂停"; keys.Clear(); view.Focus();
+        paused = !paused; Transport(); keys.Clear(); view.Focus();
     }
     void KeyPressed(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F1) { Guide(!tutorial.IsVisible); e.Handled = true; return; }
+        if (e.Key == Key.Escape && tutorial.IsVisible) { Guide(false); e.Handled = true; return; }
         if (e.Key == Key.F5) { Toggle(); e.Handled = true; return; }
         if (e.Source is TextBox) return;
         if (view.Game != null)
@@ -409,6 +411,7 @@ sealed partial class Studio : Window
         }
         else if (e.Key == Key.Delete) Delete();
         else if (e.Key == Key.F) view.FrameSelection();
+        else if (e.Key == Key.Q) toolShortcut("平移");
         else if (e.Key == Key.W) toolShortcut("移动");
         else if (e.Key == Key.E) toolShortcut("旋转");
         else if (e.Key == Key.R) toolShortcut("缩放");
@@ -432,7 +435,7 @@ sealed partial class Studio : Window
             }
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
-        last = now;
+        UpdateGameView(); last = now;
         if (now > nextStats)
         {
             stats.Text = $"{view.PixelWidth} × {view.PixelHeight}     {view.TriangleCount:N0} tris     {(view.Cached ? "缓存" : view.FrameMilliseconds.ToString("F2") + " ms")}  ";
@@ -450,6 +453,15 @@ sealed partial class Studio : Window
                 bmp.Render(this); bmp.Save(Path.Combine(dir, name + ".png"), new PngBitmapEncoderOptions());
             }
             await Task.Delay(800); Shot("editor");
+            if (Program.Args.Contains("--layouts"))
+            {
+                dock.SetDual(true); await Task.Delay(600); Shot("dual");
+                Toggle(); await Task.Delay(240); Pause(); double before = view.Time; OneStep();
+                if (!paused || view.Time <= before || second?.Game != view.Game) throw new Exception("Dual playback failed");
+                await Task.Delay(150); Shot("step"); Toggle(); dock.SetDual(false); await Task.Delay(300);
+                view.Orthographic = true; view.InvalidateVisual(); await Task.Delay(250); Shot("ortho"); view.Orthographic = false; view.InvalidateVisual();
+            }
+            Guide(true); await Task.Delay(170); Shot("guide"); Guide(false);
             var p = project.Module.Prefabs.First(x => !x.Unique);
             Add(p); Delete(); Restore(undo, redo); Restore(undo, redo);
             if (view.Scene != saved) throw new Exception("Undo failed");

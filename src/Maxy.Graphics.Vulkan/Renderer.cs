@@ -245,7 +245,7 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdPipelineBarrier(cmd, src, dst, 0, 0, null, 0, null, 1, &barrier);
     }
 
-    private void Pass(bool shadow, uint count, bool preview)
+    private void Pass(bool shadow, uint count, bool preview, bool transparent = false)
     {
         var w = shadow ? ShadowSize : width;
         var h = shadow ? ShadowSize : height;
@@ -267,7 +267,7 @@ public sealed unsafe partial class Renderer : IDisposable
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
             LoadOp = AttachmentLoadOp.Clear,
             StoreOp = AttachmentStoreOp.Store,
-            ClearValue = new() { Color = preview ? new(.155f, .17f, .21f, 1f) : new(.70f, .82f, .91f, 1f) }
+            ClearValue = new() { Color = transparent ? new(0f, 0f, 0f, 0f) : preview ? new(.155f, .17f, .21f, 1f) : new(.70f, .82f, .91f, 1f) }
         };
         RenderingInfo info = new()
         {
@@ -287,6 +287,9 @@ public sealed unsafe partial class Renderer : IDisposable
     }
 
     public void Draw(ReadOnlySpan<Vertex> mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch)
+        => Draw(mesh, camera, distance, grid, w, h, dest, pitch, false);
+
+    public void Draw(ReadOnlySpan<Vertex> mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch, bool transparent)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || pitch < w * 4 || dest == 0) throw new ArgumentException("Invalid BGRA output surface");
@@ -330,7 +333,7 @@ public sealed unsafe partial class Renderer : IDisposable
         Pass(true, (uint)mesh.Length, false);
         Barrier(lightMap, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal,
             zStages, PipelineStageFlags.FragmentShaderBit, AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);
-        Pass(false, (uint)mesh.Length, distance < 0);
+        Pass(false, (uint)mesh.Length, distance < 0, transparent);
         Barrier(color, ImageLayout.ColorAttachmentOptimal, ImageLayout.TransferSrcOptimal,
             PipelineStageFlags.ColorAttachmentOutputBit, PipelineStageFlags.TransferBit,
             AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
