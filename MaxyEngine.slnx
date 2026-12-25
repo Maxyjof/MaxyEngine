@@ -16,6 +16,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Maxy.Checks/Maxy.Checks.csproj" />
     <Project Path="tests/Maxy.Core.Checks/Maxy.Core.Checks.csproj" />
+    <Project Path="tests/Maxy.Native.Checks/Maxy.Native.Checks.csproj" />
     <Project Path="tests/Maxy.Playback.Checks/Maxy.Playback.Checks.csproj" />
   </Folder>
 </Solution>

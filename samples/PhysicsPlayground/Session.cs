@@ -69,8 +69,8 @@ sealed class Session : IPlaySession
                 Box(new(7.25f * side, 5, 0), new(.25f, 5.5f, 5.5f), 0);
                 Box(new(0, 5, 5.25f * side), new(7.5f, 5.5f, .25f), 0);
             }
-            speed = scene.Speed;
             var player = scene.Items.Single(i => i.Kind == "Driver");
+            speed = GameModule.DriverSpeed.Read(player);
             Vehicle = world.CreateEntity(player.Name, player.Id);
             var position = new Vector3(player.X, .51f, player.Z);
             var yaw = player.Yaw * MathF.PI / 180;

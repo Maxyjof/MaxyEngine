@@ -10,7 +10,6 @@ public sealed class Run : IPlaySession
     public const float StepSeconds = 1f / 60;
     private readonly World world = new();
     private readonly BoardPhysics board;
-    private readonly Document scene;
     private readonly Entity player;
     private readonly Node[] gems;
     private readonly Node goal;
@@ -32,11 +31,11 @@ public sealed class Run : IPlaySession
     public bool Unlocked => Collected.Count == gems.Length;
 
     // Simulation is driven by a component on the player, registered in the same world as prop scripts.
-    private sealed class Pilot(Run run) : Component
+    private sealed class Pilot(Run run, float speed) : Component
     {
         public override void Update(float deltaSeconds)
         {
-            var p = run.board.Step(run.input * run.scene.Speed, deltaSeconds);
+            var p = run.board.Step(run.input * speed, deltaSeconds);
             Transform.Position = new(p.X, 0, p.Y);
         }
     }
@@ -44,7 +43,7 @@ public sealed class Run : IPlaySession
     public Run(PhysicsHost host, Document snapshot)
     {
         CubeRules.Validate(snapshot);
-        scene = snapshot;
+        var scene = snapshot;
         goal = scene.Items.Single(i => i.Kind == "Goal");
         gems = scene.Items.Where(i => i.Kind == "Gem").ToArray();
         try
@@ -62,8 +61,9 @@ public sealed class Run : IPlaySession
                     transform.Parent = world.Find(pid)?.Transform ?? throw new InvalidDataException("找不到父实体");
                 ApplyPose(transform, node);
             }
-            player = world.Find(scene.Items.Single(i => i.Kind == "Player").Id)!;
-            player.AddComponent(new Pilot(this));
+            var actor = scene.Items.Single(i => i.Kind == "Player");
+            player = world.Find(actor.Id)!;
+            player.AddComponent(new Pilot(this, GameModule.PlayerSpeed.Read(actor)));
             board = host.CreateBoard(Position, scene.Items.Where(i => i.Kind == "Wall")
                 .Select(i => new Obstacle(i.Position, i.Scale, i.Yaw * MathF.PI / 180)));
         }

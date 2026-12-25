@@ -1,0 +1,323 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Maxy.Runtime;
+
+namespace Maxy.Studio;
+
+sealed partial class Studio
+{
+    void ShowSettings(bool build = false)
+    {
+        _ = SettingsWindow(build).ShowDialog(this);
+    }
+
+    async Task VerifySettings(string dir)
+    {
+        foreach (var (build, native) in new[] { (false, false), (true, false), (true, true) })
+        {
+            var dialog = SettingsWindow(build, verify: build, previewNative: native);
+            var closed = dialog.ShowDialog(this);
+            try
+            {
+                await Task.Delay(200);
+                using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
+                capture.Render(dialog);
+                capture.Save(Path.Combine(dir, native ? "native-aot.png" : build ? "build-settings.png" : "settings.png"), new PngBitmapEncoderOptions());
+            }
+            finally
+            {
+                dialog.Close();
+                await closed;
+            }
+        }
+    }
+
+    Window SettingsWindow(bool build, bool verify = false, bool previewNative = false)
+    {
+        var dialog = new Window
+        {
+            FontFamily = FontFamily,
+            Icon = Icon,
+            Width = 758,
+            Height = 492,
+            MinWidth = 640,
+            MinHeight = 400,
+            Background = Ink(PanelColor),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false
+        };
+        var root = new Grid { RowDefinitions = new("*,Auto") };
+        dialog.Content = root;
+        var nav = new StackPanel { Spacing = 1 };
+        var heading = Label(project.Name, White, 13, true);
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(heading, project.Root);
+        var nameBox = Box(heading, "333333", 11);
+        nav.Children.Add(nameBox);
+        var page = new Border();
+        var caption = Label("", White, 16, true);
+        caption.Margin = new(17, 0);
+        var details = new Grid { RowDefinitions = new("42,*") };
+        Put(details, caption, 0);
+        Put(details, new ScrollViewer { Content = page }, 0, 1);
+        var sidebar = Box(nav, "303030", 0);
+        sidebar.BorderBrush = Ink(Dark);
+        sidebar.BorderThickness = new(0, 0, 1, 0);
+        Put(root, Columns("154,*", sidebar, details), 0);
+
+        static TextBox Field(string hint = "") => new()
+        {
+            MinWidth = 0,
+            MinHeight = 0,
+            Height = 24,
+            FontSize = 12,
+            PlaceholderText = hint,
+            Foreground = Ink(White),
+            Background = Ink(Inset),
+            CornerRadius = new(1),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            BorderThickness = default,
+            Padding = new(6, 0)
+        };
+        static TextBlock Value(string value)
+        {
+            var label = Label(value, White, 12);
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(label, value);
+            return label;
+        }
+        static void Section(StackPanel panel, string name, params (string Caption, Control Input)[] fields)
+        {
+            var title = Box(Label(name, White, 12, true), "454545", 0);
+            title.Padding = new(17, 5);
+            title.BorderBrush = Ink(Inset);
+            title.BorderThickness = new(0, 1);
+            panel.Children.Add(title);
+            var content = new StackPanel { Spacing = 5, Margin = new(24, 9, 20, 12) };
+            foreach (var (caption, input) in fields)
+            {
+                var line = Columns("132,*", Label(caption, Gray, 12), input);
+                line.MinHeight = 23;
+                content.Children.Add(line);
+            }
+            panel.Children.Add(content);
+        }
+
+        var title = Field(project.Name);
+        var width = Field();
+        var height = Field();
+        var fullscreen = new CheckBox { Content = "全屏启动", MinHeight = 24, FontSize = 12 };
+        var hudEnabled = new CheckBox { Content = "显示游戏 HUD", MinHeight = 24, FontSize = 12 };
+        var executable = Field(project.ModuleName);
+        var backend = new ComboBox
+        {
+            ItemsSource = new[] { "托管  (.NET JIT)", "Native AOT  (暂不支持导出)" },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinHeight = 0,
+            Height = 26,
+            Padding = new(6, 1),
+            Background = Ink(Inset),
+            FontSize = 12,
+            CornerRadius = new(1)
+        };
+        var projectSlot = new Border();
+        var buildSlot = new Border();
+        var projectPage = new StackPanel();
+        var buildPage = new StackPanel();
+        var resolution = Columns("*,24,*", width, Label("  ×", Gray, 12), height);
+        ToolTip.SetTip(width, "窗口宽度  640–3840");
+        ToolTip.SetTip(height, "窗口高度  480–2160");
+        Section(projectPage, "项目信息", ("项目目录", Value(project.Root)),
+            ("游戏模块", Value(project.ModuleName + ".dll")), ("启动场景", Value(Path.GetFileName(project.ScenePath))));
+        Section(projectPage, "独立播放器", ("脚本后端", projectSlot), ("窗口标题", title), ("窗口尺寸", resolution),
+            ("显示模式", fullscreen), ("游戏界面", hudEnabled));
+        var note = Label("窗口尺寸使用逻辑像素。内部渲染分辨率最高为 1920 × 1080。", Gray, 12);
+        note.Margin = new(24, 0, 20, 8);
+        note.TextWrapping = TextWrapping.Wrap;
+        projectPage.Children.Add(note);
+
+        var suffix = Label(" .exe", Gray, 12);
+        var output = Value("");
+        var backendNote = Label("", Gray, 12);
+        backendNote.TextWrapping = TextWrapping.Wrap;
+        backendNote.Margin = new(24, 0, 20, 8);
+        Section(buildPage, "目标平台", ("平台", Value("Windows   /   x64")), ("脚本后端", buildSlot),
+            ("启动场景", Value(Path.GetFileName(project.ScenePath))));
+        Section(buildPage, "输出", ("可执行文件名", Columns("*,32", executable, suffix)),
+            ("构建目录", Value(Path.Combine(Program.Root, "Builds"))), ("相对路径预览", output));
+        buildPage.Children.Add(backendNote);
+
+        var message = Label("", Gray, 12);
+        message.TextWrapping = TextWrapping.Wrap;
+        message.Margin = new(0, 0, 10, 0);
+        var actions = Row(6);
+        var reset = Btn("恢复默认值", () => { });
+        var cancel = Btn("取消", () => dialog.Close());
+        var save = Btn("保存", () => { });
+        var export = Btn("保存并构建", () => { }, true);
+        foreach (var b in new[] { reset, cancel, save, export })
+        {
+            b.Focusable = true;
+            b.MinWidth = 68;
+            b.Height = 27;
+            b.Padding = new(11, 0);
+            actions.Children.Add(b);
+        }
+        var footer = Box(Columns("*,Auto", message, actions), "303030", 10);
+        footer.BorderBrush = Ink(Dark);
+        footer.BorderThickness = new(0, 1, 0, 0);
+        Put(root, footer, 0, 1);
+        const string screenIcon = "M1 2H17V13H1Z M9 13V16 M5 16H13";
+        Button Nav(string text, string icon)
+        {
+            var button = Btn(text, () => { });
+            button.Content = Columns("24,*", VectorIcon(icon, White, 14), Label(text, White, 12));
+            button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Padding = new(12, 0);
+            button.Focusable = true;
+            button.Height = 29;
+            button.CornerRadius = new(0);
+            nav.Children.Add(button);
+            return button;
+        }
+        var playerTab = Nav("项目设置", screenIcon);
+        var buildTab = Nav("构建设置", Cube);
+        void Navigate(bool showBuild)
+        {
+            (showBuild ? projectSlot : buildSlot).Child = null;
+            (showBuild ? buildSlot : projectSlot).Child = backend;
+            page.Child = showBuild ? buildPage : projectPage;
+            playerTab.Background = showBuild ? Brushes.Transparent : Ink(Blue);
+            buildTab.Background = showBuild ? Ink(Blue) : Brushes.Transparent;
+            caption.Text = showBuild ? "构建设置" : "项目设置";
+            dialog.Title = caption.Text + "  —  " + project.Name;
+            export.IsVisible = showBuild;
+            save.Background = Ink(showBuild ? "555555" : Blue);
+        }
+        playerTab.Click += (_, _) => Navigate(false);
+        buildTab.Click += (_, _) => Navigate(true);
+        Navigate(build);
+
+        string? loadError = null;
+        void Populate(BuildSettings settings)
+        {
+            width.Text = settings.Width.ToString();
+            height.Text = settings.Height.ToString();
+            title.Text = settings.WindowTitle;
+            executable.Text = settings.ExecutableName;
+            fullscreen.IsChecked = settings.Fullscreen;
+            hudEnabled.IsChecked = settings.ShowHud;
+            backend.SelectedIndex = settings.Backend == BuildBackend.Managed ? 0 : 1;
+        }
+        try { Populate(BuildSettings.Load(project.Root)); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            loadError = ex.Message + " 修复文件，或点击“恢复默认值”后保存以替换原配置。";
+            Log(loadError);
+            Populate(new());
+        }
+
+        void Warn(string text)
+        {
+            message.Foreground = Ink("F5C47C");
+            message.Text = text;
+            ToolTip.SetTip(message, text);
+        }
+        bool hasPlayer = File.Exists(Path.Combine(Program.Root, "Player", "Maxy.Player.exe"));
+        BuildSettings? Check()
+        {
+            bool native = backend.SelectedIndex == 1;
+            var name = executable.Text ?? "";
+            if (name.Length == 0) name = project.ModuleName;
+            output.Text = project.ModuleName + "-[时间戳]" + Path.DirectorySeparatorChar + name + ".exe";
+            ToolTip.SetTip(output, output.Text);
+            backendNote.Foreground = Ink(native ? "F5C47C" : Gray);
+            backendNote.Text = native
+                ? "Native AOT 需要在编译时注册游戏模块。当前仅验证了内核，尚未接入独立播放器。编辑器试玩仍使用 .NET JIT。"
+                : hasPlayer ? "托管构建包含 .NET 运行时和游戏模块。分发时请保留整个构建目录。" : "开发版未附独立播放器。可保存配置并在编辑器中试玩。";
+            save.IsEnabled = export.IsEnabled = false;
+            if (loadError != null) { Warn(loadError); return null; }
+            if (backend.SelectedIndex < 0) { Warn("请选择脚本后端。"); return null; }
+            if (!int.TryParse(width.Text, out int w) || !int.TryParse(height.Text, out int h))
+            {
+                Warn("项目设置中的窗口宽度和高度必须是整数。");
+                return null;
+            }
+            var draft = new BuildSettings
+            {
+                WindowTitle = title.Text ?? "",
+                Width = w,
+                Height = h,
+                Fullscreen = fullscreen.IsChecked == true,
+                ShowHud = hudEnabled.IsChecked == true,
+                ExecutableName = executable.Text ?? "",
+                Backend = native ? BuildBackend.NativeAot : BuildBackend.Managed
+            };
+            try { draft.Validate(); }
+            catch (InvalidDataException ex) { Warn(ex.Message); return null; }
+            save.IsEnabled = true;
+            export.IsEnabled = !native && hasPlayer;
+            if (native) Warn("Native AOT 暂仅支持保存。试玩使用 .NET JIT。");
+            else
+            {
+                message.Foreground = Ink(Gray);
+                message.Text = "ProjectSettings.json";
+                ToolTip.SetTip(message, Path.Combine(project.Root, "ProjectSettings.json"));
+            }
+            return draft;
+        }
+        void Apply(bool runExport)
+        {
+            var draft = Check();
+            if (draft == null) return;
+            try
+            {
+                if (runExport) draft.EnsureSupported();
+                draft.Save(project.Root);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException)
+            {
+                Warn(ex.Message);
+                Log(ex.Message);
+                return;
+            }
+            Log("已保存项目设置   " + project.Name);
+            dialog.Close();
+            if (runExport) ExportNow();
+        }
+        foreach (var field in new[] { title, width, height, executable })
+            field.TextChanged += (_, _) => Check();
+        backend.SelectionChanged += (_, _) => Check();
+        reset.Click += (_, _) => { loadError = null; Populate(new()); Check(); };
+        ToolTip.SetTip(reset, "重置两页设置，保存后生效");
+        save.Click += (_, _) => Apply(false);
+        export.Click += (_, _) => Apply(true);
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(); }
+        };
+        if (verify)
+        {
+            var original = Check() ?? throw new InvalidDataException(message.Text);
+            width.Text = "639";
+            if (Check() != null || save.IsEnabled || export.IsEnabled)
+                throw new InvalidOperationException("窗口尺寸校验未生效");
+            Populate(original with { ExecutableName = "CON" });
+            if (Check() != null || save.IsEnabled) throw new InvalidOperationException("文件名校验未生效");
+            Navigate(false);
+            Populate(original with { Backend = BuildBackend.NativeAot });
+            Navigate(true);
+            if (Check()?.Backend != BuildBackend.NativeAot || !save.IsEnabled || export.IsEnabled)
+                throw new InvalidOperationException("Native AOT 构建限制未生效");
+            Populate(original);
+            if (Check() != original) throw new InvalidOperationException("设置回读不一致");
+            if (previewNative) Populate(original with { Backend = BuildBackend.NativeAot });
+        }
+        Check();
+        return dialog;
+    }
+}

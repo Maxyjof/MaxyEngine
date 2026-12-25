@@ -1,9 +1,9 @@
 {
-  "Speed": 5,
   "Items": [
     {
       "Name": "Player",
       "Kind": "Player",
+      "Parameters": { "MoveSpeed": 5 },
       "X": -5,
       "Z": 3,
       "Id": "7015e8c6-c3f1-4cc3-a8e7-23c0c08f25b0"

@@ -4,11 +4,13 @@
 
 ## 第一次运行
 
-解压完整发布包，双击 Maxy.exe。选中珊瑚色圆环，在检查器里把 Spin 的 Speed 改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。
+解压完整发布包，双击 Maxy.exe。选中珊瑚色圆环，在检查器中添加「自转」组件，把转速改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。
 
 [0.3.1 编辑器布局](Docs/09-Studio-0.3.1.md) · [0.3 操作指南、四阶段验收与已知限制](Docs/08-Maxy-0.3.md) · [Vulkan 实测](Docs/Vulkan.md) · [依赖说明](Docs/Dependencies.md) · [历史设计](Docs/README.md)
 
 ## 从源码开始
+
+日常开发用 PowerShell 7 运行 `./Develop.ps1`，验证三个项目用 `./Develop.ps1 -Verify`。开发宿主可以新建和试玩，独立导出需要附带 Player 的发布包。参阅 [项目设置和 Native AOT 验证](Docs/10-NativeAOT.md)。
 
 在 PowerShell 7 使用 .NET 10 SDK，也可用 Rider 打开 MaxyEngine.slnx。首次还原需要 NuGet。
 
@@ -29,4 +31,4 @@ dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3.
 dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3.1/Projects/PhysicsPlayground
 ```
 
-编辑器内新建与导出依赖发布包内 Templates 和 Player。Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖遵循[各自许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。
+新建项目使用 Templates，托管导出需要 Player。Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖遵循[各自许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。

@@ -9,6 +9,7 @@ public interface IGameModule : IDisposable
 {
     Prefab[] Prefabs { get; }
     string[] Scripts { get; }
+    ObjectField[] Fields(Document scene, Node node) => [];
     void Validate(Document scene);
     IPlaySession Start(Document scene);
     List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview);
@@ -21,19 +22,38 @@ public interface IPlaySession : IDisposable
     string? Result { get; }
 }
 
+/// <summary>Project-owned scalar controls. Only the module defines their target and meaning.</summary>
+public sealed record ObjectField(string Group, string Key, string Label, float Default, float Min, float Max, string Unit = "", string? LegacyKey = null)
+{
+    public float Read(Node node)
+    {
+        var value = node.Parameters.GetValueOrDefault(Key, Default);
+        if (!float.IsFinite(value) || value < Min || value > Max) throw new InvalidDataException($"{node.Name} 的{Label}须在 {Min} 到 {Max} 之间");
+        return value;
+    }
+    public Node Write(Node node, float value)
+    {
+        var updated = node with { Parameters = new(node.Parameters) { [Key] = value } };
+        _ = Read(updated);
+        return updated;
+    }
+}
+
 public record Prefab(string Kind, string Title, float Height, float Extent, bool Unique = false, bool Grounded = false, bool FixedSize = false, bool Scriptable = true, string Tint = "9FAFFD");
 public record Node(string Name, string Kind, float X = 0, float Z = 0, float Y = 0, float Yaw = 0, float Scale = 1, string Script = "", float Pitch = 0, float Roll = 0, float ScaleY = 1, float ScaleZ = 1)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid? Parent { get; init; }
-    public Dictionary<string, Dictionary<string, float>> Components { get; init; } = new();
+    public Dictionary<string, Dictionary<string, float>> Components { get; init => field = value ?? new(); } = new();
+    public Dictionary<string, float> Parameters { get; init => field = value ?? new(); } = new();
+    public HashSet<string> DisabledComponents { get; init => field = value ?? new(); } = new();
     [JsonIgnore] public Vector2 Position => new(X, Z);
     [JsonIgnore] public Vector3 Translation => new(X, Y, Z);
     [JsonIgnore] public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(Yaw * MathF.PI / 180, Pitch * MathF.PI / 180, Roll * MathF.PI / 180);
     [JsonIgnore] public Vector3 Scaling => new(Scale, Scale * ScaleY, Scale * ScaleZ);
     [JsonIgnore] public Matrix4x4 Local => Matrix4x4.CreateScale(Scaling) * Matrix4x4.CreateFromQuaternion(Rotation) * Matrix4x4.CreateTranslation(Translation);
 }
-public record Document(Node[] Items, float Speed = 5)
+public record Document(Node[] Items)
 {
     public Matrix4x4 Matrix(Node node)
     {
@@ -49,20 +69,54 @@ public record Document(Node[] Items, float Speed = 5)
 
     public void Validate()
     {
-        if (Items == null || Items.Length > 2048 || Items.Any(n => n == null || n.Id == Guid.Empty || string.IsNullOrWhiteSpace(n.Kind) || string.IsNullOrWhiteSpace(n.Name) || n.Components == null || n.Components.Values.Any(fields => fields == null || fields.Values.Any(v => !float.IsFinite(v))) || n.Script == null ||
+        if (Items == null || Items.Length > 2048 || Items.Any(n => n == null || n.Id == Guid.Empty || string.IsNullOrWhiteSpace(n.Kind) || string.IsNullOrWhiteSpace(n.Name) || n.Parameters == null || n.Parameters.Values.Any(v => !float.IsFinite(v)) || n.DisabledComponents == null || n.Components == null || n.DisabledComponents.Any(key => string.IsNullOrEmpty(key) || !n.Components.ContainsKey(key)) || n.Components.Values.Any(fields => fields == null || fields.Values.Any(v => !float.IsFinite(v))) || n.Script == null ||
            !float.IsFinite(n.X + n.Y + n.Z + n.Pitch + n.Yaw + n.Roll + n.Scale + n.ScaleY + n.ScaleZ) || n.Scale <= 0 || n.ScaleY <= 0 || n.ScaleZ <= 0) ||
-           Items.Select(a => a.Id).Distinct().Count() != Items.Length || !float.IsFinite(Speed)) throw new InvalidDataException("无效的场景对象或重复 ID");
-        foreach (var n in Items) if (n.Parent != null) _ = Matrix(n);
+           Items.Select(a => a.Id).Distinct().Count() != Items.Length) throw new InvalidDataException("无效的场景对象或重复 ID");
+        // Visit each parent chain once. A deep hierarchy should not cause a recursive stack overflow.
+        var index = Items.ToDictionary(n => n.Id);
+        var visited = new HashSet<Guid>();
+        var path = new HashSet<Guid>();
+        foreach (var n in Items)
+        {
+            if (visited.Contains(n.Id)) continue;
+            path.Clear();
+            var current = n;
+            while (!visited.Contains(current.Id))
+            {
+                if (!path.Add(current.Id)) throw new InvalidDataException("层级循环");
+                if (current.Parent is not Guid parent) break;
+                if (!index.TryGetValue(parent, out current)) throw new InvalidDataException("父对象不存在");
+            }
+            visited.UnionWith(path);
+        }
     }
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    public static Document Load(string path)
+    private static readonly ProjectJson Codec = new(new JsonSerializerOptions(Json));
+    public static Document Load(string path, IGameModule? module = null)
     {
-        var doc = JsonSerializer.Deserialize<Document>(File.ReadAllText(path), Json) ?? throw new InvalidDataException("场景为空");
-        doc.Validate(); return doc;
+        using var source = JsonDocument.Parse(File.ReadAllBytes(path));
+        var doc = source.RootElement.Deserialize(Codec.Document) ?? throw new InvalidDataException("场景为空");
+        doc.Validate();
+        if (module != null)
+        {
+            for (int i = 0; i < doc.Items.Length; i++)
+            {
+                var node = doc.Items[i];
+                foreach (var field in module.Fields(doc, node))
+                {
+                    if (!node.Parameters.ContainsKey(field.Key) && field.LegacyKey is string legacy && source.RootElement.TryGetProperty(legacy, out var previous))
+                        node = field.Write(node, previous.GetSingle());
+                    _ = field.Read(node);
+                }
+                doc.Items[i] = node;
+            }
+        }
+        return doc;
     }
     public void Save(string path)
     {
         Validate(); var temp = path + "." + Guid.NewGuid() + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json)); File.Move(temp, path, true);
+        try { File.WriteAllText(temp, JsonSerializer.Serialize(this, Codec.Document)); File.Move(temp, path, true); }
+        finally { File.Delete(temp); }
     }
 }

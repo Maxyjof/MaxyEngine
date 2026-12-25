@@ -7,7 +7,7 @@ namespace Maxy.Runtime;
 /// <summary>Opening a project executes its trusted C# module. This context isolates dependencies, not permissions.</summary>
 public sealed class GameProject : IDisposable
 {
-    record Metadata(string Name, string Module, string Scene, string[]? NativeBindings = null);
+    internal sealed record Metadata(string Name, string Module, string Scene, string[]? NativeBindings = null);
     // Native callback stubs must keep their managed binding assembly alive for the process lifetime.
     // Cache only that dependency context. Game code still lives in a collectible context.
     static readonly Dictionary<string, Plugin> NativeContexts = new(StringComparer.OrdinalIgnoreCase);
@@ -37,7 +37,7 @@ public sealed class GameProject : IDisposable
             return File.Exists(path) ? LoadUnmanagedDllFromPath(path) : 0;
         }
     }
-    readonly Plugin plugin;
+    readonly Plugin? plugin;
     public string[] NativeBindings { get; }
     public string Manifest { get; }
     public string Root { get; }
@@ -46,12 +46,16 @@ public sealed class GameProject : IDisposable
     public string ScenePath { get; }
     public Document Scene { get; }
     public IGameModule Module { get; }
-    public static GameProject Open(string manifest) => new(Path.GetFullPath(Directory.Exists(manifest) ? Path.Combine(manifest, "Game.maxy") : manifest));
-    GameProject(string manifest)
+    static string Resolve(string manifest) => Path.GetFullPath(Directory.Exists(manifest) ? Path.Combine(manifest, "Game.maxy") : manifest);
+    public static GameProject Open(string manifest) => new(Resolve(manifest));
+    // Statically linked hosts select the module at compile time. No plugin path or assembly scan.
+    public static GameProject OpenStatic<T>(string manifest, string moduleName) where T : IGameModule, IBehaviourProvider, new()
+        => new(Resolve(manifest), moduleName, static () => new T());
+    GameProject(string manifest, string? expected = null, Func<IGameModule>? factory = null)
     {
         Manifest = manifest;
         Root = Path.GetDirectoryName(manifest)!;
-        var data = JsonSerializer.Deserialize<Metadata>(File.ReadAllText(manifest), Document.Json);
+        var data = JsonSerializer.Deserialize(File.ReadAllText(manifest), ProjectJson.Default.Metadata);
         if (data == null || string.IsNullOrWhiteSpace(data.Name) || string.IsNullOrWhiteSpace(data.Module) ||
            !data.Module.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '-') ||
            string.IsNullOrWhiteSpace(data.Scene) || Path.GetFileName(data.Scene) != data.Scene || !data.Scene.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
@@ -59,16 +63,27 @@ public sealed class GameProject : IDisposable
         Name = data.Name;
         ModuleName = data.Module;
         ScenePath = Path.Combine(Root, data.Scene);
-        Scene = Document.Load(ScenePath);
+
+        NativeBindings = data.NativeBindings ?? [];
+        if (factory != null)
+        {
+            if (ModuleName != expected) throw new InvalidDataException("静态宿主与项目模块不匹配");
+            Module = factory();
+            try { Scene = Document.Load(ScenePath, Module); Module.Validate(Scene); }
+            catch { Dispose(); throw; }
+            return;
+        }
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported) throw new NotSupportedException("请使用静态游戏入口");
         string folder = Path.Combine(Root, "Bin");
         var dll = Path.Combine(folder, ModuleName + ".dll");
         if (!File.Exists(dll)) throw new FileNotFoundException("请先将项目模块发布到 Bin 目录", dll);
-        NativeBindings = data.NativeBindings ?? [];
+
         plugin = new Plugin(folder, NativeBindings);
         try
         {
             var type = plugin.LoadFromAssemblyPath(dll).GetExportedTypes().Single(t => !t.IsAbstract && typeof(IGameModule).IsAssignableFrom(t));
             Module = (IGameModule)Activator.CreateInstance(type)!;
+            Scene = Document.Load(ScenePath, Module);
             Module.Validate(Scene);
         }
         catch { Dispose(); throw; }
@@ -78,6 +93,6 @@ public sealed class GameProject : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        try { Module?.Dispose(); } finally { plugin.Unload(); }
+        try { Module?.Dispose(); } finally { plugin?.Unload(); }
     }
 }

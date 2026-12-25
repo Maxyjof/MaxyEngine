@@ -2,6 +2,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\samples\CubeRun\CubeRun.csproj" />
+    <ProjectReference Include="../../samples/Sandbox/Sandbox.csproj" />
+    <ProjectReference Include="../../samples/PhysicsPlayground/PhysicsPlayground.csproj" />
+    <Content Include="../../samples/Sandbox/Main.scene" Link="Sandbox.scene" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../samples/PhysicsPlayground/Main.scene" Link="Playground.scene" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../samples/CubeRun/Main.scene" Link="Main.scene" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

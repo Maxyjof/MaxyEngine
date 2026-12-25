@@ -7,18 +7,40 @@ public static class ProjectFiles
 {
     static readonly string[] Notices = ["LICENSE", "THIRD-PARTY.txt", "DotNet-LICENSE.txt", "DotNet-NOTICES.txt"];
 
-    public static string Export(GameProject project, Document scene, string appRoot)
+    const string host = "Maxy.Player.exe";
+
+    public static BuildSettings ValidateExport(GameProject project, Document scene, string appRoot)
     {
+        var settings = BuildSettings.Load(project.Root);
+        settings.EnsureSupported();
+        string name = ExecutableName(settings, project);
+        BuildSettings.ValidateExecutable(name);
         scene.Validate();
         project.Module.Validate(scene);
         Playback.ValidateComponents(project.Module, scene);
         var player = Path.Combine(appRoot, "Player");
-        const string host = "Maxy.Player.exe";
         if (!File.Exists(Path.Combine(player, host)))
             throw new FileNotFoundException("缺少独立运行时。请先执行 Publish.ps1 并使用发布版编辑器。");
+        if (!host.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(player, name + ".exe")))
+            throw new InvalidDataException("可执行文件名与独立运行时文件冲突。");
+        foreach (var module in project.NativeBindings.Prepend(project.ModuleName))
+        {
+            if (!File.Exists(Path.Combine(project.Root, "Bin", module + ".dll")))
+                throw new FileNotFoundException($"项目缺少 Bin/{module}.dll，请重新编译项目。");
+        }
+        return settings;
+    }
+
+    static string ExecutableName(BuildSettings settings, GameProject project) =>
+        settings.ExecutableName.Length == 0 ? project.ModuleName : settings.ExecutableName;
+
+    public static string Export(GameProject project, Document scene, string appRoot)
+    {
+        var settings = ValidateExport(project, scene, appRoot);
+        var player = Path.Combine(appRoot, "Player");
         var tag = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
         var folder = Path.GetFullPath(Path.Combine(appRoot, "Builds", project.ModuleName + "-" + tag));
-        var exe = Path.Combine(folder, project.ModuleName + ".exe");
+        var exe = Path.Combine(folder, ExecutableName(settings, project) + ".exe");
         Directory.CreateDirectory(folder);
         CopyTree(player, folder, host);
         foreach (var file in Notices)
@@ -27,6 +49,7 @@ public static class ProjectFiles
             if (File.Exists(source)) File.Copy(source, Path.Combine(folder, file), true);
         }
         WriteProject(folder, project.Root, project.Name, project.ModuleName, scene, project.NativeBindings);
+        settings.Save(folder);
         // Leave no launchable executable in an incomplete export.
         File.Copy(Path.Combine(player, host), exe);
         return exe;
@@ -45,7 +68,9 @@ public static class ProjectFiles
         if (Path.GetRelativePath(template, folder.FullName).Split(Path.DirectorySeparatorChar)[0] != ".."
             && !Path.IsPathRooted(Path.GetRelativePath(template, folder.FullName)))
             throw new IOException("新工程不能创建在模板目录内。");
+        var settings = BuildSettings.Load(template);
         folder.Create();
+        settings.Save(folder.FullName);
         if (Directory.Exists(code)) CopyTree(code, Path.Combine(folder.FullName, "Code"));
         return WriteProject(folder.FullName, template, folder.Name, "Sandbox", scene);
     }
@@ -61,7 +86,7 @@ public static class ProjectFiles
         scene.Save(Path.Combine(folder, "Main.scene"));
         var manifest = Path.Combine(folder, "Game.maxy");
         File.WriteAllText(manifest, JsonSerializer.Serialize(
-            new { Name = name, Module = module, Scene = "Main.scene", NativeBindings = bindings }, Document.Json));
+            new GameProject.Metadata(name, module, "Main.scene", bindings), ProjectJson.Default.Metadata));
         return manifest;
     }
 

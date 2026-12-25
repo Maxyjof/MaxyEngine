@@ -1,0 +1,44 @@
+param([switch]$Verify,[switch]$BuildOnly)
+$ErrorActionPreference='Stop'
+Push-Location $PSScriptRoot
+try {
+    # Framework-dependent development host. No dotnet publish or game export.
+    dotnet build MaxyEngine.slnx -c Release
+    if ($LASTEXITCODE) {throw 'Build failed'}
+    $hostRoot=Join-Path $PSScriptRoot 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
+    $checks=Join-Path $PSScriptRoot 'tests/Maxy.Checks/bin/Release/net10.0'
+    foreach ($name in 'Sandbox','CubeRun','PhysicsPlayground') {
+        $project=Join-Path $hostRoot "Projects/$name"
+        New-Item "$project/Bin" -ItemType Directory -Force | Out-Null
+        foreach($file in 'Game.maxy','Main.scene') {
+            if (!(Test-Path -LiteralPath "$project/$file")) {
+                Copy-Item -LiteralPath "samples/$name/$file" -Destination $project
+            }
+        }
+        Copy-Item -LiteralPath "$checks/$name.dll" -Destination "$project/Bin"
+        if ($name -eq 'Sandbox') {
+            New-Item "$project/Startup.project" -ItemType File -Force | Out-Null
+        } else {
+            Copy-Item -LiteralPath "$checks/JoltPhysicsSharp.dll","$checks/runtimes/win-x64/native/joltc.dll" -Destination "$project/Bin"
+        }
+        if ($name -eq 'CubeRun') {Copy-Item -LiteralPath "$checks/Maxy.Physics3D.Jolt.dll" -Destination "$project/Bin"}
+    }
+    $template=Join-Path $hostRoot 'Templates/Sandbox'
+    New-Item "$template/Code/SDK","$template/Bin" -ItemType Directory -Force|Out-Null
+    Copy-Item 'samples/Sandbox/Game.maxy' $template
+    Copy-Item 'samples/Sandbox/Empty.scene' "$template/Main.scene"
+    Copy-Item 'samples/Sandbox/GameModule.cs' "$template/Code"
+    Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
+    Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
+    Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK"
+    dotnet build "$template/Code/Game.csproj" -c Release "-p:BaseIntermediateOutputPath=$hostRoot/TemplateObj/" "-p:OutputPath=$hostRoot/TemplateBin/"
+    if ($LASTEXITCODE) {throw 'Template failed'}
+    $exe=Join-Path $hostRoot 'Maxy.exe'
+    if ($Verify) {
+        $process=Start-Process -FilePath $exe -ArgumentList '--verify-all','--inspect' -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(90000) -or $process.ExitCode) {throw "Studio verification failed. See $hostRoot"}
+    } elseif (!$BuildOnly) {
+        & $exe
+    }
+    Write-Output $exe
+} finally {Pop-Location}

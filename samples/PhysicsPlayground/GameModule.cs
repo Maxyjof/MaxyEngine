@@ -16,6 +16,8 @@ public sealed class GameModule : IGameModule
         new("Violet", "紫箱 × 4", 1.8f, 4.7f, false, true, false, false, "C591FC")
     ];
     public string[] Scripts => [];
+    internal static readonly ObjectField DriverSpeed = new("装卸车控制", "MoveSpeed", "行驶速度", 8, 1, 12, "m/s", "Speed");
+    public ObjectField[] Fields(Document scene, Node node) => node.Kind == "Driver" ? [DriverSpeed] : [];
 
     internal const float Side = .9f;
     internal static int Count(string kind) => kind switch
@@ -32,8 +34,7 @@ public sealed class GameModule : IGameModule
         scene.Validate();
         if (scene.Items.Length is < 2 or > 64 || scene.Items.Count(n => n.Kind == "Driver") != 1)
             throw new InvalidDataException("保留一辆装卸车和至少一组货箱，最多 64 个对象。");
-        if (!float.IsFinite(scene.Speed) || scene.Speed is < 1 or > 12)
-            throw new InvalidDataException("车速须在 1 至 12 之间。");
+        _ = DriverSpeed.Read(scene.Items.Single(n => n.Kind == "Driver"));
 
         for (int i = 0; i < scene.Items.Length; i++)
         {

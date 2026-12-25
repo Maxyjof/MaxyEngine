@@ -45,15 +45,15 @@ sealed partial class Studio
             }
             menu.Items.Add(head);
         }
-        Group("文件", ("新建项目…", () => Pick(true)), ("打开项目…", () => Pick(false)), ("保存场景      Ctrl+S", () => Save()), ("导出游戏…", Export), ("退出", () => Close()));
-        Group("编辑", ("撤销      Ctrl+Z", () => Restore(undo, redo)), ("重做      Ctrl+Y", () => Restore(redo, undo)), ("复制      Ctrl+D", Duplicate), ("删除      Delete", Delete), ("运行 / 停止      F5", Toggle), ("暂停 / 继续", Pause), ("单帧步进", OneStep));
+        Group("文件", ("新建项目…", () => Pick(true)), ("打开项目…", () => Pick(false)), ("保存场景      Ctrl+S", () => Save()), ("构建设置…", Export), ("退出", () => Close()));
+        Group("编辑", ("撤销      Ctrl+Z", () => Restore(undo, redo)), ("重做      Ctrl+Y", () => Restore(redo, undo)), ("复制      Ctrl+D", Duplicate), ("删除      Delete", Delete), ("运行 / 停止      F5", Toggle), ("暂停 / 继续", Pause), ("单帧步进", OneStep), ("项目设置…", () => ShowSettings()));
         Group("资源", ("打开项目目录", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(project.Root) { UseShellExecute = true })));
         Group("游戏对象", project.Module.Prefabs.Select(p => (p.Title, (Action)(() => Add(p)))).ToArray());
         var components = Playback.Catalog(project.Module);
-        if (components.Count > 0) Group("组件", components.Select(pair => (pair.Key, (Action)(() =>
+        if (components.Count > 0) Group("组件", components.Select(pair => (Playback.Title(project.Module, pair.Key), (Action)(() =>
         {
             var i = view.Selected;
-            if (i < 0) { Log("请先选择对象"); return; }
+            if (i < 0 || view.Selection.Count != 1) { Log("请只选择一个对象"); return; }
             var n = view.Scene.Items[i];
             if (!project.Module.Prefabs.First(p => p.Kind == n.Kind).Scriptable || n.Components.ContainsKey(pair.Key)) { Log("此对象不可添加该组件"); return; }
             var nodes = view.Scene.Items.ToArray();

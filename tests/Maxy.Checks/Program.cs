@@ -36,16 +36,34 @@ using (IGameModule module = new GameModule())
     string file = Path.Combine(Path.GetTempPath(), $"maxy-{Guid.NewGuid():N}.scene");
     try
     {
-        var changed = scene with { Speed = 7 };
+        var speed = CheckSpeed(module, scene, "Player", 5);
+        var changed = scene with { Items = scene.Items.Select(n => n.Kind == "Player" ? speed.Write(n, 7) : n).ToArray() };
         changed.Save(file);
         var loaded = Document.Load(file);
-        if (loaded.Speed != 7 || !SameScene(loaded, scene)) throw new Exception("Scene roundtrip");
+        if (speed.Read(loaded.Items.Single(n => n.Kind == "Player")) != 7 || !SameScene(loaded, changed))
+            throw new Exception("Scene roundtrip");
+        using (var fast = (Run)module.Start(loaded))
+        {
+            var start = fast.Position;
+            for (int i = 0; i < 30; i++) fast.Step(Vector2.UnitX);
+            if (Math.Abs(fast.Position.X - start.X - 3.5f) > .05f) throw new Exception("MoveSpeed ignored");
+        }
         var items = loaded.Items.ToArray();
         items[0] = items[0] with { X = items[1].X, Z = items[1].Z };
         try { var invalid = loaded with { Items = items }; module.Validate(invalid); invalid.Save(file); throw new Exception("Overlap accepted"); }
         catch (InvalidDataException) { }
-        if (!SameScene(Document.Load(file), scene)) throw new Exception("Invalid save overwrote file");
-        Console.WriteLine("PASS scene save / reload / reject overlap");
+        if (!SameScene(Document.Load(file), changed)) throw new Exception("Invalid save overwrote file");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        if (json.ContainsKey("Speed")) throw new Exception("Unexpected global speed");
+        json["Speed"] = 9;
+        File.WriteAllText(file, json.ToJsonString());
+        if (!SameScene(Document.Load(file, module), changed)) throw new Exception("Legacy value overrode object speed");
+        json["Items"]![0]!.AsObject().Remove("Parameters");
+        File.WriteAllText(file, json.ToJsonString());
+        var migrated = Document.Load(file, module);
+        if (speed.Read(migrated.Items[0]) != 9 || migrated.Items.Skip(1).Any(n => n.Parameters.ContainsKey("MoveSpeed")))
+            throw new Exception("Legacy speed migration");
+        Console.WriteLine("PASS scene save / reload / reject overlap / player speed / legacy migration");
     }
     finally { File.Delete(file); }
 
@@ -91,6 +109,46 @@ for (int i = 0; i < 3; i++)
     if (session.Result != null || !session.Hud.Contains("0 / 3")) throw new Exception("Reloaded session invalid");
 }
 Console.WriteLine("PASS dispose and reopen Cube Run module");
+
+using (IGameModule yard = new PhysicsPlayground.GameModule())
+{
+    var port = Document.Load(Path.Combine(AppContext.BaseDirectory, "Playground.scene"));
+    CheckSpeed(yard, port, "Driver", 8);
+    using var session = yard.Start(port);
+    session.Step(Vector2.UnitX);
+}
+
+using (IGameModule sandbox = new Sandbox.GameModule())
+{
+    var gallery = Document.Load(Path.Combine(AppContext.BaseDirectory, "Sandbox.scene"));
+    CheckSpeed(sandbox, gallery, "Visitor", 4.5f);
+    var copy = new Node("Second", "Visitor");
+    var two = new Document([.. gallery.Items, copy]);
+    if (sandbox.Fields(two, copy).Length != 0) throw new Exception("Uncontrolled visitor shows speed");
+    var still = new Document([new Node("Exhibit", "Torus")]);
+    using var session = sandbox.Start(still);
+    var before = sandbox.Build(still, session, 0, true).ToArray();
+    session.Step(Vector2.UnitX);
+    if (!before.SequenceEqual(sandbox.Build(still, session, 0, true))) throw new Exception("Moved non-visitor");
+}
+Console.WriteLine("PASS module speed fields / invalid values / stationary exhibits");
+
+static ObjectField CheckSpeed(IGameModule module, Document doc, string kind, float expected)
+{
+    module.Validate(doc);
+    var actor = doc.Items.Single(n => n.Kind == kind);
+    var field = doc.Items.SelectMany(n => module.Fields(doc, n)).Single();
+    if (module.Fields(doc, actor).Single() != field || field.Key != "MoveSpeed" || actor.Parameters[field.Key] != expected
+        || field.Read(actor with { Parameters = new() }) != expected) throw new Exception($"Invalid {kind} controls");
+    var invalid = actor with { Parameters = new() { [field.Key] = field.Max + 1 } };
+    try
+    {
+        module.Validate(doc with { Items = doc.Items.Select(n => n.Id == actor.Id ? invalid : n).ToArray() });
+        throw new Exception($"Invalid {kind} speed accepted");
+    }
+    catch (InvalidDataException) { }
+    return field;
+}
 
 static bool SameScene(Document left, Document right) =>
     System.Text.Json.JsonSerializer.Serialize(left.Items) == System.Text.Json.JsonSerializer.Serialize(right.Items);

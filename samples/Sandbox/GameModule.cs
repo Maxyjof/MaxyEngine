@@ -6,7 +6,7 @@ using static System.MathF;
 namespace Sandbox;
 
 /// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
-public sealed class GameModule : IGameModule
+public sealed partial class GameModule : IGameModule
 {
     public Prefab[] Prefabs { get; } =
     [
@@ -22,6 +22,10 @@ public sealed class GameModule : IGameModule
         new("Bench","木椅",.3f,3.5f)
     ];
     public string[] Scripts => [];
+    private static readonly ObjectField VisitorSpeed = new("访客控制", "MoveSpeed", "步行速度", 4.5f, 1, 12, "m/s", "Speed");
+    private static Node? Controlled(Document scene) => scene.Items.FirstOrDefault(n => n.Kind == "Visitor");
+    public ObjectField[] Fields(Document scene, Node node) =>
+        node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed] : [];
     private readonly Dictionary<string, Vertex[]> models;
     private readonly List<Vertex> frame = new(40000);
     private readonly Vertex[] floor;
@@ -35,6 +39,7 @@ public sealed class GameModule : IGameModule
     public void Validate(Document scene)
     {
         scene.Validate();
+        if (Controlled(scene) is { } visitor) _ = VisitorSpeed.Read(visitor);
         foreach (var item in scene.Items)
             if (!models.ContainsKey(item.Kind)) throw new InvalidDataException($"未知预制体 {item.Kind}");
     }
@@ -72,9 +77,9 @@ public sealed class GameModule : IGameModule
         readonly string? name;
         public Tour(Document doc)
         {
-            var subject = doc.Items.FirstOrDefault(n => n.Kind == "Visitor") ?? doc.Items.FirstOrDefault(n => n.Parent == null);
+            var subject = Controlled(doc);
             if (subject == null) return;
-            speed = doc.Speed;
+            speed = VisitorSpeed.Read(subject);
             name = subject.Name;
             var children = doc.Items.ToLookup(n => n.Parent);
             var pending = new Stack<Guid>();
@@ -85,8 +90,8 @@ public sealed class GameModule : IGameModule
                 foreach (var n in children[id]) pending.Push(n.Id);
             }
         }
-        public string Hud => name == null ? "空场景" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
-        public string Hint => name == null ? "返回编辑模式添加对象" : "WASD / 方向键    自由移动";
+        public string Hud => name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
+        public string Hint => name == null ? "添加访客后可使用 WASD 移动" : "WASD / 方向键    自由移动";
         public string? Result => null;
         public void Step(Vector2 input)
         {

@@ -9,6 +9,8 @@ public sealed class GameModule : IGameModule
     private readonly Island island = new();
     private readonly Island thumbnail = new(empty: true);
     private PhysicsHost? physics;
+    internal static readonly ObjectField PlayerSpeed = new("玩家控制", "MoveSpeed", "移动速度", 5, 1, 12, "m/s", "Speed");
+    public ObjectField[] Fields(Document scene, Node node) => node.Kind == "Player" ? [PlayerSpeed] : [];
 
     public Prefab[] Prefabs { get; } =
     [

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/Sandbox/Showcase.cs" Link="Showcase.cs" />
     <ProjectReference Include="../../src/Maxy.Runtime/Maxy.Runtime.csproj" />
   </ItemGroup>
 </Project>

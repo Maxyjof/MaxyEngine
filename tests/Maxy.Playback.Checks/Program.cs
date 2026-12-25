@@ -7,6 +7,16 @@ var catalog = Playback.Catalog(module);
 if (catalog["Drift"]["Speed"] != 2 || catalog["Bob"]["Amplitude"] != .25f ||
     !catalog.ContainsKey("Spin") || !catalog.ContainsKey("Pulse") || catalog["Drift"].Count != 1)
     throw new Exception("Inspector metadata");
+if (Playback.Title(module, "Bob") != "浮动" || Playback.Title(module, "Spin", "Speed") != "转速"
+    || Playback.Unit(module, "Bob", "Amplitude") != "m" || Playback.Unit(module, "Spin", "Speed") != "°/s"
+    || Playback.Title(module, "Missing") != "Missing" || Playback.Title(module, "Drift", "Speed") != "Speed"
+    || Playback.Unit(module, "Drift", "Speed") != "")
+    throw new Exception("Reflection label metadata");
+catalog["Drift"]["Speed"] = 99;
+if (Playback.Catalog(module)["Drift"]["Speed"] != 2 || Drift.Created != 1)
+    throw new Exception("Uncached inspector or leaked mutable default values");
+if (typeof(Behaviour).Assembly.GetExportedTypes().Any(t => t.IsSubclassOf(typeof(Behaviour))))
+    throw new Exception("Project behaviours leaked into runtime");
 var root = new Node("Origin", "Point", X: 10);
 var child = new Node("Child", "Point", Y: 2, Pitch: 14, Yaw: -25, Roll: 39, Scale: 1.2f, ScaleZ: .5f)
 {
@@ -59,16 +69,75 @@ foreach (var argsToReject in new Dictionary<string, Dictionary<string, float>>[]
 }
 Console.WriteLine("PASS inspector, project components, transform composition, play isolation, restart, cleanup, invalid data");
 
+using var manual = new ExplicitModule();
+var registered = Playback.Catalog(manual);
+if (registered.Count != 1 || registered["Move"]["Rate"] != 4 ||
+    Playback.Title(manual, "Move") != "行进" || Playback.Title(manual, "Move", "Rate") != "速度" ||
+    Playback.Unit(manual, "Move", "Rate") != "m/s")
+    throw new Exception("Explicit catalog or metadata failure");
+var moving = root with
+{
+    Components = new() { ["Move"] = new() },
+    Parameters = new() { ["Factor"] = 2 }
+};
+var disabled = moving with { DisabledComponents = ["Move"] };
+var disabledScene = new Document([disabled]);
+var constructors = Drift.Created;
+for (var i = 0; i < 10; i++)
+{
+    Playback.ValidateComponents(manual, disabledScene);
+    _ = Playback.Catalog(manual);
+}
+if (manual.Registrations != 1 || Drift.Created != constructors)
+    throw new Exception("Explicit registration unexpectedly used component constructors");
+int beforeStart = Drift.StartedCount;
+int beforeDestroy = Drift.Removed;
+using (var paused = Playback.Start(manual, disabledScene))
+{
+    paused.Step(Vector2.Zero);
+    Playback.Build(manual, disabledScene, paused, 1);
+    var snapshot = manual.Seen!.Items[0];
+    if (Drift.StartedCount != beforeStart || snapshot.X != disabled.X)
+        throw new Exception("Disabled component must skip Start and Update");
+    snapshot.Parameters.Clear();
+    snapshot.DisabledComponents.Clear();
+    if (disabled.Parameters["Factor"] != 2 || !disabled.DisabledComponents.Contains("Move"))
+        throw new Exception("Session-owned dictionaries mutated authored scene");
+}
+if (Drift.Removed != beforeDestroy + 1)
+    throw new Exception("OnDestroy missing for disabled component");
+
+var activeScene = new Document([moving]);
+using (var active = Playback.Start(manual, activeScene))
+{
+    active.Step(Vector2.Zero);
+    Playback.Build(manual, activeScene, active, 1);
+    if (Drift.StartedCount != beforeStart + 1 || MathF.Abs(manual.Seen!.Items[0].X - 10 - 4f / 60) > .0001f)
+        throw new Exception("Explicit default setter failed");
+}
+
+try
+{
+    Playback.ValidateComponents(manual, scene);
+    throw new Exception("Explicit registration should replace reflection scanning");
+}
+catch (InvalidDataException) { }
+Console.WriteLine("PASS project-only reflection, inspector cache, explicit registration, lifecycle and isolated dictionaries");
+
 public sealed class Drift : Behaviour
 {
     public float Speed { get; set; } = 2;
     public float Computed => Speed * 2;
+    public static int Created;
     public static int Removed;
+    public static int StartedCount;
+    public Drift() => Created++;
+    public override void Start() => StartedCount++;
     public override void Update(float deltaSeconds) => Transform.Position += Vector3.UnitX * Speed * deltaSeconds;
     public override void OnDestroy() => Removed++;
 }
 
-sealed class Example : IGameModule
+class Example : IGameModule
 {
     public Prefab[] Prefabs { get; } = [new("Point", "Point", 1, 1)];
     public string[] Scripts => [];
@@ -94,5 +163,16 @@ sealed class Example : IGameModule
         public string? Result => null;
         public void Step(Vector2 input) => Steps++;
         public void Dispose() => host.Disposals++;
+    }
+}
+
+sealed class ExplicitModule : Example, IBehaviourProvider
+{
+    public int Registrations;
+    public void Register(BehaviourRegistry registry)
+    {
+        Registrations++;
+        registry.Add("Move", "行进", static () => new Drift(),
+            new BehaviourField<Drift>("Rate", "速度", "m/s", 4f, static (c, v) => c.Speed = v));
     }
 }

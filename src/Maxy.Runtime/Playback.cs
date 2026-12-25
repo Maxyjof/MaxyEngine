@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maxy.Rendering;
 
 namespace Maxy.Runtime;
@@ -7,118 +8,141 @@ namespace Maxy.Runtime;
 /// <summary>Project behaviours use local transforms. Public read/write float properties appear in the inspector.</summary>
 public abstract class Behaviour : Component { }
 
-public sealed class Bob : Behaviour
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property)]
+public sealed class InspectorLabelAttribute(string title, string unit = "") : Attribute
 {
-    public float Speed { get; set; } = 2f;
-    public float Amplitude { get; set; } = .25f;
-    private float time;
-    private float baseY;
-    public override void Start() => baseY = Transform.Position.Y;
-    public override void Update(float deltaSeconds)
+    public string Title { get; } = title;
+    public string Unit { get; } = unit;
+}
+
+/// <summary>Opt in to explicit registration to avoid scanning an assembly or invoking reflected setters.</summary>
+public interface IBehaviourProvider
+{
+    void Register(BehaviourRegistry registry);
+}
+
+public sealed record BehaviourField<T>(string Name, string Title, string Unit, float Default, Action<T, float> Set)
+    where T : Behaviour;
+
+public sealed class BehaviourRegistry
+{
+    internal sealed record Field(string Title, string Unit, float Default, Action<Behaviour, float> Set);
+    internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields);
+    internal readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
+    private bool sealedRegistry;
+    internal BehaviourRegistry() { }
+
+    /// <summary>Use stable keys for scene files. The factory must return a fresh instance each time.</summary>
+    public void Add<T>(string key, string title, Func<T> factory, params BehaviourField<T>[] fields) where T : Behaviour
     {
-        time += deltaSeconds;
-        Transform.Position = Transform.Position with { Y = baseY + Amplitude * MathF.Sin(time * Speed) };
+        ArgumentNullException.ThrowIfNull(factory);
+        var map = new Dictionary<string, Field>(StringComparer.Ordinal);
+        foreach (var f in fields)
+        {
+            ArgumentNullException.ThrowIfNull(f.Set);
+            map.Add(f.Name, new(f.Title, f.Unit, f.Default, (instance, value) => f.Set((T)instance, value)));
+        }
+        Store(key, new(title, factory, map));
     }
-}
 
-public sealed class Spin : Behaviour
-{
-    public float Speed { get; set; } = 45f;
-    public override void Update(float deltaSeconds)
-        => Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Speed * deltaSeconds * MathF.PI / 180) * Transform.Rotation;
-}
-
-public sealed class Pulse : Behaviour
-{
-    public float Speed { get; set; } = 2f;
-    public float Amplitude { get; set; } = .15f;
-    private float time;
-    private Vector3 initial;
-    public override void Start() => initial = Transform.Scale;
-    public override void Update(float deltaSeconds)
+    private void Store(string key, Entry entry)
     {
-        time += deltaSeconds;
-        Transform.Scale = initial * MathF.Max(.001f, 1f + Amplitude * MathF.Sin(time * Speed));
+        if (sealedRegistry) throw new InvalidOperationException("组件注册已结束");
+        if (string.IsNullOrWhiteSpace(key) || entry.Fields.Any(f => string.IsNullOrWhiteSpace(f.Key) || !float.IsFinite(f.Value.Default)))
+            throw new InvalidDataException($"组件名称或默认值无效 {key}");
+        if (!Entries.TryAdd(key, entry))
+            throw new InvalidDataException($"多个组件使用了名称 {key}");
+    }
+
+    internal static BehaviourRegistry Create(IGameModule module)
+    {
+        var registry = new BehaviourRegistry();
+        if (module is IBehaviourProvider provider) provider.Register(registry);
+        else if (RuntimeFeature.IsDynamicCodeSupported) registry.Discover(module.GetType().Assembly);
+        else throw new NotSupportedException("Native AOT 模块需显式注册 IBehaviourProvider");
+        registry.sealedRegistry = true;
+        return registry;
+    }
+
+    private void Discover(Assembly assembly)
+    {
+        foreach (var type in assembly.GetExportedTypes())
+        {
+            if (!type.IsSubclassOf(typeof(Behaviour)) || type.IsAbstract || type.ContainsGenericParameters ||
+                type.GetConstructor(Type.EmptyTypes) == null) continue;
+            Behaviour CreateInstance() => (Behaviour)Activator.CreateInstance(type)!;
+            var prototype = CreateInstance();
+            var fields = new Dictionary<string, Field>(StringComparer.Ordinal);
+            foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (p.PropertyType != typeof(float) || p.GetMethod?.IsPublic != true ||
+                    p.SetMethod?.IsPublic != true || p.GetIndexParameters().Length != 0) continue;
+                var meta = p.GetCustomAttribute<InspectorLabelAttribute>();
+                fields.Add(p.Name, new(meta?.Title ?? p.Name, meta?.Unit ?? "", (float)p.GetValue(prototype)!,
+                    (component, value) => p.SetValue(component, value)));
+            }
+            Store(type.Name, new(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name, CreateInstance, fields));
+        }
     }
 }
 
 public static class Playback
 {
-    // Never retain project Types in static state. GameProject unloads a collectible assembly.
-    private static Dictionary<string, Type> Discover(IGameModule module)
+    // Do not retain collectible project assemblies after the owning project is released.
+    private static readonly ConditionalWeakTable<IGameModule, Lazy<BehaviourRegistry>> Cache = new();
+    private static BehaviourRegistry Registry(IGameModule module)
+        => Cache.GetValue(module, static m => new(() => BehaviourRegistry.Create(m))).Value;
+
+    public static string Title(IGameModule module, string component, string? field = null)
     {
-        var types = new Dictionary<string, Type>(StringComparer.Ordinal);
-        foreach (var assembly in new[] { typeof(Behaviour).Assembly, module.GetType().Assembly }.Distinct())
-        foreach (var type in assembly.GetExportedTypes())
-        {
-            if (!type.IsSubclassOf(typeof(Behaviour)) || type.IsAbstract || type.ContainsGenericParameters ||
-                type.GetConstructor(Type.EmptyTypes) == null) continue;
-            if (!types.TryAdd(type.Name, type))
-                throw new InvalidDataException($"多个组件使用了名称 {type.Name}");
-        }
-        return types;
+        if (!Registry(module).Entries.TryGetValue(component, out var entry)) return field ?? component;
+        if (field == null) return entry.Title;
+        return entry.Fields.GetValueOrDefault(field)?.Title ?? field;
     }
 
-    private static IEnumerable<PropertyInfo> Fields(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-        .Where(p => p.PropertyType == typeof(float) && p.GetMethod?.IsPublic == true &&
-                    p.SetMethod?.IsPublic == true && p.GetIndexParameters().Length == 0);
+    public static string Unit(IGameModule module, string component, string field)
+        => Registry(module).Entries.GetValueOrDefault(component)?.Fields.GetValueOrDefault(field)?.Unit ?? "";
 
     public static Dictionary<string, Dictionary<string, float>> Catalog(IGameModule module)
-    {
-        var result = new Dictionary<string, Dictionary<string, float>>(StringComparer.Ordinal);
-        foreach (var (name, type) in Discover(module))
-        {
-            var defaults = Activator.CreateInstance(type)!;
-            result[name] = Fields(type).ToDictionary(p => p.Name, p => (float)p.GetValue(defaults)!);
-        }
-        return result;
-    }
-
-    private static Behaviour Instantiate(Node node, string name, Dictionary<string, float> settings,
-        Dictionary<string, Type> types)
-    {
-        if (!types.TryGetValue(name, out var type) || settings == null)
-            throw new InvalidDataException($"{node.Name} 缺少有效组件 {name}");
-        var fields = Fields(type).ToDictionary(p => p.Name);
-        var component = (Behaviour)Activator.CreateInstance(type)!;
-        foreach (var (key, value) in settings)
-        {
-            if (!fields.TryGetValue(key, out var property) || !float.IsFinite(value))
-                throw new InvalidDataException($"{node.Name} 无效参数 {name}.{key}");
-            property.SetValue(component, value);
-        }
-        return component;
-    }
+        => Registry(module).Entries.ToDictionary(c => c.Key, c => c.Value.Fields.ToDictionary(p => p.Key, p => p.Value.Default));
 
     public static void ValidateComponents(IGameModule module, Document scene)
     {
-        if (!scene.Items.Any(n => n.Components.Count != 0)) return;
-        var types = Discover(module);
-        foreach (var node in scene.Items.Where(n => n.Components.Count != 0))
+        foreach (var node in scene.Items)
         {
+            if (node.DisabledComponents == null || !node.DisabledComponents.IsSubsetOf(node.Components.Keys))
+                throw new InvalidDataException($"{node.Name} 有未挂载的禁用组件");
+            if (node.Components.Count == 0) continue;
             if (!module.Prefabs.Any(p => p.Kind == node.Kind && p.Scriptable))
                 throw new InvalidDataException($"{node.Name} 不支持附加组件");
             foreach (var (name, settings) in node.Components)
-                _ = Instantiate(node, name, settings, types);
+            {
+                if (!Registry(module).Entries.TryGetValue(name, out var entry) || settings == null)
+                    throw new InvalidDataException($"{node.Name} 缺少有效组件 {name}");
+                foreach (var (key, value) in settings)
+                    if (!entry.Fields.ContainsKey(key) || !float.IsFinite(value))
+                        throw new InvalidDataException($"{node.Name} 无效参数 {name}.{key}");
+            }
         }
     }
 
     public static IPlaySession Start(IGameModule module, Document scene)
     {
         scene.Validate();
-        module.Validate(scene);
+        ValidateComponents(module, scene);
         var copy = new Document(scene.Items.Select(n => n with
         {
-            Components = n.Components.ToDictionary(c => c.Key, c => c.Value == null
-                ? throw new InvalidDataException($"{n.Name} 缺少组件参数 {c.Key}")
-                : new Dictionary<string, float>(c.Value))
-        }).ToArray(), scene.Speed);
+            Parameters = new(n.Parameters),
+            DisabledComponents = new(n.DisabledComponents),
+            Components = n.Components.ToDictionary(c => c.Key, c => new Dictionary<string, float>(c.Value))
+        }).ToArray());
+        module.Validate(copy);
         if (!copy.Items.Any(n => n.Components.Count > 0))
             return module.Start(copy);
         var world = new World();
         try
         {
-            var types = Discover(module);
+            var entries = Registry(module).Entries;
             var targets = new List<(int Index, Transform Transform)>();
             foreach (var node in copy.Items)
             {
@@ -133,10 +157,15 @@ public static class Playback
                 var entity = world.Find(node.Id)!;
                 if (node.Parent is Guid parent) entity.Transform.Parent = world.Find(parent)!.Transform;
                 if (node.Components.Count == 0) continue;
-                if (!module.Prefabs.Any(p => p.Kind == node.Kind && p.Scriptable))
-                    throw new InvalidDataException($"{node.Name} 不支持附加组件");
                 foreach (var (name, settings) in node.Components)
-                    entity.AddComponent(Instantiate(node, name, settings, types));
+                {
+                    var entry = entries[name];
+                    var behaviour = entry.Factory();
+                    behaviour.Enabled = !node.DisabledComponents.Contains(name);
+                    foreach (var (key, field) in entry.Fields)
+                        field.Set(behaviour, settings.GetValueOrDefault(key, field.Default));
+                    entity.AddComponent(behaviour);
+                }
                 targets.Add((i, entity.Transform));
             }
             return new Session(module.Start(copy), world, copy with { Items = [.. copy.Items] }, targets);
@@ -179,11 +208,15 @@ public static class Playback
                 throw new InvalidOperationException($"{source.Name} 组件缩放必须为正");
             return source with
             {
-                X = p.X, Y = p.Y, Z = p.Z,
+                X = p.X,
+                Y = p.Y,
+                Z = p.Z,
                 Pitch = MathF.Atan2(-m.M32, cosPitch) * degrees,
                 Yaw = (cosPitch < 1e-5f ? MathF.Atan2(-m.M13, m.M11) : MathF.Atan2(m.M31, m.M33)) * degrees,
                 Roll = cosPitch < 1e-5f ? 0 : MathF.Atan2(m.M12, m.M22) * degrees,
-                Scale = s.X, ScaleY = s.Y / s.X, ScaleZ = s.Z / s.X
+                Scale = s.X,
+                ScaleY = s.Y / s.X,
+                ScaleZ = s.Z / s.X
             };
         }
 

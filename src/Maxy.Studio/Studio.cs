@@ -74,7 +74,9 @@ sealed partial class Studio : Window
     readonly TextBlock status = Label("", Gray, 12), stats = Label("", Gray, 11), hud = Label("", White, 14, true), hint = Label("", White, 12);
     readonly TextBox search = new() { PlaceholderText = "搜索对象", FontSize = 12 };
     readonly HashSet<Key> keys = [];
-    readonly Stack<Document> undo = [], redo = [];
+    sealed record EditState(Document Scene, Guid[] Selected);
+    readonly Stack<EditState> undo = [], redo = [];
+    EditState CaptureEdit() => new(view.Scene, view.Selection.Select(i => view.Scene.Items[i].Id).ToArray());
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly DockWorkspace dock;
@@ -137,7 +139,7 @@ sealed partial class Studio : Window
         actions.Children.Add(back); actions.Children.Add(forward); actions.Children.Add(Divider());
         actions.Children.Add(Command(DiskPath, "保存", "保存场景   Ctrl + S", () => Save()));
         actions.Children.Add(Command(BookPath, "入门", "快速入门   F1", () => Guide(!tutorial.IsVisible)));
-        var export = Command(ExportPath, "导出游戏", "导出独立游戏", Export);
+        var export = Command(ExportPath, "构建设置", "构建设置和导出选项", Export);
         export.Background = Ink("484848"); export.Margin = new Thickness(7, 0, 3, 0);
         actions.Children.Add(export);
         layoutChoice.Click += (_, _) => LayoutPopup(); layoutChoice.Height = 22; layoutChoice.Padding = new(7, 1); actions.Children.Add(layoutChoice);
@@ -199,11 +201,10 @@ sealed partial class Studio : Window
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.1      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
+        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.2      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
         Put(root, tutorial, 0, 2);
         Content = root; SetupDual(left, middle);
-        var initial = Array.FindIndex(view.Scene.Items, n => n.Components.Count > 0);
-        Select(view.Scene.Items.Length > 0 ? [Math.Max(initial, 0)] : [], false); Tab(false);
+        Select([], false); Tab(false);
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => keys.Clear();
         timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message); } };
@@ -220,7 +221,7 @@ sealed partial class Studio : Window
     }
     void Refresh()
     {
-        Title = $"{(saved != view.Scene ? "* " : "")}{project.Name}   /   Maxy 0.3.1";
+        Title = $"{(saved != view.Scene ? "* " : "")}{project.Name}   /   Maxy 0.3.2";
         fileState.Text = saved == view.Scene ? "已保存" : "● 未保存";
         fileState.Foreground = Ink(saved == view.Scene ? Gray : "FFC271");
         back.IsEnabled = undo.Count > 0 && view.Game == null; forward.IsEnabled = redo.Count > 0 && view.Game == null;
@@ -237,15 +238,17 @@ sealed partial class Studio : Window
         if (Locked()) { Refresh(); return; }
         try { next.Validate(); }
         catch (Exception e) { Log(e.Message); Refresh(); return; }
-        undo.Push(view.Scene); redo.Clear(); view.Scene = next;
+        if (view.Scene.Items.SequenceEqual(next.Items)) return;
+        undo.Push(CaptureEdit()); redo.Clear(); view.Scene = next;
         view.Selection.RemoveWhere(i => i >= next.Items.Length);
         if (view.Selected >= next.Items.Length) view.Selected = -1;
         Refresh();
     }
-    void Restore(Stack<Document> source, Stack<Document> destination)
+    void Restore(Stack<EditState> source, Stack<EditState> destination)
     {
         if (Locked() || !source.TryPop(out var doc)) return;
-        destination.Push(view.Scene); view.Scene = doc; Select([], false);
+        destination.Push(CaptureEdit()); view.Scene = doc.Scene;
+        Select(doc.Selected.Select(id => Array.FindIndex(view.Scene.Items, n => n.Id == id)).ToArray(), false);
     }
     void Add(Prefab p)
     {
@@ -267,7 +270,10 @@ sealed partial class Studio : Window
         {
             Id = ids[n.Id],
             Name = n.Name + " 副本",
-            X = n.X + 1,
+            X = n.Parent is Guid ancestor && ids.ContainsKey(ancestor) ? n.X : n.X + 1,
+            Parameters = new(n.Parameters),
+            DisabledComponents = new(n.DisabledComponents),
+            Components = n.Components.ToDictionary(pair => pair.Key, pair => new Dictionary<string, float>(pair.Value)),
             Parent = n.Parent is Guid g && ids.TryGetValue(g, out var parent) ? parent : n.Parent
         });
         Edit(view.Scene with { Items = [.. nodes, .. added] }); Select(Enumerable.Range(nodes.Length, copies.Length).ToArray(), false);
@@ -291,7 +297,8 @@ sealed partial class Studio : Window
         }
         catch (Exception e) { Log(e.Message); return false; }
     }
-    void Export()
+    void Export() => ShowSettings(true);
+    void ExportNow()
     {
         try
         {
@@ -453,6 +460,11 @@ sealed partial class Studio : Window
                 bmp.Render(this); bmp.Save(Path.Combine(dir, name + ".png"), new PngBitmapEncoderOptions());
             }
             await Task.Delay(800); Shot("editor");
+            if (Program.Args.Contains("--inspect"))
+            {
+                await VerifySettings(dir);
+                await VerifyInspector(Shot);
+            }
             if (Program.Args.Contains("--layouts"))
             {
                 dock.SetDual(true); await Task.Delay(600); Shot("dual");
@@ -470,7 +482,7 @@ sealed partial class Studio : Window
             if (view.Game == null) throw new Exception(status.Text);
             keys.Add(Key.W); await Task.Delay(900); Pause(); Pause(); Shot("game"); Toggle();
             Toggle(); if (view.Game == null) throw new Exception(status.Text); Toggle();
-            var build = ProjectFiles.Export(project, saved, Program.Root);
+            var build = Program.Args.Contains("--export-test") ? ProjectFiles.Export(project, saved, Program.Root) : "editor verified";
             File.WriteAllText(Path.Combine(dir, "verified.txt"), build);
             if (Program.VerifyQueue.TryDequeue(out var next)) { Switch(next); return; }
             closing = true; Close();

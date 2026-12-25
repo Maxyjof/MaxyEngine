@@ -10,13 +10,13 @@ internal static class CubeRules
     public static void Validate(Document scene)
     {
         scene.Validate();
-        if (!float.IsFinite(scene.Speed) || scene.Speed is < 1 or > 12 ||
-            scene.Items is not { Length: >= 3 and <= 64 } ||
+        if (scene.Items is not { Length: >= 3 and <= 64 } ||
             scene.Items.Any(i => i == null || string.IsNullOrWhiteSpace(i.Name)) ||
             scene.Items.Count(i => i.Kind == "Player") != 1 ||
             scene.Items.Count(i => i.Kind == "Goal") != 1 ||
             !scene.Items.Any(i => i.Kind == "Gem"))
-            throw new InvalidDataException("Cube Run 需包含一名玩家、一个传送门和至少一枚晶体，玩家速度范围为 1 到 12。");
+            throw new InvalidDataException("Cube Run 需包含一名玩家、一个传送门和至少一枚晶体。");
+        _ = GameModule.PlayerSpeed.Read(scene.Items.Single(i => i.Kind == "Player"));
 
         foreach (var item in scene.Items)
         {

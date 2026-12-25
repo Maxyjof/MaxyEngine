@@ -62,7 +62,7 @@ sealed partial class Studio
         const string axes = "M8 16 V1 M5 4 L8 1 11 4 M8 10 L16 14 M12 15 L16 14 15 10 M8 10 L1 14 M5 15 L1 14 2 10";
         const string code = "M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16";
         const string sliders = "M0 4 H4 M8 4 H16 M4 2 H8 V6 H4 Z M0 12 H9 M13 12 H16 M9 10 H13 V14 H9 Z";
-        void Section(string name, string icon, string? command = null, Action? execute = null)
+        void Section(string name, string icon, string? command = null, Action? execute = null, string? behaviour = null)
         {
             var key = icon + name;
             var fields = new StackPanel
@@ -92,6 +92,15 @@ sealed partial class Studio
             }
 
             var heading = Columns("13,18,*", arrow, VectorIcon(icon, icon == code ? "A6D598" : Gray, 13), title);
+            Control header = heading;
+            if (behaviour != null)
+            {
+                var enabled = new CheckBox { IsChecked = !scene.Items[selected].DisabledComponents.Contains(behaviour), MinHeight = 0, MinWidth = 0, Padding = new Thickness(0) };
+                enabled.Click += (_, _) => { if (Current()) SetEnabled(behaviour, enabled.IsChecked == true); };
+                ToolTip.SetTip(enabled, "启用脚本");
+                var scaled = new Viewbox { Height = 16, Width = 16, Child = enabled };
+                header = Columns("20,*", scaled, heading);
+            }
             heading.Background = Brushes.Transparent;
             heading.PointerPressed += (_, e) =>
             {
@@ -135,21 +144,16 @@ sealed partial class Studio
                 BorderThickness = new Thickness(0, 1, 0, 1),
                 Padding = new Thickness(5, 0, 1, 0),
                 Height = 24,
-                Child = Columns("*,22", heading, more)
+                Child = Columns("*,22", header, more)
             });
             inspector.Children.Add(fields);
             body = fields.Children;
-        }
-        void Speed()
-        {
-            Section("场景设置", sliders);
-            body.Add(Columns("84,*", Label("运行速度", Gray, 12), Number(scene.Speed, v => Edit(scene with { Speed = Math.Clamp(v, 1, 12) }))));
         }
         if ((uint)selected >= (uint)scene.Items.Length)
         {
             body.Add(Label("未选择对象", Gray));
             body.Add(Label("在视口拖框或按 Ctrl 多选", Gray, 12));
-            Speed(); return;
+            return;
         }
         var node = scene.Items[selected];
         var def = project.Module.Prefabs.FirstOrDefault(p => p.Kind == node.Kind) ?? new Prefab(node.Kind, node.Kind, .5f, 2);
@@ -164,7 +168,9 @@ sealed partial class Studio
             var entries = new Dictionary<string, Dictionary<string, float>>(node.Components);
             if (properties == null) entries.Remove(type);
             else entries[type] = properties;
-            Change(node with { Components = entries });
+            var disabled = new HashSet<string>(node.DisabledComponents);
+            if (properties == null) disabled.Remove(type);
+            Change(node with { Components = entries, DisabledComponents = disabled });
         }
         ComboBox Choices(string[] labels, int index, Action<int> apply)
         {
@@ -190,6 +196,7 @@ sealed partial class Studio
             return combo;
         }
 
+        if (view.Selection.Count > 1) { InspectSelection(summary); return; }
         var preview = Box(new Image { Source = AssetPreview(def.Kind), Width = 38, Height = 38 }, PanelColor, 0);
         preview.ClipToBounds = true;
         var nameField = Input(node.Name, s =>
@@ -205,7 +212,7 @@ sealed partial class Studio
         kind.Margin = new Thickness(5, 0, 0, 0);
         var identity = new StackPanel { Spacing = 3, Children = { nameField, kind } };
         body.Add(Columns("38,7,*", preview, new Border(), identity));
-        if (view.Selection.Count > 1) body.Add(Label($"已选 {view.Selection.Count} 个，编辑当前对象", Mint, 11));
+
 
         if (!def.Grounded)
         {
@@ -263,7 +270,26 @@ sealed partial class Studio
                 });
         }
         if (def.Grounded) body.Add(Label("地面约束  ·  仅沿 XZ 平面移动", Gray, 11));
-        if (def.Scriptable && project.Module.Scripts.Length > 0)
+        foreach (var group in project.Module.Fields(scene, node).GroupBy(field => field.Group))
+        {
+            Section(group.Key, sliders, "恢复默认值", () =>
+            {
+                var updated = node;
+                foreach (var field in group) updated = field.Write(updated, field.Default);
+                Change(updated);
+            });
+            foreach (var field in group)
+            {
+                var input = Number(field.Read(node), value =>
+                {
+                    try { Change(field.Write(node, value)); }
+                    catch (InvalidDataException ex) { Log(ex.Message); }
+                });
+                ToolTip.SetTip(input, $"{field.Min} – {field.Max} {field.Unit}，Enter 确认");
+                body.Add(Columns("84,*,40", Label(field.Label, Gray, 12), input, Label("  " + field.Unit, Gray, 11)));
+            }
+        }
+        if (def.Scriptable && node.Script.Length > 0)
         {
             Section("C# 脚本", code, "清除脚本", () => Change(node with { Script = "" }));
             var scripts = project.Module.Scripts;
@@ -277,14 +303,15 @@ sealed partial class Studio
             var catalog = Playback.Catalog(project.Module);
             foreach (var (type, properties) in node.Components)
             {
-                Section(type, Cube, "移除组件", () => Component(type, null));
+                Section(Playback.Title(project.Module, type) + "  (" + type + ")", code, "移除组件", () => Component(type, null), type);
                 if (!catalog.TryGetValue(type, out var defaults))
                 {
                     body.Add(Label("未找到组件类型", Gray, 12)); continue;
                 }
                 foreach (var (key, initial) in defaults)
                 {
-                    var name = Label(key, Gray, 12); name.TextTrimming = TextTrimming.CharacterEllipsis;
+                    var unit = Playback.Unit(project.Module, type, key);
+                    var name = Label(Playback.Title(project.Module, type, key) + (unit.Length == 0 ? "" : " (" + unit + ")"), Gray, 12); name.TextTrimming = TextTrimming.CharacterEllipsis;
                     ToolTip.SetTip(name, key);
                     body.Add(Columns("84,*", name, Number(properties.GetValueOrDefault(key, initial), v =>
                     {
@@ -299,15 +326,20 @@ sealed partial class Studio
                 add = Btn("添加组件", () =>
                 {
                     var menu = new ContextMenu();
+                    if (node.Script.Length == 0) foreach (var script in project.Module.Scripts)
+                    {
+                        var scriptItem = new MenuItem { Header = script + "  (C#)" };
+                        scriptItem.Click += (_, _) => Change(node with { Script = script }); menu.Items.Add(scriptItem);
+                    }
                     foreach (var type in available)
                     {
-                        var item = new MenuItem { Header = type };
-                        item.Click += (_, _) => Component(type, new Dictionary<string, float>(catalog[type]));
+                        var item = new MenuItem { Header = Playback.Title(project.Module, type) + "  (" + type + ")" };
+                        item.Click += (_, _) => { if (Current()) Component(type, new Dictionary<string, float>(catalog[type])); };
                         menu.Items.Add(item);
                     }
                     menu.Open(add!);
                 });
-                add.IsEnabled = available.Length > 0;
+                add.IsEnabled = available.Length > 0 || (node.Script.Length == 0 && project.Module.Scripts.Length > 0);
                 add.HorizontalAlignment = HorizontalAlignment.Center;
                 add.Width = 185;
                 add.Height = 24;
@@ -320,7 +352,7 @@ sealed partial class Studio
                 add.Margin = new Thickness(0, 12);
             }
         }
-        Speed();
+
         inspector.Children.Add(new Border { Background = Ink("252525"), Height = 1 });
         if (add != null) inspector.Children.Add(add);
     }

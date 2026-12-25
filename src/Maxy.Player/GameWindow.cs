@@ -19,7 +19,7 @@ sealed class GameWindow : Window
     private const int SampleFrames = 90;
     private readonly GameProject project;
     private readonly string? verifyDirectory;
-    private readonly GameSurface surface = new();
+    private readonly GameSurface surface;
     private readonly TextBlock hud = Label(16), hint = Label(13), message = Label(22);
     private readonly Border popup;
     private readonly HashSet<Key> keys = [];
@@ -42,9 +42,13 @@ sealed class GameWindow : Window
     {
         project = game;
         this.verifyDirectory = verifyDirectory;
-        Title = game.Name;
-        Width = 1280;
-        Height = 800;
+        var settings = BuildSettings.Load(game.Root);
+        settings.EnsureSupported();
+        surface = new();
+        Title = string.IsNullOrWhiteSpace(settings.WindowTitle) ? game.Name : settings.WindowTitle;
+        Width = settings.Width;
+        Height = settings.Height;
+        if (settings.Fullscreen) WindowState = WindowState.FullScreen;
         MinWidth = 640;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -52,10 +56,14 @@ sealed class GameWindow : Window
         play = Playback.Start(game.Module, game.Scene);
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
-        Content = new Grid
+        var layout = new Grid { Children = { surface } };
+        if (settings.ShowHud)
         {
-            Children = { surface, Overlay(hud, VerticalAlignment.Top), Overlay(hint, VerticalAlignment.Bottom), popup }
-        };
+            layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
+            layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
+        }
+        layout.Children.Add(popup);
+        Content = layout;
         KeyDown += (_, e) =>
         {
             if (!keys.Add(e.Key)) return;
@@ -194,6 +202,9 @@ sealed class GameWindow : Window
         var report = new
         {
             project.Name,
+            Title,
+            fullscreen = WindowState == WindowState.FullScreen,
+            showHud = hud.Parent != null,
             surface.Adapter,
             target = surface.TargetSize.ToString(),
             samples = rendering.Count,

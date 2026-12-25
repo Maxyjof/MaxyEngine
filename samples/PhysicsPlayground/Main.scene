@@ -1,7 +1,6 @@
 {
-  "Speed": 8,
   "Items": [
-    { "Id": "51924323-ae85-409a-bdc7-251d24691201", "Name":"Loader 01", "Kind":"Driver", "X":0, "Z":3.35 },
+    { "Id": "51924323-ae85-409a-bdc7-251d24691201", "Name":"Loader 01", "Kind":"Driver", "Parameters":{"MoveSpeed":8}, "X":0, "Z":3.35 },
     { "Id": "51924323-ae85-409a-bdc7-251d24691202", "Name":"Port A1", "Kind":"Amber", "X":-3.85, "Z":-1.6 },
     { "Id": "51924323-ae85-409a-bdc7-251d24691203", "Name":"Port A2", "Kind":"Cyan", "X":-2.65, "Z":-1.6 },
     { "Id": "51924323-ae85-409a-bdc7-251d24691204", "Name":"Port B1", "Kind":"Cyan", "X":-1.2, "Z":-0.2 },
