@@ -6,11 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Analyzer Include="SDK/Maxy.Generators.dll" />
     <Reference Include="Maxy.Runtime" HintPath="SDK/Maxy.Runtime.dll" Private="false" />
     <Reference Include="Maxy.Core" HintPath="SDK/Maxy.Core.dll" Private="false" />
     <Reference Include="Maxy.Graphics.Vulkan" HintPath="SDK/Maxy.Graphics.Vulkan.dll" Private="false" />
   </ItemGroup>
-  <Target Name="InstallModule" AfterTargets="Build">
+  <Target Name="InstallModule" AfterTargets="Build" Condition="'$(MaxyStagedBuild)' != 'true'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/../Bin" />
   </Target>
 </Project>

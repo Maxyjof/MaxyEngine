@@ -189,6 +189,7 @@ sealed partial class Studio
                 var text = Label(entry.Text, "E2E2E2", 12);
                 text.TextWrapping = TextWrapping.Wrap;
                 var line = Columns("76,*", Label(entry.Time, "C0C0C0", 12), text);
+                LinkDiagnostic(line, entry.Text);
                 lines.Children.Add(line);
             }
             Dispatcher.UIThread.Post(() => logScroll.ScrollToEnd(), DispatcherPriority.Background);
@@ -208,6 +209,8 @@ sealed partial class Studio
             try
             {
                 var ext = file.Extension.ToLowerInvariant();
+                if (ext == ".cs" && HasCodeProject) { OpenSource(file.FullName); return; }
+                if (ext == ".prefab") { InstantiatePrefab(file.FullName); return; }
                 string header = file.Name + "   ·   " + file.Length.ToString("N0") + " B";
                 var pane = new Grid { RowDefinitions = new("30,*") };
                 pane.Children.Add(Columns("78,*", Btn("‹  返回", Files), Label(header, "C0C0C0", 12)));
@@ -351,6 +354,8 @@ sealed partial class Studio
             for (int i = 2; i < toolbar.Children.Count; i++)
                 toolbar.Children[i].IsVisible = panel.Bounds.Width >= 380;
         };
+        refreshFiles = () => { if (body.Child == workspace) Files(); };
+        showErrors = () => Switch(true);
         Switch(false);
         return panel;
     }

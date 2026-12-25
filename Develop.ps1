@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
     # Framework-dependent development host. No dotnet publish or game export.
-    dotnet build MaxyEngine.slnx -c Release
+    dotnet build MaxyEngine.slnx -c Release -m:3 -nr:false
     if ($LASTEXITCODE) {throw 'Build failed'}
     $hostRoot=Join-Path $PSScriptRoot 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
     $checks=Join-Path $PSScriptRoot 'tests/Maxy.Checks/bin/Release/net10.0'
@@ -31,7 +31,8 @@ try {
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
     Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
     Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK"
-    dotnet build "$template/Code/Game.csproj" -c Release "-p:BaseIntermediateOutputPath=$hostRoot/TemplateObj/" "-p:OutputPath=$hostRoot/TemplateBin/"
+    Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
+    dotnet build "$template/Code/Game.csproj" -c Release -nr:false "-p:BaseIntermediateOutputPath=$hostRoot/TemplateObj/" "-p:OutputPath=$hostRoot/TemplateBin/"
     if ($LASTEXITCODE) {throw 'Template failed'}
     $exe=Join-Path $hostRoot 'Maxy.exe'
     if ($Verify) {

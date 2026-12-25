@@ -6,7 +6,7 @@ using Maxy.Runtime;
 
 namespace Maxy.Studio;
 
-sealed class Program : Application
+sealed partial class Program : Application
 {
     public static readonly string Root = AppContext.BaseDirectory;
 
@@ -21,7 +21,7 @@ sealed class Program : Application
         {
             if (args is ["--new", var folder])
             {
-                ProjectFiles.Create(Root, Path.GetFullPath(folder));
+                Remember(ProjectFiles.Create(Root, Path.GetFullPath(folder)));
                 return 0;
             }
             if (args is ["--export", var path])
@@ -48,13 +48,27 @@ sealed class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime life)
         {
             int index = Array.IndexOf(Args, "--project");
-            string manifest = index >= 0 ? Args[index + 1] : Projects().FirstOrDefault() ?? throw new FileNotFoundException("先执行 Publish.ps1 或传入 --project Game.maxy");
-            if (Args.Contains("--verify-all"))
+            if (Args is ["--verify-iteration"])
             {
-                VerifyQueue = new Queue<string>(Projects().Where(p => !string.Equals(p, manifest, StringComparison.OrdinalIgnoreCase)));
-                Args = [.. Args, "--verify"];
+                var root = Path.Combine(Root, "Verification", "Iteration", Guid.NewGuid().ToString("N"));
+                var studio = new Studio(GameProject.Open(ProjectFiles.Create(Root, root)));
+                life.MainWindow = studio;
+                studio.Opened += (_, _) => studio.VerifyIteration();
             }
-            life.MainWindow = new Studio(GameProject.Open(manifest));
+            else if (index < 0 && !Args.Contains("--verify") && !Args.Contains("--verify-all"))
+                life.MainWindow = new Studio.Welcome();
+            else
+            {
+                string manifest = index >= 0 ? Args[index + 1] : Projects().FirstOrDefault() ?? throw new FileNotFoundException("先执行 Develop.ps1 或传入 --project Game.maxy");
+                if (Args.Contains("--verify-all"))
+                {
+                    VerifyQueue = new Queue<string>(Projects().Where(p => !string.Equals(p, manifest, StringComparison.OrdinalIgnoreCase)));
+                    Args = [.. Args, "--verify"];
+                }
+                var opened = GameProject.Open(manifest);
+                life.MainWindow = new Studio(opened);
+                Remember(opened.Manifest);
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Maxy.Core/Maxy.Core.csproj" />
+    <Project Path="src/Maxy.Generators/Maxy.Generators.csproj" />
     <Project Path="src/Maxy.Graphics.Vulkan/Maxy.Graphics.Vulkan.csproj" />
     <Project Path="src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
     <Project Path="src/Maxy.Player/Maxy.Player.csproj" />
@@ -16,7 +17,9 @@
   <Folder Name="/tests/">
     <Project Path="tests/Maxy.Checks/Maxy.Checks.csproj" />
     <Project Path="tests/Maxy.Core.Checks/Maxy.Core.Checks.csproj" />
+    <Project Path="tests/Maxy.Generators.Checks/Maxy.Generators.Checks.csproj" />
     <Project Path="tests/Maxy.Native.Checks/Maxy.Native.Checks.csproj" />
     <Project Path="tests/Maxy.Playback.Checks/Maxy.Playback.Checks.csproj" />
+    <Project Path="tests/Maxy.Prefab.Checks/Maxy.Prefab.Checks.csproj" />
   </Folder>
 </Solution>

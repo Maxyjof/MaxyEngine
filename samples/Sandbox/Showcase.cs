@@ -20,7 +20,7 @@ public sealed class Bob : Behaviour
     }
 }
 
-[InspectorLabel("旋转")]
+[InspectorLabel("自转")]
 public sealed class Spin : Behaviour
 {
     [InspectorLabel("转速", "°/s")]

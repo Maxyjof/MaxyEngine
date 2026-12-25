@@ -126,6 +126,19 @@ sealed partial class Studio
             more.Click += (_, _) =>
             {
                 var menu = new ContextMenu();
+                if (behaviour != null)
+                {
+                    var path = Path.Combine(project.Root, "Code", behaviour + ".cs");
+                    if (HasCodeProject && File.Exists(path))
+                    {
+                        var edit = new MenuItem { Header = "在 Rider 中编辑脚本" };
+                        edit.Click += (_, _) => OpenSource(path);
+                        menu.Items.Add(edit);
+                    }
+                    var reset = new MenuItem { Header = "恢复脚本默认值" };
+                    reset.Click += (_, _) => { if (Current()) Component(behaviour, new()); };
+                    menu.Items.Add(reset);
+                }
                 if (execute != null)
                 {
                     var item = new MenuItem { Header = command };
@@ -303,7 +316,8 @@ sealed partial class Studio
             var catalog = Playback.Catalog(project.Module);
             foreach (var (type, properties) in node.Components)
             {
-                Section(Playback.Title(project.Module, type) + "  (" + type + ")", code, "移除组件", () => Component(type, null), type);
+                var caption = Playback.Title(project.Module, type);
+                Section(caption == type ? type : caption + "  (" + type + ")", code, "移除组件", () => Component(type, null), type);
                 if (!catalog.TryGetValue(type, out var defaults))
                 {
                     body.Add(Label("未找到组件类型", Gray, 12)); continue;

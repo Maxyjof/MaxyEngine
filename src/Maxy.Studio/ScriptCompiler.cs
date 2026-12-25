@@ -1,0 +1,246 @@
+using System.Diagnostics;
+using System.Text;
+using System.Xml.Linq;
+using Maxy.Generators;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+using Microsoft.CodeAnalysis.Text;
+
+namespace Maxy.Studio;
+
+internal sealed record ScriptBuild(bool Success, bool Changed, string Message);
+
+/// <summary>One compiler per trusted project. Only the exact stock template takes the in-process path.</summary>
+internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
+{
+    static readonly Lazy<XElement> Template = new(() =>
+    {
+        using var stream = typeof(ScriptCompiler).Assembly.GetManifestResourceStream("Maxy.GameTemplate")!;
+        return XElement.Load(stream);
+    });
+
+    static readonly CSharpParseOptions Parse = new(LanguageVersion.CSharp14, preprocessorSymbols:
+        ["TRACE", "RELEASE", "NET", "NET10_0", "NETCOREAPP", "NET5_0_OR_GREATER", "NET6_0_OR_GREATER",
+         "NET7_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER",
+         "NETCOREAPP1_0_OR_GREATER", "NETCOREAPP1_1_OR_GREATER", "NETCOREAPP2_0_OR_GREATER",
+         "NETCOREAPP2_1_OR_GREATER", "NETCOREAPP2_2_OR_GREATER", "NETCOREAPP3_0_OR_GREATER", "NETCOREAPP3_1_OR_GREATER"]);
+    const string Usings = """
+        global using global::System;
+        global using global::System.Collections.Generic;
+        global using global::System.IO;
+        global using global::System.Linq;
+        global using global::System.Net.Http;
+        global using global::System.Threading;
+        global using global::System.Threading.Tasks;
+        """;
+
+    // Match the SDK reference surface, not the editor's runtime implementation assemblies.
+    static readonly Lazy<MetadataReference[]?> Framework = new(() =>
+    {
+        foreach (var home in new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet") })
+        {
+            if (string.IsNullOrEmpty(home)) continue;
+            var packs = Path.Combine(home, "packs", "Microsoft.NETCore.App.Ref");
+            if (!Directory.Exists(packs)) continue;
+            var refs = Directory.EnumerateDirectories(packs, "10.0.*")
+                .Where(path => Version.TryParse(Path.GetFileName(path), out _))
+                .OrderByDescending(path => Version.Parse(Path.GetFileName(path)))
+                .Select(path => Path.Combine(path, "ref", "net10.0")).FirstOrDefault(Directory.Exists);
+            if (refs != null)
+                return Directory.GetFiles(refs, "*.dll").Select(path => MetadataReference.CreateFromFile(path)).ToArray();
+        }
+        return null;
+    });
+
+    readonly string code = Path.GetFullPath(Path.Combine(root, "Code"));
+    readonly string destination = Path.GetFullPath(Path.Combine(root, "Bin", moduleName + ".dll"));
+    readonly SemaphoreSlim gate = new(1, 1);
+    CSharpCompilation? compilation;
+    GeneratorDriver? driver;
+    (string Path, long Stamp)[] sdk = [];
+    ScriptBuild? cached;
+    long installedStamp = Stamp(Path.GetFullPath(Path.Combine(root, "Bin", moduleName + ".dll")));
+    string Project => Path.Combine(code, "Game.csproj");
+    public bool Available => File.Exists(Project);
+
+    public async Task<ScriptBuild> CompileAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => Compile(cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return new(false, false, "脚本编译失败：" + ex.Message); }
+        finally { gate.Release(); }
+    }
+
+    bool IsTemplate()
+    {
+        if (moduleName != "Sandbox" || !XNode.DeepEquals(Template.Value, XElement.Load(Project))) return false;
+        for (var dir = new DirectoryInfo(code); dir != null; dir = dir.Parent)
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "global.json" })
+                if (File.Exists(Path.Combine(dir.FullName, name))) return false;
+        return !File.Exists(Project + ".user") && Framework.Value != null;
+    }
+
+    static IEnumerable<string> Inputs(string directory)
+    {
+        foreach (var file in Directory.EnumerateFiles(directory)) yield return file;
+        foreach (var dir in new DirectoryInfo(directory).EnumerateDirectories())
+        {
+            if (dir.Name.StartsWith('.') || dir.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                dir.Name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            foreach (var file in Inputs(dir.FullName)) yield return file;
+        }
+    }
+
+    static long Stamp(string path) => File.GetLastWriteTimeUtc(path).Ticks;
+
+    // The file watcher reports saves, not text edits. Recover a contiguous change so Roslyn
+    // can reuse unaffected syntax nodes within the edited file as well as other syntax trees.
+    static SourceText Diff(SourceText before, SourceText after)
+    {
+        int start = 0, end = 0, length = Math.Min(before.Length, after.Length);
+        while (start < length && before[start] == after[start]) start++;
+        while (end < length - start && before[before.Length - end - 1] == after[after.Length - end - 1]) end++;
+        var span = TextSpan.FromBounds(start, before.Length - end);
+        var replacement = after.ToString(TextSpan.FromBounds(start, after.Length - end));
+        return before.WithChanges(new TextChange(span, replacement));
+    }
+
+    async Task<ScriptBuild> Compile(CancellationToken token)
+    {
+        if (!Available) return new(false, false, "找不到 Code/Game.csproj");
+        if (moduleName != Path.GetFileName(moduleName) || string.IsNullOrWhiteSpace(moduleName))
+            throw new InvalidDataException("无效模块名称");
+        var files = Inputs(code).Order(StringComparer.Ordinal).ToArray();
+        if (!IsTemplate() || files.Any(path => Path.GetExtension(path).ToLowerInvariant() is ".resx" or ".editorconfig" or ".globalconfig"))
+        {
+            cached = null;
+            return await BuildProject(token).ConfigureAwait(false);
+        }
+
+        var refs = Template.Value.Descendants("Reference").Select(item =>
+        {
+            var path = Path.Combine(code, item.Attribute("HintPath")!.Value);
+            return (Path: path, Stamp: Stamp(path));
+        }).ToArray();
+        if (compilation == null || !refs.SequenceEqual(sdk))
+        {
+            var references = Framework.Value!.Concat(refs.Select(item =>
+                MetadataReference.CreateFromImage(File.ReadAllBytes(item.Path), filePath: item.Path)));
+            compilation = CSharpCompilation.Create(moduleName, [CSharpSyntaxTree.ParseText(Usings, Parse, encoding: Encoding.UTF8)],
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
+                    optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Enable));
+            driver = CSharpGeneratorDriver.Create([new BehaviourGenerator().AsSourceGenerator()], parseOptions: Parse);
+            sdk = refs;
+            cached = null;
+        }
+
+        // Stage syntax updates locally. Cancellation must never leave the cache half updated.
+        var next = compilation;
+        var old = next.SyntaxTrees.Where(tree => tree.FilePath.Length != 0).ToDictionary(tree => tree.FilePath);
+        foreach (var file in files.Where(path => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)))
+        {
+            token.ThrowIfCancellationRequested();
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var text = SourceText.From(stream, Encoding.UTF8);
+            if (!old.Remove(file, out var tree))
+                next = next.AddSyntaxTrees(CSharpSyntaxTree.ParseText(text, Parse, file, token));
+            else if (!tree.GetText(token).ContentEquals(text))
+                next = next.ReplaceSyntaxTree(tree, tree.WithChangedText(Diff(tree.GetText(token), text)));
+        }
+        if (old.Count > 0) next = next.RemoveSyntaxTrees(old.Values);
+        if (next == compilation && cached != null && (!cached.Success || installedStamp == Stamp(destination)))
+            return cached with { Changed = false };
+
+        cached = null;
+        compilation = next;
+        driver = driver!.RunGeneratorsAndUpdateCompilation(next, out var generated, out var diagnostics, token);
+        using var dll = new MemoryStream();
+        var result = generated.Emit(dll, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded),
+            cancellationToken: token);
+        var issues = diagnostics.Concat(result.Diagnostics).Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+            .OrderByDescending(d => d.Severity).Take(20).ToArray();
+        var message = string.Join(Environment.NewLine, issues.Select(d => d.ToString()));
+        if (!result.Success || diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+            return cached = new(false, false, message);
+        var built = Install(dll.ToArray(), message.Length == 0 ? "脚本编译完成" : message, token);
+        return cached = built;
+    }
+
+    byte[]? previous;
+    public void AcceptInstall() => previous = null;
+    public void RejectInstall()
+    {
+        cached = null;
+        if (previous != null && Stamp(destination) == installedStamp)
+            Install(previous, "", CancellationToken.None);
+        previous = null;
+    }
+
+    ScriptBuild Install(byte[] bytes, string message, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        if (File.Exists(destination) && File.ReadAllBytes(destination).AsSpan().SequenceEqual(bytes))
+        {
+            // Rider may have already installed identical bytes after our last successful load.
+            long current = Stamp(destination);
+            bool replacedExternally = current != installedStamp;
+            installedStamp = current;
+            return new(true, replacedExternally, message);
+        }
+        if (previous == null && File.Exists(destination)) previous = File.ReadAllBytes(destination);
+        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temporary, bytes);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, destination, true);
+            installedStamp = Stamp(destination);
+            return new(true, true, message);
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    async Task<ScriptBuild> BuildProject(CancellationToken token)
+    {
+        var staging = Directory.CreateTempSubdirectory("Maxy-build-");
+        try
+        {
+            var start = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = code, CreateNoWindow = true, UseShellExecute = false,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                ArgumentList = { "build", Project, "-c", "Release", "--nologo", "-v:q",
+                    "-p:MaxyStagedBuild=true", "-o", staging.FullName }
+            };
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                throw;
+            }
+            var log = (await output + Environment.NewLine + await errors).Trim();
+            if (process.ExitCode != 0) return new(false, false, log);
+            var file = Path.Combine(staging.FullName, moduleName + ".dll");
+            if (!File.Exists(file)) return new(false, false, $"请检查程序集名称，未生成 {moduleName}.dll");
+            return Install(File.ReadAllBytes(file), "dotnet build 编译完成", token);
+        }
+        finally
+        {
+            try { staging.Delete(recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}

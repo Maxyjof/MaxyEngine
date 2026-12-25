@@ -81,7 +81,9 @@ public sealed class GameProject : IDisposable
         plugin = new Plugin(folder, NativeBindings);
         try
         {
-            var type = plugin.LoadFromAssemblyPath(dll).GetExportedTypes().Single(t => !t.IsAbstract && typeof(IGameModule).IsAssignableFrom(t));
+            // Editor rebuilds must be able to replace the DLL on Windows while a session is alive.
+            using var image = new MemoryStream(File.ReadAllBytes(dll), writable: false);
+            var type = plugin.LoadFromStream(image).GetExportedTypes().Single(t => !t.IsAbstract && typeof(IGameModule).IsAssignableFrom(t));
             Module = (IGameModule)Activator.CreateInstance(type)!;
             Scene = Document.Load(ScenePath, Module);
             Module.Validate(Scene);

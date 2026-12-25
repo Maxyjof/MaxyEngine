@@ -33,3 +33,5 @@
 dotnet restore MaxyEngine.slnx
 dotnet package list --project MaxyEngine.slnx --include-transitive
 ```
+
+Maxy.Studio 和 Maxy.Generators 使用 .NET 10 SDK 自带的 Microsoft.CodeAnalysis 与 Microsoft.CodeAnalysis.CSharp（Roslyn，MIT）。编辑器内增量编译和构建时组件注册使用相同生成器。

@@ -16,8 +16,26 @@ namespace Maxy.Studio;
 sealed class Viewport : Control, IDisposable
 {
     readonly Renderer renderer = new();
-    readonly IGameModule module;
-    readonly Dictionary<string, Prefab> prefabs;
+    IGameModule module;
+    public bool SamePreview(IGameModule next, string kind)
+    {
+        if (!prefabGeometry.TryGetValue(kind, out var previous) ||
+            !prefabs.TryGetValue(kind, out var prefab) || !next.Prefabs.Contains(prefab)) return false;
+        var current = next.Build(new Document([new Node(kind, kind)]), null, 0, true);
+        return previous.AsSpan().SequenceEqual(CollectionsMarshal.AsSpan(current));
+    }
+
+    public void ReplaceModule(IGameModule next)
+    {
+        var definitions = next.Prefabs.ToDictionary(p => p.Kind);
+        foreach (var key in prefabGeometry.Keys.ToArray())
+            if (!SamePreview(next, key)) prefabGeometry.Remove(key);
+        module = next;
+        prefabs = definitions;
+        drawn = null;
+        InvalidateVisual();
+    }
+    Dictionary<string, Prefab> prefabs;
     readonly Dictionary<string, Vertex[]> prefabGeometry = [];
     WriteableBitmap? bitmap;
     Document? drawn;

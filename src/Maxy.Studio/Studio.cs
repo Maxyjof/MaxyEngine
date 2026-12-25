@@ -68,7 +68,8 @@ sealed partial class Studio : Window
     };
     const string Cube = "M1 5 L9 1 17 5 17 14 9 18 1 14 Z M1 5 L9 9 17 5 M9 9 V18";
 
-    readonly GameProject project;
+    GameProject project;
+    readonly Border menuHost = new();
     readonly Viewport view;
     readonly StackPanel inspector = new() { Spacing = 0, Margin = new Thickness(0) }, tree = new() { Spacing = 0 };
     readonly TextBlock status = Label("", Gray, 12), stats = Label("", Gray, 11), hud = Label("", White, 14, true), hint = Label("", White, 12);
@@ -117,6 +118,7 @@ sealed partial class Studio : Window
             {
                 var item = new MenuItem { Header = text }; item.Click += (_, _) => action(); menu.Items.Add(item);
             }
+            Item("项目管理…", ShowWelcome);
             Item("新建空白项目…", () => Pick(true)); Item("打开受信任项目…", () => Pick(false));
             menu.Items.Add(new Separator());
             foreach (var file in Program.Projects()) Item(Path.GetFileName(Path.GetDirectoryName(file))!, () => Switch(file));
@@ -196,7 +198,8 @@ sealed partial class Studio : Window
         dock = new(this, left, middle, new ScrollViewer { Content = inspector }, Assets(), Path.Combine(Program.Root, "layout.json"));
         var root = new Grid { RowDefinitions = new("23,32,*,21") };
         transport.HorizontalAlignment = HorizontalAlignment.Center;
-        Put(root, MainMenu(), 0);
+        menuHost.Child = MainMenu();
+        Put(root, menuHost, 0);
         var bar = Box(Columns("*,Auto,*", brand, transport, actions), "242424", 0); bar.Padding = new Thickness(7, 0);
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
@@ -208,8 +211,8 @@ sealed partial class Studio : Window
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => keys.Clear();
         timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message); } };
-        Opened += (_, _) => { timer.Start(); if (Program.Args.Contains("--verify")) Verify(); };
-        Closed += (_, _) => { timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
+        Opened += (_, _) => { timer.Start(); StartScripts(); if (Program.Args.Contains("--verify")) Verify(); };
+        Closed += (_, _) => { StopScripts(); timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
     }
 
     void Select(int[] indices, bool additive)
@@ -219,14 +222,15 @@ sealed partial class Studio : Window
         view.Selected = view.Selection.LastOrDefault(-1);
         Refresh();
     }
-    void Refresh()
+    void Refresh(bool rebuild = true)
     {
         Title = $"{(saved != view.Scene ? "* " : "")}{project.Name}   /   Maxy 0.3.2";
         fileState.Text = saved == view.Scene ? "已保存" : "● 未保存";
         fileState.Foreground = Ink(saved == view.Scene ? Gray : "FFC271");
         back.IsEnabled = undo.Count > 0 && view.Game == null; forward.IsEnabled = redo.Count > 0 && view.Game == null;
         back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
-        Tree(); Inspect(); view.InvalidateVisual();
+        if (rebuild) { Tree(); Inspect(); }
+        view.InvalidateVisual();
     }
     bool Locked()
     {
@@ -302,6 +306,11 @@ sealed partial class Studio : Window
     {
         try
         {
+            if (compiler != null && (failed || compiling || scriptsPending || reloadNeeded))
+            {
+                Log("请先完成脚本更新并解决编译错误，再构建项目。");
+                return;
+            }
             var file = ProjectFiles.Export(project, view.Scene, Program.Root);
             Log("已导出   ·   " + file);
             Process.Start(new ProcessStartInfo(Path.GetDirectoryName(file)!) { UseShellExecute = true });
@@ -348,6 +357,7 @@ sealed partial class Studio : Window
             Studio next;
             try { next = new Studio(opened); } catch { opened.Dispose(); throw; }
             next.Show();
+            if (!Program.Args.Contains("--verify")) Program.Remember(opened.Manifest);
             if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime life) life.MainWindow = next;
             closing = true; Close();
         }
@@ -370,11 +380,16 @@ sealed partial class Studio : Window
     }
     void Toggle()
     {
+        if (view.Game == null && compiler != null) { RequestScripts(true); return; }
+        ToggleSession();
+        if (scriptsPending) RequestScripts(false);
+    }
+    void ToggleSession()
+    {
         if (view.Game == null)
         {
             try
             {
-                project.Module.Validate(view.Scene);
                 view.Game = Playback.Start(project.Module, view.Scene);
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
                 Transport();
@@ -388,7 +403,7 @@ sealed partial class Studio : Window
             paused = false; Transport();
             Tab(false); Log("已停止   ·   场景已恢复");
         }
-        inspector.IsEnabled = view.Game == null; UpdateGameView(); Refresh();
+        inspector.IsEnabled = view.Game == null; UpdateGameView(); Refresh(false);
     }
     void Pause()
     {

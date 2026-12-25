@@ -18,3 +18,5 @@
 首版提前接入 Jolt，在 Avalonia 中绘制斜投影视口，完成专用编辑器与小游戏。原方案 B 的 Stride 实验仍待验证。2D 首选 Box2D 3.x，BepuPhysics 用作 3D 对照。原始路线图中未落地的功能继续作为提案。
 
 当前开发版见 [脚本后端与原生验证](10-NativeAOT.md)。
+
+[0.3.2 项目管理、Rider、脚本编译和预制体快照](11-Iteration.md)
