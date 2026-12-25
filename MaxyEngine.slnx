@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/FirstGame/FirstGame.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Maxy.Core/Maxy.Core.csproj" />
+  </Folder>
+</Solution>
