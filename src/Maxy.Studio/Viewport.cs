@@ -1,172 +1,226 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using CubeRun;
 using System.Numerics;
+using Maxy.Rendering;
+using System.Runtime.InteropServices;
+using Avalonia.Input;
+using static System.MathF;
 
 namespace Maxy.Studio;
 
-// Orthographic diorama. Picking uses the inverse ground-plane transform.
-sealed class Viewport : Control
+sealed class Viewport : Control, IDisposable
 {
+    readonly Renderer renderer = new();
+    readonly Island island = new();
+    WriteableBitmap? bitmap;
+    public string Adapter => renderer.Adapter;
     public Scene Scene = null!;
     public Run? Game;
     public int Selected;
     public double Time;
-    public double Zoom = 1;
-    public bool GridVisible = true;
+    public bool GridVisible;
     public Action<int>? Select;
-    public Action<Vector2,bool>? Move;
-    private Vector2 offset;
-    private bool dragging;
-    private double Unit => Math.Min(Bounds.Width/18.8,Bounds.Height/12.7)*Zoom;
-    private Point P(double x,double z,double y=0) =>
-        new(Bounds.Width*.5 + Unit*(x-.36*z),Bounds.Height*.51 + Unit*(.215*x+.67*z-.8*y));
-    private Vector2 Ground(Point p)
+    public Action<Item, bool>? Move;
+    public string Tool = "移动";
+    public float Yaw = .42f, Pitch = .63f, Distance = 17.7f;
+    public Vector3 Target = new(0, .35f, 0);
+    public void Reset() { Target = new(0, .35f, 0); Pitch = .63f; Yaw = .42f; Distance = 17.7f; }
+    public void FrameSelection()
     {
-        var a=(p.X-Bounds.Width*.5)/Unit;
-        var b=(p.Y-Bounds.Height*.51)/Unit;
-        var z=(b-.215*a)/.7474;
-        return new((float)(a+.36*z),(float)z);
+        var item = Scene.Items[Selected]; Target = new(item.X, item.Y + .8f, item.Z); Distance = 7;
     }
-
+    public void PlayCamera() { Yaw = .13f; Pitch = 1.02f; Distance = 19; Target = default; }
+    Matrix4x4 Matrix
+    {
+        get
+        {
+            float ratio = (float)(Bounds.Width / Math.Max(Bounds.Height, 1));
+            Vector3 eye = Target + new Vector3(Sin(Yaw) * Cos(Pitch), Sin(Pitch), Cos(Yaw) * Cos(Pitch)) * Distance * Math.Max(1f, 1.42f / Math.Max(.1f, ratio));
+            return Matrix4x4.CreateLookAt(eye, Target, Vector3.UnitY) * Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, ratio), .08f, 120);
+        }
+    }
+    Point Screen(Vector3 v)
+    {
+        var clip = Vector4.Transform(new Vector4(v, 1), Matrix);
+        return new((1 + clip.X / clip.W) * Bounds.Width / 2, (1 - clip.Y / clip.W) * Bounds.Height / 2);
+    }
+    Vector3 Ground(Point point, float height = 0)
+    {
+        Matrix4x4.Invert(Matrix, out var inv);
+        Vector3 Unproject(float depth)
+        {
+            var v = Vector4.Transform(new Vector4((float)(point.X / Bounds.Width * 2 - 1), (float)(1 - point.Y / Bounds.Height * 2), depth, 1), inv);
+            return new Vector3(v.X, v.Y, v.Z) / v.W;
+        }
+        var a = Unproject(0); var dir = Unproject(1) - a;
+        if (Math.Abs(dir.Y) < .001f) return Target;
+        return a + dir * ((height - a.Y) / dir.Y);
+    }
+    static Vector3 Center(Item item) => new(item.X, item.Y + item.Scale * (item.Kind switch
+    {
+        "Pine" => 1.25f,
+        "Goal" => 1.1f,
+        "Wall" => .9f,
+        "Gem" => 1,
+        "Cube" => .5f,
+        _ => .38f
+    }), item.Z);
+    static double Gap(Point a, Point b) => double.Hypot(a.X - b.X, a.Y - b.Y);
+    double HandleSize => Distance * .105;
+    Point Tip(Item a, int axis) => Screen(Center(a) + Axes[axis] * (float)HandleSize);
+    static readonly Vector3[] Axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
+    Item? initial;
+    int mode, axis;
+    Point last, origin;
     public Viewport()
     {
-        ClipToBounds=true;
-        PointerPressed+=(_,e)=>{
-            if(Game!=null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)return;
-            var p=e.GetPosition(this);
-            int hit=-1;
-            double closest=Unit*.92;
-            for(int i=0;i<Scene.Items.Length;i++){
-                var a=Scene.Items[i];
-                var center=P(a.X,a.Z,a.Kind switch{"Goal"=>0,"Gem"=>.95,"Wall"=>.67,_=>.36});
-                double d=double.Hypot(center.X-p.X,center.Y-p.Y);
-                if(d<closest){hit=i;closest=d;}
+        ClipToBounds = true;
+        PointerWheelChanged += (_, e) => { if (Game != null) return; Distance = Math.Clamp(Distance * Pow(.9f, (float)e.Delta.Y), 3, 40); e.Handled = true; };
+        PointerPressed += (_, e) =>
+        {
+            Focus();
+            var p = e.GetPosition(this);
+            last = origin = p;
+            var props = e.GetCurrentPoint(this).Properties;
+            if (Game != null) return;
+            mode = props.IsRightButtonPressed ? 2 : props.IsMiddleButtonPressed ? 3 : 1;
+            if (mode == 1)
+            {
+                if (Game != null) { mode = 0; return; }
+                axis = -1;
+                var selected = Scene.Items[Selected];
+                for (int i = 0; i < 3; i++) if (Gap(p, Tip(selected, i)) < 13) axis = i;
+                if (axis < 0)
+                {
+                    int hit = -1; double best = double.MaxValue;
+                    for (int i = 0; i < Scene.Items.Length; i++)
+                    {
+                        var a = Scene.Items[i]; var c = Center(a);
+                        var half = Gap(Screen(c), Screen(c + Vector3.UnitY * a.Scale));
+                        var d = Gap(p, Screen(c));
+                        if (d < Math.Max(12, half * (a.Kind is "Goal" or "Pine" or "Wall" ? 1.2 : .83)) && d < best) { best = d; hit = i; }
+                    }
+                    if (hit < 0) { mode = 0; return; }
+                    Select?.Invoke(hit);
+                }
+                initial = Scene.Items[Selected];
             }
-            if(hit<0)return;
-            Select?.Invoke(hit);
-            dragging=true;
-            offset=Scene.Items[hit].Position-Ground(p);
             e.Pointer.Capture(this);
         };
-        PointerMoved+=(_,e)=>{
-            if(dragging && Game==null)Move?.Invoke(Ground(e.GetPosition(this))+offset,false);
+        PointerMoved += (_, e) =>
+        {
+            var p = e.GetPosition(this); var dx = (float)(p.X - last.X); var dy = (float)(p.Y - last.Y);
+            if (mode == 2) { Yaw -= dx * .008f; Pitch = Math.Clamp(Pitch + dy * .007f, .12f, 1.54f); }
+            if (mode == 3) Target += Ground(last) - Ground(p);
+            last = p;
+            if (mode != 1 || initial is not { } a || Game != null || Gap(origin, p) < 2) return;
+            var delta = Ground(p, Center(a).Y) - Ground(origin, Center(a).Y);
+            float x = (float)(p.X - origin.X), y = (float)(p.Y - origin.Y);
+            if (axis >= 0)
+            {
+                var tip = Tip(a, axis); var c = Screen(Center(a));
+                var u = (float)(tip.X - c.X); var v = (float)(tip.Y - c.Y);
+                delta = Axes[axis] * (float)HandleSize * (x * u + y * v) / Math.Max(u * u + v * v, 1);
+            }
+            bool decoration = a.Kind is "Pine" or "Rock" or "Cube";
+            float Snap(float v) => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Round(v * 4) / 4 : Round(v, 2);
+            var next = Tool switch
+            {
+                "旋转" => a with { Yaw = Round((a.Yaw + x) % 360) },
+                "缩放" when a.Kind != "Player" => a with { Scale = Math.Clamp(Round(a.Scale + (x - y) * .007f, 2), .5f, 2) },
+                "移动" => a with
+                {
+                    X = Math.Clamp(Snap(a.X + delta.X), -6.4f, 6.4f),
+                    Z = Math.Clamp(Snap(a.Z + delta.Z), -4.4f, 4.4f),
+                    Y = decoration ? Math.Clamp(Snap(a.Y + delta.Y), 0, 4) : 0
+                },
+                _ => a
+            };
+            Move?.Invoke(next, false);
         };
-        PointerReleased+=(_,e)=>{
-            if(dragging && Game==null)Move?.Invoke(Scene.Items[Selected].Position,true);
-            dragging=false;
-            e.Pointer.Capture(null);
-        };
-        PointerCaptureLost+=(_,_)=>{
-            if(dragging && Game==null)Move?.Invoke(Scene.Items[Selected].Position,true);
-            dragging=false;
-        };
+        void Finish()
+        {
+            if (mode == 1 && Game == null && initial != null) Move?.Invoke(Scene.Items[Selected], true);
+            mode = 0; initial = null;
+        }
+        PointerReleased += (_, e) => { Finish(); e.Pointer.Capture(null); };
+        PointerCaptureLost += (_, _) => Finish();
     }
 
-    static readonly Dictionary<string,IBrush> colors=new();
-    static IBrush B(string c)=>colors.TryGetValue(c,out var b)?b:colors[c]=new SolidColorBrush(Color.Parse("#"+c));
     public override void Render(DrawingContext c)
     {
-        double u=Unit;
-        c.FillRectangle(B("101520"),new Rect(Bounds.Size));
-        void Line(Point a, Point b,string color,double w=1)=>c.DrawLine(new Pen(B(color),w),a,b);
-        void Poly(string color,params Point[] points){
-            var path=new StreamGeometry();
-            using(var g=path.Open()){
-                g.BeginFigure(points[0],true);
-                for(int i=1;i<points.Length;i++)g.LineTo(points[i]);
-                g.EndFigure(true);
-            }
-            c.DrawGeometry(B(color),null,path);
+        if (Bounds.Width < 1 || Bounds.Height < 1) return;
+        var scale = Math.Min(1.55, 1900 / Bounds.Width);
+        var size = new PixelSize((int)Math.Max(2, Bounds.Width * scale), (int)Math.Max(2, Bounds.Height * scale));
+        if (bitmap?.PixelSize != size)
+        {
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         }
-        void Tile(double x,double z,double a,double b,double h,string color)=>
-            Poly(color,P(x-a,z-b,h),P(x+a,z-b,h),P(x+a,z+b,h),P(x-a,z+b,h));
-        void Box(double x,double z,double a,double b,double y,double h,string top,string front,string side){
-            Poly(front,P(x-a,z+b,y),P(x+a,z+b,y),P(x+a,z+b,h),P(x-a,z+b,h));
-            Poly(side,P(x+a,z-b,y),P(x+a,z+b,y),P(x+a,z+b,h),P(x+a,z-b,h));
-            Tile(x,z,a,b,h,top);
+        var mesh = island.Build(Scene, Game, (float)Time);
+        using (var frame = bitmap!.Lock())
+            renderer.Draw(CollectionsMarshal.AsSpan(mesh), Matrix, Distance, GridVisible && Game == null, size.Width, size.Height, frame.Address, frame.RowBytes);
+        c.DrawImage(bitmap, new Rect(Bounds.Size));
+        if (Game != null) return;
+        var compass = new Point(Bounds.Width - 57, 56);
+        c.DrawEllipse(Brush.Parse("#77242839"), null, compass, 43, 43);
+        var colors = new[] { "#FF6865", "#60EC90", "#5498FF" };
+        for (int i = 0; i < 3; i++)
+        {
+            var projected = Screen(Target + Axes[i]);
+            double k = Distance * .77 / Bounds.Height * 28;
+            var tip = new Point(compass.X + (projected.X - Bounds.Width / 2) * k, compass.Y + (projected.Y - Bounds.Height / 2) * k);
+            var brush = Brush.Parse(colors[i]);
+            c.DrawLine(new Pen(brush, 2), compass, tip);
+            c.DrawEllipse(brush, null, tip, 8, 8);
+            var label = new FormattedText("XYZ"[i].ToString(), System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Bold), 10, Brushes.Black);
+            c.DrawText(label, new Point(tip.X - label.Width / 2, tip.Y - label.Height / 2));
         }
-        void Ring(Point p,double r,string color,double w)=>c.DrawEllipse(null,new Pen(B(color),w),p,r*u,r*u*.7);
-        void Halo(Point p,string color){
-            for(int i=1;i<=6;i++)c.DrawEllipse(B("0D"+color),null,p,u*.19*i,u*.19*i);
-        }
-        for(int i=-24;i<=24;i++){
-            Line(P(i,-26),P(i,26),"192230");
-            Line(P(-26,i),P(26,i),"192230");
-        }
-        // Suspended energy platform with a layered perimeter.
-        Tile(0,0,7.3,5.3,-.92,"090F19");
-        Box(0,0,6.93,4.93,-.8,-.47,"293A54","182439","0D192C");
-        Box(0,0,7,5,-.48,-.4,"53F3D4","30B5B2","238C98");
-        Box(0,0,7,5,-.4,0,"30435E","213049","172338");
-        if(GridVisible)
-            for(int i=-7;i<=7;i++){
-                Line(P(i,-5),P(i,5),"415571");
-                if(Math.Abs(i)<=5)Line(P(-7,i),P(7,i),"415571");
-            }
-        foreach(int s in new[]{-1,1}){
-            Line(P(-7,s*5),P(7,s*5),"7595B2",1.5);
-            Line(P(s*7,-5),P(s*7,5),"7595B2",1.5);
-            for(int j=-1;j<=1;j++){
-                Tile(j*.28,s*4.85,.085,.05,0,"80EBDF");
-                Tile(s*6.84,j*.28,.05,.085,0,"80EBDF");
-            }
-        }
-        var goal=Scene.Items.Single(a=>a.Kind=="Goal");
-        bool unlocked=Game?.Collected.Count==3;
-        string portal=unlocked?"52FFC3":"B9A1FF";
-        var center=P(goal.X,goal.Z);
-        Halo(center,portal);
-        Ring(center,.86,portal,3);
-        Ring(center,.66,portal,1);
-        for(int i=0;i<6;i++){
-            double t=i*Math.PI/3+Time*.8;
-            var p=P(goal.X+.77*Math.Cos(t),goal.Z+.77*Math.Sin(t),unlocked?.4+.36*Math.Cos(i+Time*4):.12);
-            c.DrawEllipse(B(portal),null,p,3,3);
-        }
-        Vector2 Pos(Item a) => a.Kind=="Player"?Game?.Position??a.Position:a.Position;
-        foreach(var item in Scene.Items.OrderBy(a=>Pos(a).Y+.32*Pos(a).X)){
-            if(Game?.Collected.Contains(item)==true)continue;
-            var pos=Pos(item);
-            double x=pos.X,z=pos.Y;
-            if(Game==null && Scene.Items[Selected]==item){
-                double r=item.Kind=="Goal"?1.05:.75;
-                foreach(int s in new[]{1,-1}){
-                    Line(P(x-r,z+s*r),P(x+r,z+s*r),"76FCE1",2);
-                    Line(P(x+s*r,z-r),P(x+s*r,z+r),"76FCE1",2);
+        var obj = Scene.Items[Selected];
+        var center = Screen(Center(obj));
+        if (!new Rect(Bounds.Size).Contains(center)) return;
+
+        var ring = new Pen(Brushes.White, 1.5);
+        for (int i = 0; i < 3; i++)
+        {
+            var brush = Brush.Parse(colors[i]);
+            var p = Tip(obj, i);
+            var dx = (p.X - center.X) / Math.Max(1, Gap(p, center)); var dy = (p.Y - center.Y) / Math.Max(1, Gap(p, center));
+            c.DrawLine(new Pen(Brush.Parse("#55243541"), 5), center, p);
+            c.DrawLine(new Pen(brush, 3), center, p);
+            if (Tool == "移动")
+            {
+                var geom = new StreamGeometry();
+                using (var g = geom.Open())
+                {
+                    g.BeginFigure(new(p.X + dx * 6, p.Y + dy * 6), true);
+                    g.LineTo(new(p.X - dx * 8 - dy * 5, p.Y - dy * 8 + dx * 5));
+                    g.LineTo(new(p.X - dx * 8 + dy * 5, p.Y - dy * 8 - dx * 5)); g.EndFigure(true);
                 }
+                c.DrawGeometry(brush, null, geom);
             }
-            if(item.Kind=="Wall"){
-                Tile(x+.18,z+.19,.65,.65,0,"66223447");
-                Box(x,z,.57,.57,0,1.25,"7289A6","465B76","253957");
-                Tile(x,z,.48,.48,1.25,"566E8B");
-                for(int j=-1;j<=1;j++)Tile(x,z+j*.22,.28,.052,1.25,"8BA1B9");
-                Box(x,z,.58,.58,.12,.18,"222F47","243452","1B2940");
-            }
-            if(item.Kind=="Player"){
-                Tile(x+.12,z+.14,.42,.42,0,"88233348");
-                Halo(P(x,z,.36),"37FFE5");
-                Box(x,z,.36,.36,0,.72,"FFFFFF","C0E2EB","749FB8");
-                Tile(x,z,.18,.18,.73,"1FC7BA");
-                foreach(int s in new[]{-1,1})
-                    Line(P(x+s*.135,z+.362,.28),P(x+s*.135,z+.362,.48),"153248",u*.09);
-            }
-            if(item.Kind=="Gem"){
-                double h=1.04+.12*Math.Sin(Time*3+x);
-                Ring(P(x,z),.36,"FFC76B",1.4);
-                Halo(P(x,z,h),"FFB12B");
-                var top=P(x,z,h+.56);
-                var low=P(x,z,h-.49);
-                for(int i=0;i<4;i++){
-                    double a=Time*1.6+x+i*Math.PI/2;
-                    var p=P(x+.36*Math.Cos(a),z+.36*Math.Sin(a),h);
-                    var q=P(x-.36*Math.Sin(a),z+.36*Math.Cos(a),h);
-                    if(p.X<q.X)continue;
-                    Poly(i%2==0?"FFF1A1":"FFCE51",p,q,top);
-                    Poly(i%2==0?"FFB32B":"E98228",p,q,low);
-                }
-            }
+            else c.DrawEllipse(brush, ring, p, 5, 5);
         }
+        c.DrawEllipse(Brushes.White, new Pen(Brushes.Black, 1), center, 5, 5);
+        if (Tool == "旋转") c.DrawEllipse(null, ring, center, 47, 47);
     }
+    public WriteableBitmap Preview(string kind)
+    {
+        var model = new Island(true);
+        var item = new Item("Preview", kind, 0, 0);
+        var mesh = model.Build(new(5, [item]), null, 1);
+        var center = Center(item);
+        float extent = kind switch { "Pine" => 3.45f, "Wall" => 2.7f, "Rock" => 2.1f, "Gem" => 2.05f, "Goal" => 3.2f, "Cube" => 1.95f, _ => 1.5f };
+        var camera = Matrix4x4.CreateLookAt(center + new Vector3(3, 2.4f, 5), center, Vector3.UnitY) * Matrix4x4.CreateOrthographic(extent, extent, .1f, 20);
+        var bmp = new WriteableBitmap(new(144, 144), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        using var buffer = bmp.Lock();
+        renderer.Draw(CollectionsMarshal.AsSpan(mesh), camera, -10, false, 144, 144, buffer.Address, buffer.RowBytes);
+        return bmp;
+    }
+    public void Dispose() { bitmap?.Dispose(); renderer.Dispose(); }
 }

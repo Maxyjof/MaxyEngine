@@ -2,12 +2,17 @@
   "Speed": 5,
   "Items": [
     { "Name": "Player", "Kind": "Player", "X": -5, "Z": 3 },
-    { "Name": "Sunstone 01", "Kind": "Gem", "X": -5, "Z": -3 },
-    { "Name": "Sunstone 02", "Kind": "Gem", "X": 0, "Z": 2 },
-    { "Name": "Sunstone 03", "Kind": "Gem", "X": 4, "Z": -3 },
+    { "Name": "Sunstone 01", "Kind": "Gem", "Script":"Hover", "X": -5, "Z": -3 },
+    { "Name": "Sunstone 02", "Kind": "Gem", "Script":"Hover", "X": 0, "Z": 2 },
+    { "Name": "Sunstone 03", "Kind": "Gem", "Script":"Hover", "X": 4, "Z": -3 },
     { "Name": "Portal", "Kind": "Goal", "X": 5, "Z": 3 },
     { "Name": "Pillar 01", "Kind": "Wall", "X": -2.5, "Z": 0 },
     { "Name": "Pillar 02", "Kind": "Wall", "X": 1.5, "Z": -1.5 },
-    { "Name": "Pillar 03", "Kind": "Wall", "X": 3, "Z": 2 }
+    { "Name": "Pillar 03", "Kind": "Wall", "X": 3, "Z": 2 },
+    { "Name":"Cedar 01","Kind":"Pine","X":-3.5,"Z":-3.8,"Scale":1.1 },
+    { "Name":"Cedar 02","Kind":"Pine","X":-2.6,"Z":-3.55,"Scale":0.65 },
+    { "Name":"Cedar 03","Kind":"Pine","X":5.95,"Z":-1.6,"Scale":1.15 },
+    { "Name":"Cedar 04","Kind":"Pine","X":-5.9,"Z":0.25,"Scale":0.75 },
+    { "Name":"Boulder","Kind":"Rock","X":-3.2,"Z":-2.8 }
   ]
 }

@@ -1,12 +1,8 @@
-# MaxyEngine · Maxy 0.1 测试版
+# MaxyEngine · Maxy 0.2 三维预览版
 
-Maxy 是以 C# 为中心的个人游戏引擎实验。首版提供 Windows x64 的 Cube Run 专用场景编辑器、可独立运行的小游戏和无窗口物理测试。界面为 Avalonia 12.2.2，视口使用二维绘图实现斜投影，碰撞使用原生 Jolt 3D。尚未接入 Stride 或通用 3D 资产管线。
+Windows x64，.NET 10，Avalonia + Stride.Graphics / Direct3D 11 + Jolt。打开 Maxy.exe 编辑 Cube Run，按 F5 试玩。独立版运行 CubeRun.exe。详见 [0.2 操作、架构和验证记录](Docs/07-MaxY-0.2.md)。
 
-## 立即体验
-
-打开发布目录的 Maxy.exe，点击「试玩」或 F5。用 WASD 或方向键控制白色方块，集齐三枚金色晶体，再进入亮绿色传送门。空格暂停或继续，R 重开，Esc 停止。独立版运行 CubeRun.exe，Esc 退出。切出窗口会自动暂停。
-
-拖动场景物体，或在右侧调整坐标和玩家移速。Ctrl+Z / Ctrl+Y 撤销或重做。Ctrl+S 保存到程序旁的 Main.scene。关闭前请手动保存。点击「打包游戏」会把当前有效场景和自包含程序复制到 Builds 下的新目录。保留整个目录，尤其是 Main.scene 和 player.mode。详见 [操作与验证](Docs/06-Preview.md)。
+右键环绕、中键平移、滚轮缩放，W/E/R 编辑变换，Ctrl+S 保存。程序内可以添加预制体和挂载已编译的脚本。游戏里用 WASD 移动，收齐金色晶体后进入传送门。Esc 返回编辑或退出游戏。
 
 ## 从源码运行
 

@@ -4,6 +4,7 @@ using System.Numerics;
 namespace Maxy.Physics3D;
 
 // One process owns the native foundation. Dispose worlds before disposing this host.
+public record struct Obstacle(Vector2 Center, float Scale, float Angle);
 public sealed class PhysicsHost : IDisposable
 {
     private readonly JobSystemThreadPool jobs;
@@ -15,7 +16,7 @@ public sealed class PhysicsHost : IDisposable
         memory = TempAllocator.CreateImpl(8 * 1024 * 1024);
     }
 
-    public BoardPhysics CreateBoard(Vector2 start, IEnumerable<Vector2> blocks)
+    public BoardPhysics CreateBoard(Vector2 start, IEnumerable<Obstacle> blocks)
         => new(jobs, memory, start, blocks);
 
     public void Dispose()
@@ -37,7 +38,7 @@ public sealed class BoardPhysics : IDisposable
     private readonly JobSystem jobs;
     private readonly TempAllocator memory;
 
-    internal BoardPhysics(JobSystem jobs, TempAllocator memory, Vector2 start, IEnumerable<Vector2> blocks)
+    internal BoardPhysics(JobSystem jobs, TempAllocator memory, Vector2 start, IEnumerable<Obstacle> blocks)
     {
         this.jobs = jobs;
         this.memory = memory;
@@ -45,14 +46,18 @@ public sealed class BoardPhysics : IDisposable
         layers.MapObjectToBroadPhaseLayer(0, 0);
         layers.MapObjectToBroadPhaseLayer(1, 1);
         filter = new(layers, 2, pairs, 2);
-        system = new(new PhysicsSystemSettings {
-            MaxBodies = 128, MaxBodyPairs = 256, MaxContactConstraints = 256,
-            ObjectLayerPairFilter = pairs, BroadPhaseLayerInterface = layers,
+        system = new(new PhysicsSystemSettings
+        {
+            MaxBodies = 128,
+            MaxBodyPairs = 256,
+            MaxContactConstraints = 256,
+            ObjectLayerPairFilter = pairs,
+            BroadPhaseLayerInterface = layers,
             ObjectVsBroadPhaseLayerFilter = filter
         });
         system.Gravity = Vector3.Zero;
-        foreach (var p in blocks) Box(p, .57f, .57f);
-        foreach (int s in new[] {-1, 1})
+        foreach (var p in blocks) Box(p.Center, .57f * p.Scale, .57f * p.Scale, false, p.Angle);
+        foreach (int s in new[] { -1, 1 })
         {
             Box(new(s * 7.5f, 0), .5f, 6);
             Box(new(0, s * 5.5f), 8, .5f);
@@ -60,10 +65,10 @@ public sealed class BoardPhysics : IDisposable
         player = Box(start, .36f, .36f, true);
     }
 
-    private BodyID Box(Vector2 p, float x, float z, bool moving = false)
+    private BodyID Box(Vector2 p, float x, float z, bool moving = false, float angle = 0)
     {
         using var shape = new BoxShape(new Vector3(x, .36f, z), .025f);
-        using var settings = new BodyCreationSettings(shape, new Vector3(p.X, 0, p.Y), Quaternion.Identity,
+        using var settings = new BodyCreationSettings(shape, new Vector3(p.X, 0, p.Y), Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle),
             moving ? MotionType.Dynamic : MotionType.Static, moving ? 1u : 0u);
         if (moving)
         {
