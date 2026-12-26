@@ -20,7 +20,7 @@ if ($custom.TargetFrameRate -ne 30 -or $custom.target -notmatch '^960,\s*540$' -
     throw 'The Player did not apply project settings.'
 }
 $lit = Test-PlayerSettings 'Cascades' '{"Width":1280,"Height":720,"MaxRenderHeight":720,"Lighting":{"RealtimeGI":true,"SkyPreset":1,"SunElevation":24,"Exposure":1.2}}'
-if (!$lit.RealtimeGI -or $lit.NearProbeWrites -lt 16384 -or $lit.FarProbeWrites -lt 16384 -or
+if ($lit.ScreenHistoryLength -lt 8 -or $custom.ScreenHistoryLength -ne 0 -or !$lit.RealtimeGI -or $lit.NearProbeWrites -lt 16384 -or $lit.FarProbeWrites -lt 16384 -or
     $custom.RealtimeGI -or $custom.NearProbeWrites -ne 0 -or $custom.FarProbeWrites -ne 0) {
     throw 'Expected two active GI levels and no probe work in lightweight mode on a compute-capable Vulkan device.'
 }

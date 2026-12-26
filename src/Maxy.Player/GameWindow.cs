@@ -220,6 +220,7 @@ sealed class GameWindow : Window
             settings.MaxRenderHeight,
             surface.Adapter,
             settings.Lighting.RealtimeGI,
+            surface.ScreenHistoryLength,
             surface.NearProbeWrites,
             surface.FarProbeWrites,
             target = surface.TargetSize.ToString(),

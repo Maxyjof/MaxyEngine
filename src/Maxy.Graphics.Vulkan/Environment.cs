@@ -47,25 +47,10 @@ public sealed unsafe partial class Renderer
     private void EnsureProbes()
     {
         if (probePipeline.Handle != 0) return;
-        var module = Shader("probe.comp");
-        try
-        {
-            if (voxels.Handle.Handle == 0) voxels = NewBuffer(LevelWords * 2 * 4, BufferUsageFlags.StorageBufferBit);
-            if (probes.Handle.Handle == 0) probes = NewBuffer(ProbeCount * 2 * 64, BufferUsageFlags.StorageBufferBit, true);
-            BindStorage(voxels, probes);
-            fixed (byte* main = "main\0"u8)
-            {
-                ComputePipelineCreateInfo ci = new()
-                {
-                    SType = StructureType.ComputePipelineCreateInfo, Layout = layout,
-                    Stage = new() { SType = StructureType.PipelineShaderStageCreateInfo,
-                        Stage = ShaderStageFlags.ComputeBit, Module = module, PName = main }
-                };
-                Check(vk.CreateComputePipelines(device, default, 1, in ci, null, out var pipeline));
-                probePipeline = pipeline;
-            }
-        }
-        finally { vk.DestroyShaderModule(device, module, null); }
+        if (voxels.Handle.Handle == 0) voxels = NewBuffer(LevelWords * 2 * 4, BufferUsageFlags.StorageBufferBit);
+        if (probes.Handle.Handle == 0) probes = NewBuffer(ProbeCount * 2 * 64, BufferUsageFlags.StorageBufferBit, true);
+        BindStorage(voxels, probes);
+        probePipeline = ComputePipeline("probe.comp", layout);
     }
 
     private bool PrepareEnvironment(ReadOnlySpan<Vertex> mesh, Matrix4x4 camera, bool preview)

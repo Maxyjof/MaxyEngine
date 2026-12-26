@@ -92,10 +92,11 @@ sealed partial class Studio
             try
             {
                 await Task.Delay(200);
-                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, "lighting-settings" => 7, _ => 0 });
+                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, "lighting-settings" => 8, _ => 0 });
                 if (file == "lighting-settings")
                 {
-                    if (!view.Lighting.RealtimeGI) throw new Exception("环境光照页未开启实时 GI 预览");
+                    if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true })
+                        throw new Exception("环境光照页未开启屏幕追踪与降噪预览");
                     var temp = Directory.CreateDirectory(Path.Combine(dir, "LightingRoundtrip")).FullName;
                     var draft = new BuildSettings { Lighting = view.Lighting };
                     draft.Save(temp);
@@ -122,7 +123,7 @@ sealed partial class Studio
             FontFamily = FontFamily,
             Icon = Icon,
             Width = 850,
-            Height = 564,
+            Height = 636,
             MinWidth = 680,
             MinHeight = 400,
             Background = Ink(PanelColor),
@@ -257,6 +258,15 @@ sealed partial class Studio
 
         var lightingPage = new StackPanel();
         var giMode = Options("轻量    /    关闭实时 GI", "高画质    /    开启实时 GI");
+        var screenGI = ToggleField("启用追踪");
+        var denoise = ToggleField("时空降噪");
+        var screenStrength = Field();
+        var screenDraft = new DraftNumber(screenStrength, false);
+        const string screenHelp = "开启实时 GI 后，可利用画面内的深度和颜色补充近处反弹光。画面外的物体仍由世界空间探针处理。";
+        Help(screenGI, "屏幕空间 GI", screenHelp);
+        Help(denoise, "时空降噪", "结合相邻像素与前几帧的采样，减少间接光中的噪点和闪烁。关闭可查看原始追踪结果。");
+        var screenRow = Setting("屏幕空间 GI", screenHelp, Columns("118,*", screenGI, denoise));
+        var strengthRow = NumberSetting("屏幕反弹强度", "只调整屏幕追踪补充的反弹光。设为 0 时仍保留世界空间探针的光照。", screenStrength, "倍", .01f, 0, 3, 150);
         var sky = ToggleField("显示天空");
         var skyPreset = Options("晴空", "暖霞", "阴天");
         var shadows = ToggleField("投射实时阴影");
@@ -274,10 +284,12 @@ sealed partial class Studio
         var bounceDraft = new DraftNumber(bounce, false);
         var fogDraft = new DraftNumber(fog, false);
         var exposureDraft = new DraftNumber(exposure, false);
-        var bounceRow = NumberSetting("间接光强度", "调节表面反射到周围物体上的漫射光。只在实时 GI 开启时生效。", bounce, "倍", .01f, 0, 3, 150);
-        Section(lightingPage, "天空与环境",
+        var bounceRow = NumberSetting("探针反弹强度", "调节世界空间探针估算的漫反射光。只在实时 GI 开启时生效。", bounce, "倍", .01f, 0, 3, 150);
+        Section(lightingPage, "全局光照与环境",
             Setting("全局光照 (GI)", "高画质会实时估算间接光，无需手动烘焙。轻量模式保留直接光、环境光和可选阴影。切换模式保留各项参数。", giMode),
             bounceRow,
+            screenRow,
+            strengthRow,
             Setting("天空背景", "控制是否绘制天空背景。关闭后仍可单独调整太阳与环境光。", sky),
             Setting("天空预设", "选择晴空、暖霞或阴天的环境色调。太阳的位置由下方两个角度控制。", skyPreset),
             NumberSetting("环境光强度", "调节基础环境亮度。阴影过暗时可适当提高，过高会削弱明暗对比。", ambient, "倍", .01f, 0, 2, 150),
@@ -370,6 +382,9 @@ sealed partial class Studio
         {
             var light = settings.Lighting;
             giMode.SelectedIndex = light.RealtimeGI ? 1 : 0;
+            screenGI.IsChecked = light.ScreenGI;
+            denoise.IsChecked = light.Denoise;
+            screenDraft.Reset(light.ScreenStrength);
             sky.IsChecked = light.Sky;
             skyPreset.SelectedIndex = light.SkyPreset;
             shadows.IsChecked = light.Shadows;
@@ -430,9 +445,15 @@ sealed partial class Studio
                 : hasPlayer ? "托管构建包含 .NET 运行时和游戏模块。分发时请保留整个构建目录。" : "开发版未附独立播放器。可保存配置并在编辑器中试玩。";
             save.IsEnabled = export.IsEnabled = false;
             showHints.IsEnabled = hudEnabled.IsChecked == true;
-            // Keep an invalid draft editable even if GI was just switched off.
-            bounceRow.IsEnabled = giMode.SelectedIndex == 1 || !bounceDraft.TryFloat(out float draftBounce) ||
-                draftBounce is < 0 or > 3;
+            // Keep invalid drafts editable even after switching off their effect.
+            bool realtime = giMode.SelectedIndex == 1;
+            bool trace = realtime && screenGI.IsChecked == true;
+            screenRow.IsEnabled = realtime;
+            denoise.IsEnabled = trace;
+            bool validBounce = bounceDraft.TryFloat(out float indirect);
+            bool validScreen = screenDraft.TryFloat(out float gain);
+            bounceRow.IsEnabled = realtime || !validBounce || indirect is < 0 or > 3;
+            strengthRow.IsEnabled = trace || !validScreen || gain is < 0 or > 3;
             summary.Text = "请检查项目设置";
             ToolTip.SetTip(summary, summary.Text);
             Help(summary, "播放器预览", previewHelp);
@@ -450,7 +471,7 @@ sealed partial class Studio
             }
             if (!elevationDraft.TryFloat(out float sunHeight) || !azimuthDraft.TryFloat(out float direction) ||
                 !sunDraft.TryFloat(out float strength) || !ambientDraft.TryFloat(out float fill) ||
-                !bounceDraft.TryFloat(out float indirect) || !fogDraft.TryFloat(out float mist) ||
+                !validBounce || !validScreen || !fogDraft.TryFloat(out float mist) ||
                 !exposureDraft.TryFloat(out float brightness) || giMode.SelectedIndex < 0 || skyPreset.SelectedIndex < 0)
             {
                 Warn("请检查环境与光照中的数值或表达式。");
@@ -460,7 +481,8 @@ sealed partial class Studio
             {
                 Lighting = new LightingSettings
                 {
-                    RealtimeGI = giMode.SelectedIndex == 1, Sky = sky.IsChecked == true,
+                    RealtimeGI = realtime, Sky = sky.IsChecked == true,
+                    ScreenGI = screenGI.IsChecked == true, Denoise = denoise.IsChecked == true, ScreenStrength = gain,
                     SkyPreset = skyPreset.SelectedIndex, Shadows = shadows.IsChecked == true,
                     SunElevation = sunHeight, SunAzimuth = direction, SunIntensity = strength,
                     Ambient = fill, Bounce = indirect, Fog = mist, Exposure = brightness
@@ -517,9 +539,11 @@ sealed partial class Studio
             dialog.Close();
             if (runExport) ExportNow();
         }
-        foreach (var field in new[] { title, width, height, executable, rate, elevation, azimuth, sun, ambient, bounce, fog, exposure })
+        foreach (var field in new[] { title, width, height, executable, rate, elevation, azimuth, sun, ambient, bounce, screenStrength, fog, exposure })
             field.TextChanged += (_, _) => Check();
         giMode.SelectionChanged += (_, _) => Check();
+        screenGI.IsCheckedChanged += (_, _) => Check();
+        denoise.IsCheckedChanged += (_, _) => Check();
         skyPreset.SelectionChanged += (_, _) => Check();
         sky.IsCheckedChanged += (_, _) => Check();
         shadows.IsCheckedChanged += (_, _) => Check();
@@ -546,12 +570,24 @@ sealed partial class Studio
             var custom = original with { Lighting = new LightingSettings
             {
                 RealtimeGI = true, Sky = false, SkyPreset = 2, Shadows = false, SunElevation = 66.5f,
+                ScreenGI = true, Denoise = false, ScreenStrength = 1.5f,
                 SunAzimuth = 19, SunIntensity = 3, Ambient = .2f, Bounce = 1.6f, Fog = .6f, Exposure = .3f
             }};
             Populate(custom);
             if (Check() != custom || view.Lighting != custom.Lighting) throw new Exception("环境设置预览与回读不一致");
+            if (!HasHelp(screenGI) || !HasHelp(denoise)) throw new Exception("屏幕追踪或降噪缺少提示");
+            screenGI.IsChecked = false;
+            if (view.Lighting != (custom.Lighting with { ScreenGI = false }) || denoise.IsEnabled || strengthRow.IsEnabled)
+                throw new Exception("关闭屏幕追踪时未同步预览或禁用关联控件");
+            screenGI.IsChecked = true;
+            screenStrength.Text = "3.01";
+            if (Check() != null || save.IsEnabled) throw new Exception("屏幕反弹强度校验未生效");
+            screenStrength.Text = "3/2";
+            if (Check() != custom || !denoise.IsEnabled || !strengthRow.IsEnabled)
+                throw new Exception("重新开启屏幕追踪时丢失参数或表达式计算失败");
             giMode.SelectedIndex = 0;
-            if (Check()?.Lighting != (custom.Lighting with { RealtimeGI = false }) || bounceRow.IsEnabled)
+            if (Check()?.Lighting != (custom.Lighting with { RealtimeGI = false }) ||
+                bounceRow.IsEnabled || screenRow.IsEnabled || denoise.IsEnabled || strengthRow.IsEnabled)
                 throw new Exception("切换实时 GI 时丢失环境参数");
             elevation.Text = "90";
             if (Check() != null || save.IsEnabled) throw new Exception("太阳高度角校验未生效");
@@ -588,7 +624,11 @@ sealed partial class Studio
             if (Check() != original) throw new InvalidOperationException("设置回读不一致");
             if (previewNative) Populate(original with { Backend = BuildBackend.NativeAot });
         }
-        if (lighting) giMode.SelectedIndex = 1;
+        if (lighting)
+        {
+            giMode.SelectedIndex = 1;
+            screenGI.IsChecked = denoise.IsChecked = true;
+        }
         Check();
         return dialog;
     }

@@ -25,7 +25,7 @@ static Vertex[] Panel(float x, float h, float halfLength, Vector3 tint) =>
     Quad(new(x,0,-halfLength), new(x,h,-halfLength), new(x,h,halfLength), new(x,0,halfLength), tint);
 var floor = Quad(new(-14,0,-8),new(-14,0,8),new(14,0,8),new(14,0,-8),new(.82f));
 var red = new Vector3(1.4f,.015f,.02f);
-var light = new LightingSettings { RealtimeGI=true, Shadows=false, SunIntensity=0, Ambient=.3f, Fog=0 };
+var light = new LightingSettings { RealtimeGI=true, ScreenGI=false, Shadows=false, SunIntensity=0, Ambient=.3f, Fog=0 };
 var camera = Top(8);
 
 unsafe byte[] Draw(Renderer renderer, Vertex[] mesh)

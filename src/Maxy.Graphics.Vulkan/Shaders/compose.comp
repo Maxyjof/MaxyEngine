@@ -1,0 +1,36 @@
+#version 450
+#include "environment.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D sceneColor;
+layout(binding=2) uniform sampler2D sceneDepth;
+layout(std430,binding=5) readonly buffer Filtered { uvec4 filtered[]; };
+layout(std430,binding=6) writeonly buffer Readback { uint bgra[]; };
+
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy), size=textureSize(sceneDepth,0);
+    if(any(greaterThanEqual(pixel,size))) return;
+    vec4 base=texelFetch(sceneColor,pixel,0);
+    float z=texelFetch(sceneDepth,pixel,0).r;
+    if(z<1.){
+        ivec2 halfSize=(size+1)/2;
+        vec2 samplePoint=(vec2(pixel)-1.)*.5;
+        ivec2 corner=ivec2(floor(samplePoint));
+        vec2 t=fract(samplePoint);
+        vec3 sum=vec3(0);
+        float weight=0.;
+        for(int i=0;i<4;i++){
+            ivec2 off=ivec2(i&1,i>>1);
+            ivec2 q=clamp(corner+off,ivec2(0),halfSize-1);
+            uvec4 s=filtered[q.x+halfSize.x*q.y];
+            float depth=uintBitsToFloat(s.w);
+            if(depth>=1.) continue;
+            vec2 w=mix(1.-t,t,vec2(off));
+            float error=abs(depth-z)/max(.000005,(1.-z)*.04);
+            float k=w.x*w.y/(1.+error*error);
+            weight+=k;
+            sum+=k*vec3(unpackHalf2x16(s.x),unpackHalf2x16(s.y).x);
+        }
+        base.rgb+=screenInfo.w*sum/max(.05,weight);
+    }
+    bgra[pixel.x+size.x*pixel.y]=packUnorm4x8(base.bgra);
+}

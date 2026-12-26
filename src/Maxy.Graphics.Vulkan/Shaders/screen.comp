@@ -1,0 +1,106 @@
+#version 450
+#include "environment.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D sceneColor;
+layout(binding=2) uniform sampler2D sceneDepth;
+layout(std430,binding=3) writeonly buffer Raw { uvec4 raw[]; };
+
+vec3 unproject(vec2 uv,float z){
+    // The negative Vulkan viewport height flips Y. Depth is already in [0,1].
+    vec4 p=invCamera*vec4(uv*vec2(2,-2)+vec2(-1,1),z,1.);
+    return p.xyz/p.w;
+}
+
+// Use the less discontinuous side for each finite difference, including at image edges.
+vec3 derivativeAt(ivec2 pixel,ivec2 axis,ivec2 size,float z,vec3 origin){
+    ivec2 hi=pixel+axis, lo=pixel-axis;
+    float a=1.,b=1.;
+    if(all(lessThan(hi,size))) a=texelFetch(sceneDepth,hi,0).r;
+    if(all(greaterThanEqual(lo,ivec2(0)))) b=texelFetch(sceneDepth,lo,0).r;
+    if(a>=1. && b>=1.) return vec3(0);
+    bool forward=b>=1. || (a<1. && abs(a-z)<=abs(b-z));
+    vec2 uv=(vec2(forward?hi:lo)+.5)/vec2(size);
+    vec3 neighbor=unproject(uv,forward?a:b);
+    return forward?neighbor-origin:origin-neighbor;
+}
+
+vec2 projectUV(vec4 p){
+    return p.xy/p.w*vec2(.5,-.5)+.5;
+}
+
+vec4 traceBounce(vec3 origin,vec3 n,float bias,vec3 dir,ivec2 size,float jitter){
+    vec3 start=origin+n*bias;
+    vec4 clip=camera*vec4(start,1.);
+    vec4 delta=camera*vec4(dir,0.);
+    float prev=0.;
+    // Quadratic spacing concentrates samples near contacts. Refine only the first
+    // crossing to avoid gathering light through an unrelated foreground silhouette.
+    for(int i=1;i<=12;i++){
+        float u=(float(i)-.65*jitter)/12.;
+        float t=.04+3.6*u*u;
+        vec4 q=clip+t*delta;
+        if(q.w<=0. || q.z<0. || q.z>=q.w) break;
+        vec2 uv=projectUV(q);
+        if(any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1)))) break;
+        float z=texelFetch(sceneDepth,ivec2(uv*size),0).r;
+        if(q.z<z*q.w){prev=t;continue;}
+
+        for(int j=0;j<3;j++){
+            float mid=.5*(prev+t);
+            vec4 m=clip+mid*delta;
+            if(m.w<=0. || m.z<0. || m.z>=m.w) return vec4(0);
+            vec2 coord=projectUV(m);
+            if(any(lessThan(coord,vec2(0))) || any(greaterThanEqual(coord,vec2(1)))) return vec4(0);
+            float sampleZ=texelFetch(sceneDepth,ivec2(coord*size),0).r;
+            if(m.z<sampleZ*m.w) prev=mid;
+            else {t=mid;uv=coord;z=sampleZ;}
+        }
+        vec3 surface=unproject(uv,z);
+        float gap=distance(surface,start+dir*t);
+        if(gap>.08+.05*t || dot(surface-origin,n)<bias*.5) break;
+        vec2 border=min(uv,1.-uv);
+        float fade=smoothstep(0.,.04,min(border.x,border.y))*(1.-smoothstep(.2,3.6,t));
+        vec3 radiance=texelFetch(sceneColor,ivec2(uv*size),0).rgb;
+        return vec4(.2*fade*radiance,1.);
+    }
+    // Misses retain the renderer's world-space probe contribution.
+    return vec4(0);
+}
+
+void main(){
+    ivec2 size=textureSize(sceneDepth,0), halfSize=(size+1)/2;
+    ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(cell,halfSize))) return;
+    int index=cell.x+cell.y*halfSize.x;
+    ivec2 pixel=min(cell*2+1,size-1);
+    float z=texelFetch(sceneDepth,pixel,0).r;
+    raw[index]=uvec4(0u,0u,0u,floatBitsToUint(z));
+    if(z>=1.) return;
+    vec3 origin=unproject((vec2(pixel)+.5)/vec2(size),z);
+    vec3 dx=derivativeAt(pixel,ivec2(1,0),size,z,origin);
+    vec3 dy=derivativeAt(pixel,ivec2(0,1),size,z,origin);
+    vec3 normal=cross(dy,dx);
+    if(dot(normal,normal)<1e-20) return;
+    vec3 n=normalize(normal);
+    float bias=clamp(min(length(dx),length(dy))*1.5,.008,.08);
+    vec3 tangent=normalize(cross(abs(n.y)<.95?vec3(0,1,0):vec3(1,0,0),n));
+    vec3 bitangent=cross(n,tangent);
+
+    // Per-pixel scrambling plus a low-discrepancy rotation over the frame cycle.
+    uint seed=uint(index)*747796405u+2891336453u;
+    uint hash=((seed>>((seed>>28u)+4u))^seed)*277803737u;
+    hash^=hash>>22u;
+    vec2 xi=fract(vec2(hash&65535u,hash>>16u)/65536.+screenInfo.x*vec2(.75487767,.56984029));
+    float phi=6.2831853*xi.x;
+    vec3 radial=tangent*cos(phi)+bitangent*sin(phi);
+    vec4 estimate=vec4(0);
+    for(int i=0;i<2;i++){
+        float r2=fract(xi.y+.5*float(i));
+        vec3 direction=n*sqrt(1.-r2)+radial*sqrt(r2);
+        estimate+=traceBounce(origin,n,bias,direction,size,r2);
+        radial=-radial;
+    }
+    estimate*=.5;
+    raw[index]=uvec4(packHalf2x16(estimate.rg),packHalf2x16(estimate.ba),
+                     packSnorm4x8(vec4(n,0.)),floatBitsToUint(z));
+}

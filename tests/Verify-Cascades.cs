@@ -15,7 +15,7 @@ using var live = new Renderer { UseDistanceField = true };
 if (!live.SupportsRealtimeGI) throw new NotSupportedException("Compute support required");
 Console.WriteLine(live.Adapter);
 
-var light = new LightingSettings { RealtimeGI = true, Ambient = .3f, SunIntensity = 0, Fog = 0 };
+var light = new LightingSettings { RealtimeGI = true, ScreenGI = false, Ambient = .3f, SunIntensity = 0, Fog = 0 };
 static Vertex[] Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 rgb) =>
     [new(a,rgb),new(b,rgb),new(c,rgb),new(a,rgb),new(c,rgb),new(d,rgb)];
 static Vertex[] Floor(float x) => Quad(new(x-24,0,-18),new(x-24,0,18),

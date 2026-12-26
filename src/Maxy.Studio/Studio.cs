@@ -600,6 +600,8 @@ sealed partial class Studio : Window
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
         UpdateGameView(); last = now;
+        view.RefineLighting();
+        second?.RefineLighting();
         UpdateBodyInspector();
         if (previousSample > 0) SampleProfiler((now - previousSample) * 1000, simulationCpu, simulationSteps);
         previousSample = now;
@@ -671,6 +673,13 @@ sealed partial class Studio : Window
                             bool changed = view.Lighting != lighting;
                             ApplyLighting(lighting);
                             await Task.Delay(160);
+                            if (lighting.RealtimeGI && view.SupportsRealtimeGI)
+                            {
+                                for (int i = 0; i < 30 && (view.ScreenHistoryLength < 3 || game.ScreenHistoryLength < 3); ++i)
+                                    await Task.Delay(40);
+                                if (view.ScreenHistoryLength < 3 || game.ScreenHistoryLength < 3)
+                                    throw new Exception("Screen GI failed to converge in both views");
+                            }
                             Shot(name);
                             if (view.Lighting != lighting || game.Lighting != lighting ||
                                 changed && (view.RenderedFrames <= a || game.RenderedFrames <= b))

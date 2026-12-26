@@ -33,7 +33,7 @@ unsafe Vector3 Draw(Vertex[] scene)
 var red=Scene(2.2f,new(1.8f,.01f,.01f));
 var green=Scene(2.2f,new(1.1f,1,.01f));
 var moved=Scene(10,new(1.8f,.01f,.01f));
-var basic=new LightingSettings { SunIntensity=0, Ambient=.45f, Fog=0 };
+var basic=new LightingSettings { ScreenGI=false, SunIntensity=0, Ambient=.45f, Fog=0 };
 renderer.Lighting=basic;
 var baseline=Draw(red);
 if(Draw(moved)!=baseline || renderer.ProbeUpdates!=0) throw new Exception("Unexpected indirect contribution");

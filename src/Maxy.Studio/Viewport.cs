@@ -82,6 +82,12 @@ sealed partial class Viewport : Control, IDisposable
     public int PixelWidth => bitmap?.PixelSize.Width ?? 0;
     public int PixelHeight => bitmap?.PixelSize.Height ?? 0;
     public bool Cached { get; private set; }
+    private int settleFrames;
+    public int ScreenHistoryLength => renderer.ScreenHistoryLength;
+    public void RefineLighting()
+    {
+        if (settleFrames > 0) InvalidateVisual();
+    }
     public string Adapter => renderer.Adapter;
     public bool SupportsRealtimeGI => renderer.SupportsRealtimeGI;
     public Document Scene = new([]);
@@ -637,6 +643,9 @@ sealed partial class Viewport : Control, IDisposable
         bool grid = GridVisible && !GameTab;
         float spacing = grid ? GridSpacing : 1;
         Cached = spacing == renderer.GridSpacing && ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
+        // Let the temporal filter converge for eight frames after the last camera or scene change.
+        if (!Cached) settleFrames = Lighting.Denoise && Lighting.ScreenGI && Lighting.RealtimeGI ? 7 : 0;
+        else if (settleFrames > 0) { settleFrames--; Cached = false; }
         if (!Cached)
         {
             renderer.GridSpacing = spacing;
@@ -649,6 +658,7 @@ sealed partial class Viewport : Control, IDisposable
             MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             using (var frame = bitmap!.Lock())
                 renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: false);
+            if (renderer.ScreenHistoryLength == 0) settleFrames = 0;
             UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;
             VoxelBytes = renderer.LastVoxelBytes + renderer.LastFarVoxelBytes;
             TriangleCount = mesh.Length / 3; RenderedFrames++;

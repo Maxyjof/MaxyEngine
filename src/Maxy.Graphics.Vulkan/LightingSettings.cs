@@ -4,7 +4,8 @@ namespace Maxy.Rendering;
 public sealed record LightingSettings(
     bool RealtimeGI = false, bool Sky = true, bool Shadows = true, int SkyPreset = 0,
     float SunElevation = 54, float SunAzimuth = 238, float SunIntensity = 1,
-    float Ambient = 1, float Bounce = 1, float Fog = 1, float Exposure = 1)
+    float Ambient = 1, float Bounce = 1, float Fog = 1, float Exposure = 1,
+    bool ScreenGI = true, bool Denoise = true, float ScreenStrength = 1)
 {
 
     public void Validate()
@@ -12,7 +13,8 @@ public sealed record LightingSettings(
         if (SkyPreset is < 0 or > 2 || SunElevation is not (>= 5 and <= 89) ||
             SunAzimuth is not (>= 0 and <= 360) || SunIntensity is not (>= 0 and <= 4) ||
             Ambient is not (>= 0 and <= 2) || Bounce is not (>= 0 and <= 3) ||
-            Fog is not (>= 0 and <= 3) || Exposure is not (>= .1f and <= 3))
+            Fog is not (>= 0 and <= 3) || Exposure is not (>= .1f and <= 3) ||
+            ScreenStrength is not (>= 0 and <= 3))
             throw new InvalidDataException("环境光照参数超出有效范围。");
     }
 }

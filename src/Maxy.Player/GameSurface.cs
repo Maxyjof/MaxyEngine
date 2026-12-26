@@ -15,6 +15,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
     public string Adapter => renderer.Adapter;
+    public int ScreenHistoryLength => renderer.ScreenHistoryLength;
     public long NearProbeWrites { get; private set; }
     public long FarProbeWrites { get; private set; }
     public PixelSize TargetSize => bitmap?.PixelSize ?? default;
