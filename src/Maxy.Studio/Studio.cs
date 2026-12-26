@@ -115,6 +115,12 @@ sealed partial class Studio : Window
     readonly Action<string> toolShortcut;
     readonly StackPanel sceneCommands, sceneExtras;
 
+    void ApplyLighting(Maxy.Rendering.LightingSettings lighting)
+    {
+        view.Lighting = lighting;
+        if (second != null) second.Lighting = lighting;
+    }
+
     public Studio(GameProject opened)
     {
         project = opened;
@@ -268,6 +274,11 @@ sealed partial class Studio : Window
         Put(root, StatusBar(), 0, 3);
         Put(root, tutorial, 0, 2);
         Content = root; SetupDual(left, middle);
+        try { ApplyLighting(BuildSettings.Load(project.Root).Lighting); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log("项目设置无法读取，临时使用默认光照。 " + e.Message, LogLevel.Warning);
+        }
         Select([], false); Tab(false);
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => { keys.Clear(); view.CancelNavigation(); };
@@ -434,7 +445,8 @@ sealed partial class Studio : Window
             if (create)
             {
                 var selection = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择空文件夹" });
-                if (selection.FirstOrDefault()?.TryGetLocalPath() is string path) Switch(ProjectFiles.Create(Program.Root, path));
+                if (selection.FirstOrDefault()?.TryGetLocalPath() is string path &&
+                    await CreateWithLighting(this, path) is string manifest) Switch(manifest);
             }
             else
             {
@@ -639,6 +651,39 @@ sealed partial class Studio : Window
             if (Program.Args.Contains("--layouts"))
             {
                 dock.SetDual(true); await Task.Delay(600); Shot("dual");
+                if (project.ModuleName == "Sandbox")
+                {
+                    var original = view.Lighting;
+                    var camera = (view.Target, view.Pitch, view.Yaw, view.Distance, view.Orthographic);
+                    try
+                    {
+                        // Keep the horizon and solar disc in view; the game camera retains its overhead angle.
+                        (view.Target, view.Pitch, view.Yaw, view.Distance, view.Orthographic) =
+                            (new Vector3(0, 1.45f, 0), .09f, .32f, 11.5f, false);
+                        view.InvalidateVisual();
+                        var standard = new Maxy.Rendering.LightingSettings();
+                        var gi = standard with { RealtimeGI = true };
+                        var sunset = gi with { SkyPreset = 1, SunElevation = 10, SunAzimuth = 218 };
+                        foreach (var (name, lighting) in new[] { ("lighting-basic", standard), ("lighting-gi", gi), ("lighting-sunset", sunset) })
+                        {
+                            var game = second ?? throw new Exception("Missing game preview");
+                            long a = view.RenderedFrames, b = game.RenderedFrames;
+                            bool changed = view.Lighting != lighting;
+                            ApplyLighting(lighting);
+                            await Task.Delay(160);
+                            Shot(name);
+                            if (view.Lighting != lighting || game.Lighting != lighting ||
+                                changed && (view.RenderedFrames <= a || game.RenderedFrames <= b))
+                                throw new Exception("Lighting failed to refresh both views: " + name);
+                        }
+                    }
+                    finally
+                    {
+                        (view.Target, view.Pitch, view.Yaw, view.Distance, view.Orthographic) = camera;
+                        ApplyLighting(original);
+                        view.InvalidateVisual();
+                    }
+                }
                 await dock.VerifyDocking(Shot);
                 await VerifyPanelFocus(Shot);
                 await VerifySyncedViews(Shot);

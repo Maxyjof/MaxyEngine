@@ -126,7 +126,7 @@ sealed partial class Studio
             host.Children.Clear(); second?.Dispose(); second = null;
             if (dual)
             {
-                second = new Viewport(project.Module) { FrameData = view.FrameData, GameTab = true, Scene = view.Scene, Game = view.Game };
+                second = new Viewport(project.Module) { Lighting = view.Lighting, FrameData = view.FrameData, GameTab = true, Scene = view.Scene, Game = view.Game };
                 second.BindGameInput(z => { outputZoom = z; view.SetOutput(outputFormat, z); SyncGameControls(true); });
                 second.SetOutput(outputFormat, outputZoom);
                 host.Children.Add(second); host.Children.Add(badge);

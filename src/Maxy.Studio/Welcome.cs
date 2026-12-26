@@ -55,6 +55,90 @@ sealed partial class Studio
         if (await new Welcome().ShowDialog<string?>(this) is string manifest) Switch(manifest);
     }
 
+    static async Task<string?> CreateWithLighting(Window owner, string path, bool verify = false)
+    {
+        var dialog = new Window
+        {
+            Title = "新建项目", FontFamily = owner.FontFamily, Width = 500, SizeToContent = SizeToContent.Height,
+            CanResize = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Ink("292A2E")
+        };
+        var form = new StackPanel { Margin = new(24, 20), Spacing = 10 };
+        dialog.Content = form;
+        var title = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), White, 18, true);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(title, path);
+        form.Children.Add(Columns("30,*", VectorIcon(CodeIcon, Mint, 19), title));
+        var location = Label(path, Gray, 12);
+        location.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(location, path);
+        form.Children.Add(location);
+        var heading = Label("光照预设", White, 13, true);
+        heading.Margin = new(0, 10, 0, 1);
+        form.Children.Add(heading);
+
+        RadioButton Preset(string name, string detail, string tip)
+        {
+            var copy = new StackPanel { Spacing = 4 };
+            copy.Children.Add(Label(name, White, 14, true));
+            copy.Children.Add(Label(detail, Gray, 12));
+            var choice = new RadioButton
+            {
+                Content = copy, GroupName = "Lighting", HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center, Padding = new(10, 8)
+            };
+            Avalonia.Automation.AutomationProperties.SetName(choice, name);
+            Help(choice, name, tip);
+            var card = Box(choice, "35363C", 5, 5);
+            card.BorderThickness = new Thickness(1);
+            card.BorderBrush = Brushes.Transparent;
+            choice.IsCheckedChanged += (_, _) =>
+            {
+                card.Background = Ink(choice.IsChecked == true ? "303F53" : "35363C");
+                card.BorderBrush = choice.IsChecked == true ? Ink("699CDD") : Brushes.Transparent;
+            };
+            form.Children.Add(card);
+            return choice;
+        }
+
+        var light = Preset("轻量", "保留天空、阳光与阴影，适合性能预算有限的项目。",
+            "关闭实时全局光照，减少间接光计算。");
+        var gi = Preset("高画质   ·   实时 GI", "实时估算漫反射间接光，无需手动烘焙。",
+            "全局光照让附近表面的颜色影响周围物体。场景变化时自动更新，渲染开销更高。");
+        light.IsChecked = true;
+        form.Children.Add(Label("共用同一条渲染管线，可在「项目设置 → 环境与光照」中切换。", Gray, 12));
+        var buttons = Row();
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Margin = new(0, 12, 0, 0);
+        var cancel = Btn("取消", () => dialog.Close());
+        var accept = Btn("创建项目", () => dialog.Close(gi.IsChecked == true), true);
+        accept.IsDefault = true;
+        foreach (var button in new[] { cancel, accept })
+        {
+            button.Focusable = true;
+            button.Width = 92;
+            button.Height = 32;
+            buttons.Children.Add(button);
+        }
+        form.Children.Add(buttons);
+        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
+
+        if (verify) dialog.Opened += async (_, _) =>
+        {
+            if (light.IsChecked != true || gi.IsChecked == true) throw new Exception("Unexpected default lighting");
+            gi.IsChecked = true;
+            await Task.Delay(240);
+            if (light.IsChecked == true || !HasHelp(gi)) throw new Exception("Lighting preset selection failed");
+            CheckAlignment(dialog, "new-project-lighting");
+            using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
+            capture.Render(dialog);
+            capture.Save(Path.Combine(Program.Root, "Verification", "new-project-lighting.png"), new PngBitmapEncoderOptions());
+            accept.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        };
+        if (await dialog.ShowDialog<bool?>(owner) is not bool realtimeGI) return null;
+        return ProjectFiles.Create(Program.Root, path, realtimeGI);
+    }
+
     internal sealed class Welcome : Window
     {
         const string Surface = "292A2E", Rail = "202125", Accent = "486DA7";
@@ -104,6 +188,7 @@ sealed partial class Studio
             Put(side, foot, 0, 1);
             var open = ActionButton("打开项目", "M1 17V3H8L10 6H18V9 M1 17L4 9H21L18 17Z", Browse);
             var create = ActionButton("新建项目", "M1 9H17 M9 1V17", Create);
+            Help(create, "新建项目", "选择空文件夹，然后选择轻量或实时 GI 光照预设。创建后可在项目设置中切换。");
             create.Background = Ink(Accent);
             create.Margin = new(10, 0, 0, 0);
             var top = Columns("*,Auto,Auto", heading, open, create);
@@ -137,6 +222,9 @@ sealed partial class Studio
                 capture.Render(this);
                 string dir = Directory.CreateDirectory(Path.Combine(Program.Root, "Verification")).FullName;
                 capture.Save(Path.Combine(dir, "welcome.png"), new PngBitmapEncoderOptions());
+                string target = Path.Combine(dir, Guid.NewGuid().ToString("N"), "SunlitGarden");
+                if (await CreateWithLighting(this, target, true) == null || !BuildSettings.Load(target).Lighting.RealtimeGI)
+                    throw new Exception("New project did not save the selected GI preset");
                 Close();
             };
         }
@@ -288,7 +376,8 @@ sealed partial class Studio
             try
             {
                 var items = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择或新建一个空文件夹，文件夹名称将作为项目名称" });
-                if (items.FirstOrDefault()?.TryGetLocalPath() is string path) OpenProject(ProjectFiles.Create(Program.Root, path));
+                if (items.FirstOrDefault()?.TryGetLocalPath() is string path &&
+                    await CreateWithLighting(this, path) is string manifest) OpenProject(manifest);
             }
             catch (Exception e) { Error(e); }
         }

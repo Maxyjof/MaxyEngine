@@ -17,6 +17,18 @@ namespace Maxy.Studio;
 sealed partial class Viewport : Control, IDisposable
 {
     readonly Renderer renderer = new();
+    public LightingSettings Lighting
+    {
+        get => renderer.Lighting;
+        set
+        {
+            if (renderer.Lighting == value) return;
+            renderer.Lighting = value;
+            // A lighting-only edit changes the pixels even when time, scene and camera are stationary.
+            drawn = null;
+            InvalidateVisual();
+        }
+    }
     IGameModule module;
     public bool SamePreview(IGameModule next, string kind)
     {
@@ -69,6 +81,7 @@ sealed partial class Viewport : Control, IDisposable
     public int PixelHeight => bitmap?.PixelSize.Height ?? 0;
     public bool Cached { get; private set; }
     public string Adapter => renderer.Adapter;
+    public bool SupportsRealtimeGI => renderer.SupportsRealtimeGI;
     public Document Scene = new([]);
     public IPlaySession? Game;
     public bool GameTab
@@ -606,12 +619,6 @@ sealed partial class Viewport : Control, IDisposable
         return items;
     }
 
-    static readonly LinearGradientBrush Backdrop = new()
-    {
-        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-        GradientStops = { new GradientStop(Color.Parse("#7996BF"), 0), new GradientStop(Color.Parse("#B5D3ED"), .48), new GradientStop(Color.Parse("#D9E7F5"), 1) }
-    };
     public override void Render(DrawingContext c)
     {
         if (Bounds.Width < 1 || Bounds.Height < 1) return;
@@ -638,12 +645,11 @@ sealed partial class Viewport : Control, IDisposable
             LastRevision = Game == null ? 0 : FrameData.Revision;
             MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             using (var frame = bitmap!.Lock())
-                renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: !GameTab);
+                renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: false);
             TriangleCount = mesh.Length / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             drawn = Scene; drawnTab = GameTab; drawnCamera = camera; drawnGrid = grid; drawnGame = Game != null; drawnTime = Time;
         }
-        if (!GameTab) c.DrawRectangle(Backdrop, null, new Rect(Bounds.Size));
         if (GameTab) { DrawGameImage(c, bitmap!); return; }
         c.DrawImage(bitmap!, new Rect(Bounds.Size));
         if (ShowOutline) DrawSelectionOutline(c, camera, WorldVertices);
@@ -696,7 +702,14 @@ sealed partial class Viewport : Control, IDisposable
             Matrix4x4.CreateOrthographic(extent, extent, .1f, 20);
         var bmp = new WriteableBitmap(new(144, 144), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         using var buffer = bmp.Lock();
-        renderer.Draw(mesh, camera, -10, false, 144, 144, buffer.Address, buffer.RowBytes, true);
+        // Asset previews are cached across environment edits. Use a fixed neutral rig.
+        var current = renderer.Lighting;
+        try
+        {
+            renderer.Lighting = new();
+            renderer.Draw(mesh, camera, -10, false, 144, 144, buffer.Address, buffer.RowBytes, transparent: true);
+        }
+        finally { renderer.Lighting = current; }
         return bmp;
     }
 

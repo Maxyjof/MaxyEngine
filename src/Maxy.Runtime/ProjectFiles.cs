@@ -55,7 +55,7 @@ public static class ProjectFiles
         return exe;
     }
 
-    public static string Create(string appRoot, string emptyFolder)
+    public static string Create(string appRoot, string emptyFolder, bool? realtimeGI = null)
     {
         var folder = new DirectoryInfo(emptyFolder);
         if (folder.Exists && folder.EnumerateFileSystemInfos().Any())
@@ -69,6 +69,7 @@ public static class ProjectFiles
             && !Path.IsPathRooted(Path.GetRelativePath(template, folder.FullName)))
             throw new IOException("新工程不能创建在模板目录内。");
         var settings = BuildSettings.Load(template);
+        if (realtimeGI is bool gi) settings = settings with { Lighting = settings.Lighting with { RealtimeGI = gi } };
         folder.Create();
         settings.Save(folder.FullName);
         if (Directory.Exists(code)) CopyTree(code, Path.Combine(folder.FullName, "Code"));

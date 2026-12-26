@@ -45,9 +45,7 @@ public sealed unsafe partial class Renderer : IDisposable
         get;
         set => field = float.IsFinite(value) ? Math.Clamp(value, .001f, 1000f) : 1f;
     } = 1;
-    private static readonly Matrix4x4 Light =
-        Matrix4x4.CreateLookAt(new(-12, 20, -7.6f), default, Vector3.UnitY)
-        * Matrix4x4.CreateOrthographic(24, 24, .1f, 60);
+    private bool supportsCompute;
 
     private struct HostBuffer
     {
@@ -103,11 +101,13 @@ public sealed unsafe partial class Renderer : IDisposable
                 };
                 for (int i = 0; i < families.Length; i++)
                 {
-                    if (score <= best || (families[i].QueueFlags & QueueFlags.GraphicsBit) == 0) continue;
-                    best = score;
+                    var priorityScore = score * 2 + ((families[i].QueueFlags & QueueFlags.ComputeBit) != 0 ? 1 : 0);
+                    if (priorityScore <= best || (families[i].QueueFlags & QueueFlags.GraphicsBit) == 0) continue;
+                    best = priorityScore;
                     gpu = candidate;
                     Adapter = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
                     family = (uint)i;
+                    supportsCompute = (families[i].QueueFlags & QueueFlags.ComputeBit) != 0;
                     var bits = families[i].TimestampValidBits;
                     timestampMask = bits is > 0 and <= 64 ? ulong.MaxValue >> (64 - (int)bits) : 0;
                     tickMilliseconds = properties.Limits.TimestampPeriod / 1_000_000d;
@@ -133,9 +133,12 @@ public sealed unsafe partial class Renderer : IDisposable
                 QueryPoolCreateInfo qc = new() { SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2 };
                 if (vk.CreateQueryPool(device, in qc, null, out var queries) == Result.Success) timestamps = queries;
             }
-            uniforms = NewBuffer(144, BufferUsageFlags.UniformBufferBit);
+            uniforms = NewBuffer(272, BufferUsageFlags.UniformBufferBit);
             lightMap = NewTexture(ShadowSize, ShadowSize, true, true);
             SetupBindings();
+            fallback = NewBuffer(64, BufferUsageFlags.StorageBufferBit);
+            BindStorage(fallback, fallback);
+            skyPipeline = NewPipeline(false, sky: true);
             worldPipeline = NewPipeline(false);
             lightPipeline = NewPipeline(true);
         }
@@ -154,7 +157,7 @@ public sealed unsafe partial class Renderer : IDisposable
         throw new NotSupportedException("No memory type for " + flags);
     }
 
-    private HostBuffer NewBuffer(ulong bytes, BufferUsageFlags usage)
+    private HostBuffer NewBuffer(ulong bytes, BufferUsageFlags usage, bool local = false)
     {
         HostBuffer b = new() { Size = bytes };
         try
@@ -163,11 +166,16 @@ public sealed unsafe partial class Renderer : IDisposable
             Check(vk.CreateBuffer(device, in ci, null, out b.Handle));
             vk.GetBufferMemoryRequirements(device, b.Handle, out var req);
             const MemoryPropertyFlags mapped = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
-            var preferred = mapped | (usage == BufferUsageFlags.TransferDstBit ? MemoryPropertyFlags.HostCachedBit : 0);
+            var preferred = local ? MemoryPropertyFlags.DeviceLocalBit : mapped | (usage switch
+            {
+                BufferUsageFlags.TransferDstBit => MemoryPropertyFlags.HostCachedBit,
+                BufferUsageFlags.StorageBufferBit => MemoryPropertyFlags.DeviceLocalBit,
+                _ => 0
+            });
             try { b.Memory = Allocate(req, preferred); }
             catch (NotSupportedException) when (preferred != mapped) { b.Memory = Allocate(req, mapped); }
             Check(vk.BindBufferMemory(device, b.Handle, b.Memory, 0));
-            Check(vk.MapMemory(device, b.Memory, 0, bytes, 0, &b.Address));
+            if (!local) Check(vk.MapMemory(device, b.Memory, 0, bytes, 0, &b.Address));
             return b;
         }
         catch { Release(ref b); throw; }
@@ -234,6 +242,9 @@ public sealed unsafe partial class Renderer : IDisposable
             vk.DestroyCommandPool(device, pool, null);
             vk.DestroyFence(device, fence, null);
             vk.DestroyQueryPool(device, timestamps, null);
+            vk.DestroyPipeline(device, skyPipeline, null);
+            vk.DestroyPipeline(device, probePipeline, null);
+            Release(ref fallback); Release(ref voxels); Release(ref probes);
             vk.DestroyPipeline(device, gridPipeline, null);
             vk.DestroyPipeline(device, worldPipeline, null);
             vk.DestroyPipeline(device, lightPipeline, null);
@@ -304,6 +315,11 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdSetScissor(cmd, 0, 1, in region);
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : worldPipeline);
         if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
+        if (!shadow && !transparent && !preview)
+        {
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, skyPipeline);
+            vk.CmdDraw(cmd, 3, 1, 0, 0);
+        }
         if (grid)
         {
             vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, gridPipeline);
@@ -339,7 +355,7 @@ public sealed unsafe partial class Renderer : IDisposable
         // Numerics uses row vectors. The matching transposed GLSL matrices are column-major.
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
-        matrices[1] = Light;
+        bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0);
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
         Vector3 origin = default;
         if (grid && Matrix4x4.Invert(camera, out var inv) && inv.M44 != 0)
@@ -365,9 +381,11 @@ public sealed unsafe partial class Renderer : IDisposable
             PipelineStageFlags.TopOfPipeBit, zStages, 0, zAccess);
         Barrier(color, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal,
             PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.ColorAttachmentOutputBit, 0, AccessFlags.ColorAttachmentWriteBit);
-        Pass(true, (uint)mesh.Length, false);
+        Pass(true, Lighting.Shadows ? (uint)mesh.Length : 0, false);
         Barrier(lightMap, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal,
-            zStages, PipelineStageFlags.FragmentShaderBit, AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);
+            zStages, PipelineStageFlags.FragmentShaderBit | (updateProbes ? PipelineStageFlags.ComputeShaderBit : 0),
+            AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);
+        if (updateProbes) TraceProbes();
         Pass(false, (uint)mesh.Length, distance < 0, transparent, grid);
         if (timestamps.Handle != 0)
             vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, timestamps, 1);

@@ -12,6 +12,8 @@ public sealed record BuildSettings(
     bool Resizable = true, bool AllowFullscreenSwitch = true, bool RunInBackground = false,
     bool ShowHints = true, int TargetFrameRate = 60, int MaxRenderHeight = 1080)
 {
+    public Maxy.Rendering.LightingSettings Lighting { get; init; } = new();
+
     // Constructor defaults preserve legacy JSON with source-generated deserialization.
     [JsonIgnore] public int MaxRenderWidth => MaxRenderHeight * 16 / 9;
     const string FileName = "ProjectSettings.json";
@@ -51,6 +53,8 @@ public sealed record BuildSettings(
 
     public void Validate()
     {
+        if (Lighting == null) throw new InvalidDataException("缺少环境光照参数。");
+        Lighting.Validate();
         if (!Enum.IsDefined(Backend)) throw new InvalidDataException("未知构建后端。");
         if (TargetFrameRate is < 24 or > 240)
             throw new InvalidDataException("质量与运行中的目标帧率范围为 24–240。");

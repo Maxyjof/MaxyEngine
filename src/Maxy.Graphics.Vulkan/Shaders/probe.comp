@@ -1,0 +1,52 @@
+#version 450
+#include "environment.glsl"
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=1) uniform sampler2D shadow;
+layout(std430,binding=2) readonly buffer Geometry { uint cells[]; };
+layout(std430,binding=3) writeonly buffer Volume { Irradiance field[]; };
+
+// RGB stores incoming bounced light, alpha the fraction of the sky blocked.
+vec4 trace(vec3 p,vec3 d){
+    for(int i=1;i<=24;i++){
+        vec3 v=p+d*(float(i)*.92);
+        if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) break;
+        ivec3 c=ivec3(v);
+        uint voxel=cells[c.x+128*(c.y+64*c.z)];
+        if(voxel==0u) continue;
+        vec3 albedo=unpackUnorm4x8(voxel).rgb;
+        vec3 hit=(vec3(c)+.5)*.25+vec3(-16,-4,-16);
+        vec3 q=(light*vec4(hit+sun.xyz*.21,1.)).xyz;
+        vec2 uv=q.xy*vec2(.5,-.5)+.5;
+        float visibility=1.;
+        if(mode.y>.5 && all(greaterThan(uv,vec2(0))) && all(lessThan(uv,vec2(1))))
+            visibility=step(q.z,textureLod(shadow,uv,0.).r+.0015);
+        float falloff=1.-float(i)/26.;
+        if((voxel>>24)==255u) return vec4(albedo*2.1,1.)*falloff;
+        int code=int(voxel>>24)-1;
+        int axis=code/81;
+        vec3 n=vec3(0);
+        n[axis]=1.;
+        n[axis==0?1:0]=float(code%9-4)*.25;
+        n[axis==2?1:2]=float((code/9)%9-4)*.25;
+        n=faceforward(normalize(n),d,n);
+        float cosine=max(dot(n,sun.xyz),0.);
+        vec3 reflected=albedo*(skyLight()*.26+sunTint.rgb*sun.w*visibility*cosine*.68);
+        return vec4(reflected,1.)*falloff;
+    }
+    return vec4(0);
+}
+void main(){
+    uvec3 id=gl_GlobalInvocationID;
+    vec3 p=vec3(id)*4.+2.;
+    vec4 base=vec4(0),dx=base,dy=base,dz=base;
+    const int rays=48;
+    for(int i=0;i<rays;i++){
+        float y=(float(i)+.5)*(2./float(rays))-1.;
+        float phi=float(i)*2.39996323;
+        vec3 d=vec3(sqrt(1.-y*y)*cos(phi),y,sqrt(1.-y*y)*sin(phi));
+        vec4 sampleLight=trace(p,d)/float(rays);
+        base+=sampleLight;
+        dx+=sampleLight*d.x; dy+=sampleLight*d.y; dz+=sampleLight*d.z;
+    }
+    field[id.x+32*(id.y+16*id.z)]=Irradiance(base,dx,dy,dz);
+}

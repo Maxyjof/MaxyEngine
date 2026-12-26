@@ -7,9 +7,9 @@ unsafe {
     using var api=Shaderc.GetApi();
     var compiler=api.CompilerInitialize();
     try {
-        foreach(var file in new[]{"world.frag","world.vert","shadow.vert","grid.vert","grid.frag"}) {
-            var source=File.ReadAllText(file);
-            var kind=file.EndsWith(".vert")?ShaderKind.VertexShader:ShaderKind.FragmentShader;
+        foreach(var file in new[]{"sky.vert","sky.frag","probe.comp","world.frag","world.vert","shadow.vert","grid.vert","grid.frag"}) {
+            var source=File.ReadAllText(file).Replace("#include \"environment.glsl\"", File.ReadAllText("environment.glsl"));
+            var kind=file.EndsWith(".comp")?ShaderKind.ComputeShader:file.EndsWith(".vert")?ShaderKind.VertexShader:ShaderKind.FragmentShader;
             var result=api.CompileIntoSpv(compiler,source,(nuint)Encoding.UTF8.GetByteCount(source),kind,file,"main",null);
             try {
                 if(api.ResultGetNumErrors(result)>0)throw new InvalidOperationException(api.ResultGetErrorMessageS(result));

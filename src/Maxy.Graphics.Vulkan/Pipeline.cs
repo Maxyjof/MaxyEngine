@@ -13,15 +13,18 @@ public sealed unsafe partial class Renderer
             AddressModeW = SamplerAddressMode.ClampToEdge
         };
         Check(vk.CreateSampler(device, in sc, null, out sampler));
-        var bindings = stackalloc DescriptorSetLayoutBinding[2];
-        bindings[0] = new(0, DescriptorType.UniformBuffer, 1, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit);
-        bindings[1] = new(1, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
-        DescriptorSetLayoutCreateInfo lc = new() { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 2, PBindings = bindings };
+        var bindings = stackalloc DescriptorSetLayoutBinding[4];
+        bindings[0] = new(0, DescriptorType.UniformBuffer, 1, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit);
+        bindings[1] = new(1, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit);
+        bindings[2] = new(2, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit);
+        bindings[3] = new(3, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit | ShaderStageFlags.FragmentBit);
+        DescriptorSetLayoutCreateInfo lc = new() { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 4, PBindings = bindings };
         Check(vk.CreateDescriptorSetLayout(device, in lc, null, out setLayout));
-        var sizes = stackalloc DescriptorPoolSize[2];
+        var sizes = stackalloc DescriptorPoolSize[3];
         sizes[0] = new(DescriptorType.UniformBuffer, 1);
         sizes[1] = new(DescriptorType.CombinedImageSampler, 1);
-        DescriptorPoolCreateInfo pc = new() { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PoolSizeCount = 2, PPoolSizes = sizes };
+        sizes[2] = new(DescriptorType.StorageBuffer, 2);
+        DescriptorPoolCreateInfo pc = new() { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PoolSizeCount = 3, PPoolSizes = sizes };
         Check(vk.CreateDescriptorPool(device, in pc, null, out descriptors));
         var sl = setLayout;
         DescriptorSetAllocateInfo sa = new() { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = descriptors, DescriptorSetCount = 1, PSetLayouts = &sl };
@@ -64,13 +67,13 @@ public sealed unsafe partial class Renderer
             return module;
         }
     }
-    private Pipeline NewPipeline(bool shadow, bool grid = false)
+    private Pipeline NewPipeline(bool shadow, bool grid = false, bool sky = false)
     {
-        var vert = Shader(shadow ? "shadow.vert" : grid ? "grid.vert" : "world.vert");
+        var vert = Shader(shadow ? "shadow.vert" : sky ? "sky.vert" : grid ? "grid.vert" : "world.vert");
         ShaderModule frag = default;
         try
         {
-            if (!shadow) frag = Shader(grid ? "grid.frag" : "world.frag");
+            if (!shadow) frag = Shader(sky ? "sky.frag" : grid ? "grid.frag" : "world.frag");
             fixed (byte* main = "main\0"u8)
             {
                 var stages = stackalloc PipelineShaderStageCreateInfo[2];
@@ -83,9 +86,9 @@ public sealed unsafe partial class Renderer
                 PipelineVertexInputStateCreateInfo input = new()
                 {
                     SType = StructureType.PipelineVertexInputStateCreateInfo,
-                    VertexBindingDescriptionCount = grid ? 0u : 1u,
+                    VertexBindingDescriptionCount = grid || sky ? 0u : 1u,
                     PVertexBindingDescriptions = &binding,
-                    VertexAttributeDescriptionCount = grid ? 0u : shadow ? 1u : 2u,
+                    VertexAttributeDescriptionCount = grid || sky ? 0u : shadow ? 1u : 2u,
                     PVertexAttributeDescriptions = attrs
                 };
                 PipelineInputAssemblyStateCreateInfo assembly = new() { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };
@@ -96,8 +99,8 @@ public sealed unsafe partial class Renderer
                 {
                     SType = StructureType.PipelineDepthStencilStateCreateInfo,
                     DepthTestEnable = true,
-                    DepthWriteEnable = !grid,
-                    DepthCompareOp = grid ? CompareOp.LessOrEqual : CompareOp.Less
+                    DepthWriteEnable = !grid && !sky,
+                    DepthCompareOp = grid || sky ? CompareOp.LessOrEqual : CompareOp.Less
                 };
                 PipelineColorBlendAttachmentState outputInfo = new() { ColorWriteMask = (ColorComponentFlags)15 };
                 if (grid)

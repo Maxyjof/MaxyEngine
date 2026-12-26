@@ -12,7 +12,7 @@ namespace Maxy.Player;
 
 sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
-    private readonly Renderer renderer = new();
+    private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
     public string Adapter => renderer.Adapter;
     public PixelSize TargetSize => bitmap?.PixelSize ?? default;

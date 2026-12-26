@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Maxy.Runtime;
+using Maxy.Rendering;
 
 namespace Maxy.Studio;
 
@@ -82,15 +83,24 @@ sealed partial class Studio
 
     async Task VerifySettings(string dir)
     {
-        foreach (var (file, build, native) in new[] { ("settings", false, false), ("quality-settings", false, false),
+        foreach (var (file, build, native) in new[] { ("settings", false, false), ("quality-settings", false, false), ("lighting-settings", false, false),
             ("build-settings", true, false), ("native-aot", true, true) })
         {
-            var dialog = SettingsWindow(build, verify: build, previewNative: native, quality: file == "quality-settings");
+            var before = view.Lighting;
+            var dialog = SettingsWindow(build, verify: build, previewNative: native, quality: file == "quality-settings", lighting: file == "lighting-settings");
             var closed = dialog.ShowDialog(this);
             try
             {
                 await Task.Delay(200);
-                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, _ => 0 });
+                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, "lighting-settings" => 7, _ => 0 });
+                if (file == "lighting-settings")
+                {
+                    if (!view.Lighting.RealtimeGI) throw new Exception("环境光照页未开启实时 GI 预览");
+                    var temp = Directory.CreateDirectory(Path.Combine(dir, "LightingRoundtrip")).FullName;
+                    var draft = new BuildSettings { Lighting = view.Lighting };
+                    draft.Save(temp);
+                    if (BuildSettings.Load(temp) != draft) throw new Exception("环境光照磁盘回读不一致");
+                }
                 using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
                 CheckAlignment(dialog, file);
                 capture.Render(dialog);
@@ -100,11 +110,12 @@ sealed partial class Studio
             {
                 dialog.Close();
                 await closed;
+                if (view.Lighting != before) throw new Exception("取消项目设置未还原光照");
             }
         }
     }
 
-    Window SettingsWindow(bool build, bool verify = false, bool previewNative = false, bool quality = false)
+    Window SettingsWindow(bool build, bool verify = false, bool previewNative = false, bool quality = false, bool lighting = false)
     {
         var dialog = new Window
         {
@@ -244,6 +255,43 @@ sealed partial class Studio
             Setting("操作提示", "在游戏画面底部显示按键说明。需要先启用游戏界面。", showHints));
         qualityPage.Children.Add(Note("关闭后台运行时，切走窗口会暂停游戏，按空格继续。隐藏 HUD 后仍会显示暂停和游戏结果。"));
 
+        var lightingPage = new StackPanel();
+        var giMode = Options("轻量    /    关闭实时 GI", "高画质    /    开启实时 GI");
+        var sky = ToggleField("显示天空");
+        var skyPreset = Options("晴空", "暖霞", "阴天");
+        var shadows = ToggleField("投射实时阴影");
+        var elevation = Field();
+        var azimuth = Field();
+        var sun = Field();
+        var ambient = Field();
+        var bounce = Field();
+        var fog = Field();
+        var exposure = Field();
+        var elevationDraft = new DraftNumber(elevation, false);
+        var azimuthDraft = new DraftNumber(azimuth, false);
+        var sunDraft = new DraftNumber(sun, false);
+        var ambientDraft = new DraftNumber(ambient, false);
+        var bounceDraft = new DraftNumber(bounce, false);
+        var fogDraft = new DraftNumber(fog, false);
+        var exposureDraft = new DraftNumber(exposure, false);
+        var bounceRow = NumberSetting("间接光强度", "调节表面反射到周围物体上的漫射光。只在实时 GI 开启时生效。", bounce, "倍", .01f, 0, 3, 150);
+        Section(lightingPage, "天空与环境",
+            Setting("全局光照 (GI)", "高画质会实时估算间接光，无需手动烘焙。轻量模式保留直接光、环境光和可选阴影。切换模式保留各项参数。", giMode),
+            bounceRow,
+            Setting("天空背景", "控制是否绘制天空背景。关闭后仍可单独调整太阳与环境光。", sky),
+            Setting("天空预设", "选择晴空、暖霞或阴天的环境色调。太阳的位置由下方两个角度控制。", skyPreset),
+            NumberSetting("环境光强度", "调节基础环境亮度。阴影过暗时可适当提高，过高会削弱明暗对比。", ambient, "倍", .01f, 0, 2, 150),
+            NumberSetting("雾强度", "让远处的物体逐渐融入天空色。设为 0 可关闭雾。", fog, "倍", .01f, 0, 3, 150),
+            NumberSetting("曝光", "调整画面整体亮度。数值越高，亮部越容易失去细节。", exposure, "倍", .01f, .1f, 3, 150));
+        Section(lightingPage, "太阳与阴影",
+            NumberSetting("太阳高度角", "太阳相对地平线的角度。降低高度角可以拉长地面上的影子。", elevation, "°", .25f, 5, 89, 150),
+            NumberSetting("太阳方位角", "太阳相对世界坐标的水平方向。0° 位于 +Z，90° 位于 +X，360° 回到 +Z。", azimuth, "°", .5f, 0, 360, 150),
+            NumberSetting("阳光强度", "调节太阳直射光。设为 0 时不再有直射光，环境光仍可保留。", sun, "倍", .01f, 0, 4, 150),
+            Setting("实时阴影", "让物体遮挡太阳直射光。可在轻量和高画质模式下独立切换。", shadows));
+        lightingPage.Children.Add(Note(view.SupportsRealtimeGI
+            ? "实时 GI 覆盖原点附近 32 × 16 × 32 米，范围外使用基础光照。取消会恢复原值。"
+            : "当前 Vulkan 队列不支持计算着色器，实时 GI 将回退到轻量光照。"));
+
         var suffix = Label(" .exe", Gray, 12);
         var output = Value("");
         var backendNote = Note("");
@@ -294,17 +342,19 @@ sealed partial class Studio
         }
         var playerTab = Nav("独立播放器", screenIcon);
         var qualityTab = Nav("质量与运行", "M1 4H5 M9 4H17 M5 2H9V6H5Z M1 13H10 M14 13H17 M10 11H14V15H10Z");
+        var lightTab = Nav("环境与光照", "M9 5A4 4 0 1 0 9 13A4 4 0 1 0 9 5 M9 0V3 M9 15V18 M0 9H3 M15 9H18 M2 2L4.5 4.5 M13.5 13.5L16 16 M2 16L4.5 13.5 M13.5 4.5L16 2");
         var buildTab = Nav("构建设置", Cube);
-        void Navigate(bool showBuild, bool showQuality = false)
+        void Navigate(bool showBuild, bool showQuality = false, bool showLighting = false)
         {
             (showBuild ? projectSlot : buildSlot).Child = null;
             (showBuild ? buildSlot : projectSlot).Child = backend;
-            page.Child = showBuild ? buildPage : showQuality ? qualityPage : projectPage;
+            page.Child = showBuild ? buildPage : showQuality ? qualityPage : showLighting ? lightingPage : projectPage;
             scroll.Offset = default;
-            playerTab.Background = showBuild || showQuality ? Brushes.Transparent : Ink(Blue);
+            playerTab.Background = showBuild || showQuality || showLighting ? Brushes.Transparent : Ink(Blue);
             qualityTab.Background = showQuality ? Ink(Blue) : Brushes.Transparent;
+            lightTab.Background = showLighting ? Ink(Blue) : Brushes.Transparent;
             buildTab.Background = showBuild ? Ink(Blue) : Brushes.Transparent;
-            caption.Text = showBuild ? "构建设置" : showQuality ? "项目设置   /   质量与运行" : "项目设置   /   独立播放器";
+            caption.Text = showBuild ? "构建设置" : showQuality ? "项目设置   /   质量与运行" : showLighting ? "项目设置   /   环境与光照" : "项目设置   /   独立播放器";
             dialog.Title = caption.Text + "  —  " + project.Name;
             export.IsVisible = showBuild;
             save.Background = Ink(showBuild ? "555555" : Blue);
@@ -312,11 +362,24 @@ sealed partial class Studio
         playerTab.Click += (_, _) => Navigate(false);
         qualityTab.Click += (_, _) => Navigate(false, true);
         buildTab.Click += (_, _) => Navigate(true);
-        Navigate(build, quality);
+        lightTab.Click += (_, _) => Navigate(false, showLighting: true);
+        Navigate(build, quality, lighting);
 
         string? loadError = null;
         void Populate(BuildSettings settings)
         {
+            var light = settings.Lighting;
+            giMode.SelectedIndex = light.RealtimeGI ? 1 : 0;
+            sky.IsChecked = light.Sky;
+            skyPreset.SelectedIndex = light.SkyPreset;
+            shadows.IsChecked = light.Shadows;
+            elevationDraft.Reset(light.SunElevation);
+            azimuthDraft.Reset(light.SunAzimuth);
+            sunDraft.Reset(light.SunIntensity);
+            ambientDraft.Reset(light.Ambient);
+            bounceDraft.Reset(light.Bounce);
+            fogDraft.Reset(light.Fog);
+            exposureDraft.Reset(light.Exposure);
             widthDraft.Reset(settings.Width);
             heightDraft.Reset(settings.Height);
             title.Text = settings.WindowTitle;
@@ -346,6 +409,13 @@ sealed partial class Studio
             ToolTip.SetTip(message, text);
         }
         bool hasPlayer = File.Exists(Path.Combine(Program.Root, "Player", "Maxy.Player.exe"));
+        var initialLight = view.Lighting;
+        bool finished = false;
+        dialog.Closed += (_, _) =>
+        {
+            finished = true;
+            if (view.Lighting != initialLight) ApplyLighting(initialLight);
+        };
         BuildSettings? Check()
         {
             bool native = backend.SelectedIndex == 1;
@@ -360,6 +430,9 @@ sealed partial class Studio
                 : hasPlayer ? "托管构建包含 .NET 运行时和游戏模块。分发时请保留整个构建目录。" : "开发版未附独立播放器。可保存配置并在编辑器中试玩。";
             save.IsEnabled = export.IsEnabled = false;
             showHints.IsEnabled = hudEnabled.IsChecked == true;
+            // Keep an invalid draft editable even if GI was just switched off.
+            bounceRow.IsEnabled = giMode.SelectedIndex == 1 || !bounceDraft.TryFloat(out float draftBounce) ||
+                draftBounce is < 0 or > 3;
             summary.Text = "请检查项目设置";
             ToolTip.SetTip(summary, summary.Text);
             Help(summary, "播放器预览", previewHelp);
@@ -375,8 +448,23 @@ sealed partial class Studio
                 Warn("项目设置中的窗口宽度和高度必须是整数。");
                 return null;
             }
+            if (!elevationDraft.TryFloat(out float sunHeight) || !azimuthDraft.TryFloat(out float direction) ||
+                !sunDraft.TryFloat(out float strength) || !ambientDraft.TryFloat(out float fill) ||
+                !bounceDraft.TryFloat(out float indirect) || !fogDraft.TryFloat(out float mist) ||
+                !exposureDraft.TryFloat(out float brightness) || giMode.SelectedIndex < 0 || skyPreset.SelectedIndex < 0)
+            {
+                Warn("请检查环境与光照中的数值或表达式。");
+                return null;
+            }
             var draft = new BuildSettings
             {
+                Lighting = new LightingSettings
+                {
+                    RealtimeGI = giMode.SelectedIndex == 1, Sky = sky.IsChecked == true,
+                    SkyPreset = skyPreset.SelectedIndex, Shadows = shadows.IsChecked == true,
+                    SunElevation = sunHeight, SunAzimuth = direction, SunIntensity = strength,
+                    Ambient = fill, Bounce = indirect, Fog = mist, Exposure = brightness
+                },
                 WindowTitle = title.Text ?? "",
                 Width = w,
                 Height = h,
@@ -393,6 +481,7 @@ sealed partial class Studio
             };
             try { draft.Validate(); }
             catch (InvalidDataException ex) { Warn(ex.Message); return null; }
+            if (!finished && view.Lighting != draft.Lighting) ApplyLighting(draft.Lighting);
             var mode = draft.Fullscreen ? "全屏" : $"窗口 {w} × {h}";
             summary.Text = $"{mode}   ·   最高 {draft.MaxRenderHeight}p   ·   {fps} FPS";
             ToolTip.SetTip(summary, summary.Text);
@@ -416,6 +505,7 @@ sealed partial class Studio
             {
                 if (runExport) draft.EnsureSupported();
                 draft.Save(project.Root);
+                initialLight = draft.Lighting;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException)
             {
@@ -427,8 +517,12 @@ sealed partial class Studio
             dialog.Close();
             if (runExport) ExportNow();
         }
-        foreach (var field in new[] { title, width, height, executable, rate })
+        foreach (var field in new[] { title, width, height, executable, rate, elevation, azimuth, sun, ambient, bounce, fog, exposure })
             field.TextChanged += (_, _) => Check();
+        giMode.SelectionChanged += (_, _) => Check();
+        skyPreset.SelectionChanged += (_, _) => Check();
+        sky.IsCheckedChanged += (_, _) => Check();
+        shadows.IsCheckedChanged += (_, _) => Check();
         limits.SelectionChanged += (_, _) => Check();
         fullscreen.IsCheckedChanged += (_, _) => Check();
         hudEnabled.IsCheckedChanged += (_, _) => Check();
@@ -449,6 +543,21 @@ sealed partial class Studio
         if (verify)
         {
             var original = Check() ?? throw new InvalidDataException(message.Text);
+            var custom = original with { Lighting = new LightingSettings
+            {
+                RealtimeGI = true, Sky = false, SkyPreset = 2, Shadows = false, SunElevation = 66.5f,
+                SunAzimuth = 19, SunIntensity = 3, Ambient = .2f, Bounce = 1.6f, Fog = .6f, Exposure = .3f
+            }};
+            Populate(custom);
+            if (Check() != custom || view.Lighting != custom.Lighting) throw new Exception("环境设置预览与回读不一致");
+            giMode.SelectedIndex = 0;
+            if (Check()?.Lighting != (custom.Lighting with { RealtimeGI = false }) || bounceRow.IsEnabled)
+                throw new Exception("切换实时 GI 时丢失环境参数");
+            elevation.Text = "90";
+            if (Check() != null || save.IsEnabled) throw new Exception("太阳高度角校验未生效");
+            elevation.Text = "180/4";
+            if (Check()?.Lighting.SunElevation != 45) throw new Exception("太阳高度角表达式未生效");
+            Populate(original);
             width.Text = "1920/2";
             height.Text = "sqrt(810000)";
             rate.Text = "360/6";
@@ -479,6 +588,7 @@ sealed partial class Studio
             if (Check() != original) throw new InvalidOperationException("设置回读不一致");
             if (previewNative) Populate(original with { Backend = BuildBackend.NativeAot });
         }
+        if (lighting) giMode.SelectedIndex = 1;
         Check();
         return dialog;
     }
