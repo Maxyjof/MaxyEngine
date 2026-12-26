@@ -86,6 +86,13 @@ public sealed class BehaviourRegistry
     }
 }
 
+/// <summary>Optional hook for module-owned state such as input speed and physics bodies.
+/// Called on the simulation thread between ticks. Validate changes before mutating state.</summary>
+public interface ILiveEditSession : IPlaySession
+{
+    void ApplyEdit(Document previous, Document next);
+}
+
 public static class Playback
 {
     // Do not retain collectible project assemblies after the owning project is released.
@@ -126,16 +133,20 @@ public static class Playback
         }
     }
 
+    private static Node CloneNode(Node n) => n with
+    {
+        Parameters = new(n.Parameters),
+        DisabledComponents = new(n.DisabledComponents),
+        Components = n.Components.ToDictionary(c => c.Key, c => new Dictionary<string, float>(c.Value))
+    };
+
+    private static Document Snapshot(Document scene) => new(scene.Items.Select(CloneNode).ToArray());
+
     public static IPlaySession Start(IGameModule module, Document scene)
     {
         scene.Validate();
         ValidateComponents(module, scene);
-        var copy = new Document(scene.Items.Select(n => n with
-        {
-            Parameters = new(n.Parameters),
-            DisabledComponents = new(n.DisabledComponents),
-            Components = n.Components.ToDictionary(c => c.Key, c => new Dictionary<string, float>(c.Value))
-        }).ToArray());
+        var copy = Snapshot(scene);
         module.Validate(copy);
         if (!copy.Items.Any(n => n.Components.Count > 0))
             return module.Start(copy);
@@ -144,6 +155,7 @@ public static class Playback
         {
             var entries = Registry(module).Entries;
             var targets = new List<(int Index, Transform Transform)>();
+            var instances = new Dictionary<(Guid Id, string Name), Behaviour>();
             foreach (var node in copy.Items)
             {
                 var transform = world.CreateEntity(node.Name, node.Id).Transform;
@@ -165,18 +177,47 @@ public static class Playback
                     foreach (var (key, field) in entry.Fields)
                         field.Set(behaviour, settings.GetValueOrDefault(key, field.Default));
                     entity.AddComponent(behaviour);
+                    instances.Add((node.Id, name), behaviour);
                 }
                 targets.Add((i, entity.Transform));
             }
-            return new Session(module.Start(copy), world, copy with { Items = [.. copy.Items] }, targets);
+            return new Session(module.Start(copy), world, copy with { Items = [.. copy.Items] }, targets, instances);
         }
         catch { world.Dispose(); throw; }
+    }
+
+    /// <summary>Apply a non-structural edit between ticks. The caller owns the temporary
+    /// scene, passes the accepted next document to Build, and discards it on stop.</summary>
+    public static void ApplyEdit(IGameModule module, IPlaySession game, Document previous, Document next)
+    {
+        next.Validate();
+        if (previous.Items.Length != next.Items.Length)
+            throw new InvalidOperationException("请先停止试玩再增删对象。");
+        var inner = game is Session active ? active.Inner : game;
+        for (int i = 0; i < next.Items.Length; i++)
+        {
+            var a = previous.Items[i];
+            var b = next.Items[i];
+            if (ReferenceEquals(a, b)) continue;
+            if (a.Id != b.Id || a.Kind != b.Kind || a.Name != b.Name || a.Parent != b.Parent || a.Script != b.Script ||
+                a.Components.Count != b.Components.Count || a.Components.Keys.Any(key => !b.Components.ContainsKey(key)))
+                throw new InvalidOperationException("试玩中只能调整变换、参数和组件开关。请先停止试玩再修改结构。");
+            if (inner is not ILiveEditSession && (a.Parameters.Count != b.Parameters.Count ||
+                a.Parameters.Any(pair => !b.Parameters.TryGetValue(pair.Key, out var value) || pair.Value != value)))
+                throw new InvalidOperationException("当前游戏模块不支持实时修改项目参数，请更新游戏模块或停止试玩。");
+        }
+        ValidateComponents(module, next);
+        var draft = Snapshot(next);
+        module.Validate(draft);
+        if (game is Session session) session.Edit(module, previous, draft);
+        else if (inner is ILiveEditSession live) live.ApplyEdit(Snapshot(previous), draft);
     }
 
     public static List<Vertex> Build(IGameModule module, Document scene, IPlaySession? game, float time)
         => game is Session s ? module.Build(s.Visuals, s.Inner, time, false) : module.Build(scene, game, time, false);
 
-    private sealed class Session(IPlaySession inner, World world, Document visuals, List<(int Index, Transform Transform)> targets)
+    private sealed class Session(IPlaySession inner, World world, Document visuals, List<(int Index, Transform Transform)> targets,
+        Dictionary<(Guid Id, string Name), Behaviour> instances)
         : IPlaySession
     {
         internal IPlaySession Inner { get; } = inner;
@@ -185,6 +226,60 @@ public static class Playback
         public string Hud => Inner.Hud;
         public string? Result => Inner.Result;
         private bool disposed;
+
+        public void Edit(IGameModule module, Document previous, Document next)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var fields = Registry(module).Entries;
+            var rollback = new Stack<Action>();
+            try
+            {
+                for (int i = 0; i < next.Items.Length; i++)
+                {
+                    var before = previous.Items[i];
+                    var node = next.Items[i];
+                    var entity = world.Find(node.Id) ?? throw new InvalidOperationException("对象已从运行时移除");
+                    foreach (var (name, settings) in node.Components)
+                    {
+                        var instance = instances[(node.Id, name)];
+                        if (!instance.IsAttached) throw new InvalidOperationException($"组件 {name} 已移除");
+                        foreach (var (key, field) in fields[name].Fields)
+                        {
+                            var oldValue = before.Components[name].GetValueOrDefault(key, field.Default);
+                            var value = settings.GetValueOrDefault(key, field.Default);
+                            if (value == oldValue) continue;
+                            rollback.Push(() => field.Set(instance, oldValue));
+                            field.Set(instance, value);
+                        }
+                        if (before.DisabledComponents.Contains(name) == node.DisabledComponents.Contains(name)) continue;
+                        var enabled = instance.Enabled;
+                        rollback.Push(() => instance.Enabled = enabled);
+                        instance.Enabled = !node.DisabledComponents.Contains(name);
+                    }
+
+                    // A field edit must not rewind transforms that a running script has animated.
+                    var t = entity.Transform;
+                    var position = t.Position;
+                    var rotation = t.Rotation;
+                    var scale = t.Scale;
+                    if (before.Local == node.Local) continue;
+                    rollback.Push(() => { t.Position = position; t.Rotation = rotation; t.Scale = scale; });
+                    t.Position = new(before.X == node.X ? position.X : node.X,
+                        before.Y == node.Y ? position.Y : node.Y, before.Z == node.Z ? position.Z : node.Z);
+                    if (before.Rotation != node.Rotation) t.Rotation = node.Rotation;
+                    if (before.Scaling != node.Scaling) t.Scale = node.Scaling;
+                }
+                if (Inner is ILiveEditSession live) live.ApplyEdit(Snapshot(previous), next);
+            }
+            catch
+            {
+                while (rollback.TryPop(out var undo)) undo();
+                throw;
+            }
+            Array.Copy(next.Items, Visuals.Items, next.Items.Length);
+            foreach (var (index, transform) in targets)
+                Visuals.Items[index] = Pose(Visuals.Items[index], transform);
+        }
 
         public void Step(Vector2 input)
         {

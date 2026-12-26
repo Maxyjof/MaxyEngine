@@ -6,6 +6,11 @@ try {
     dotnet build MaxyEngine.slnx -c Release -m:3 -nr:false
     if ($LASTEXITCODE) {throw 'Build failed'}
     $hostRoot=Join-Path $PSScriptRoot 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
+    foreach ($tool in 'Cli','Mcp') {
+        $dst=Join-Path $hostRoot "Tools/$tool"
+        New-Item $dst -ItemType Directory -Force | Out-Null
+        Copy-Item "src/Maxy.$tool/bin/Release/net10.0/*" $dst -Recurse -Force
+    }
     $checks=Join-Path $PSScriptRoot 'tests/Maxy.Checks/bin/Release/net10.0'
     foreach ($name in 'Sandbox','CubeRun','PhysicsPlayground') {
         $project=Join-Path $hostRoot "Projects/$name"

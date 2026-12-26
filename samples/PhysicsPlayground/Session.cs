@@ -5,14 +5,14 @@ using Maxy.Runtime;
 
 namespace PhysicsPlayground;
 
-sealed class Session : IPlaySession
+sealed class Session : ILiveEditSession
 {
     internal sealed class Cargo(BodyID id, Entity entity, Vector3 start, float size, int tint)
     {
         public readonly BodyID Body = id;
         public readonly Entity Entity = entity;
-        public readonly Vector3 Start = start;
-        public readonly float Size = size;
+        public Vector3 Start = start;
+        public float Size = size;
         public readonly int Tint = tint;
         public int HitFrame = -1;
     }
@@ -26,7 +26,7 @@ sealed class Session : IPlaySession
     private readonly TempAllocator memory;
     private readonly List<BodyID> bodies = [];
     private readonly BodyID driver;
-    private readonly float speed;
+    private float speed;
     private bool disposed;
     internal Entity Vehicle { get; }
     internal List<Cargo> Crates { get; } = [];
@@ -118,6 +118,50 @@ sealed class Session : IPlaySession
         var id = physics.BodyInterface.CreateAndAddBody(settings, dynamic ? Activation.Activate : Activation.DontActivate);
         bodies.Add(id);
         return id;
+    }
+
+    public void ApplyEdit(Document previous, Document next)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var api = physics.BodyInterface;
+        int crateIndex = 0;
+        for (int i = 0; i < next.Items.Length; i++)
+        {
+            var node = next.Items[i];
+            var prior = previous.Items[i];
+            if (node.Kind == "Driver")
+            {
+                speed = GameModule.DriverSpeed.Read(node);
+                if (prior.Local == node.Local) continue;
+                var position = Vehicle.Transform.Position;
+                if (node.X != prior.X) position.X = node.X;
+                if (node.Z != prior.Z) position.Z = node.Z;
+                api.SetPositionAndRotation(driver, position, node.Rotation, Activation.Activate);
+                Vehicle.Transform.Position = position;
+                Vehicle.Transform.Rotation = node.Rotation;
+                continue;
+            }
+
+            // Each authored stack corresponds to several dynamic bodies. Reposition
+            // only the edited stack and retain the simulation of unrelated bodies.
+            for (int j = 0; j < GameModule.Count(node.Kind); j++)
+            {
+                var crate = Crates[crateIndex++];
+                if (prior.Local == node.Local) continue;
+                float size = GameModule.Side * node.Scale;
+                if (crate.Size != size)
+                {
+                    using var shape = new BoxShape(new Vector3(size / 2), .025f) { Density = 125f };
+                    api.SetShape(crate.Body, shape, true, Activation.Activate);
+                    crate.Size = size;
+                }
+                crate.Start = new(node.X, (size + .005f) * j + size / 2 + .003f, node.Z);
+                api.SetPositionAndRotation(crate.Body, crate.Start, node.Rotation, Activation.Activate);
+                api.SetLinearAndAngularVelocity(crate.Body, Vector3.Zero, Vector3.Zero);
+                crate.Entity.Transform.Position = crate.Start;
+                crate.Entity.Transform.Rotation = node.Rotation;
+            }
+        }
     }
 
     public void Step(Vector2 input)

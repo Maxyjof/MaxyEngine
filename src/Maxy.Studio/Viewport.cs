@@ -7,13 +7,14 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Maxy.Rendering;
 using Maxy.Runtime;
 using static System.MathF;
 
 namespace Maxy.Studio;
 
-sealed class Viewport : Control, IDisposable
+sealed partial class Viewport : Control, IDisposable
 {
     readonly Renderer renderer = new();
     IGameModule module;
@@ -50,7 +51,11 @@ sealed class Viewport : Control, IDisposable
     public string Adapter => renderer.Adapter;
     public Document Scene = new([]);
     public IPlaySession? Game;
-    public bool GameTab;
+    public bool GameTab
+    {
+        get;
+        set { if (value) CancelNavigation(); field = value; }
+    }
     public int Selected = -1;
     public HashSet<int> Selection = [];
     public double Time;
@@ -101,8 +106,7 @@ sealed class Viewport : Control, IDisposable
             float ratio = (float)(Bounds.Width / Math.Max(Bounds.Height, 1));
             float yaw = GameTab ? .13f : Yaw, pitch = GameTab ? 1.02f : Pitch;
             var center = GameTab ? default : Target;
-            var direction = new Vector3(Sin(yaw) * Cos(pitch), Sin(pitch), Cos(yaw) * Cos(pitch));
-            Vector3 eye = center + direction * (GameTab ? 19 : Distance) * Math.Max(1f, 1.42f / Math.Max(.1f, ratio));
+            Vector3 eye = center + SceneNavigation.Back(yaw, pitch) * SceneNavigation.EyeDistance(GameTab ? 19 : Distance, ratio);
             var height = Vector3.Distance(eye, center) * .81f;
             var projection = Orthographic && !GameTab ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, .08f, 300) : Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, ratio), .08f, 300);
             return Matrix4x4.CreateLookAt(eye, center, Vector3.UnitY) * projection;
@@ -275,8 +279,65 @@ sealed class Viewport : Control, IDisposable
         return axis;
     }
 
-    enum Gesture { None, Drag, Orbit, Pan, Marquee }
+    enum Gesture { None, Drag, Orbit, Pan, Marquee, Fly, Zoom }
     Gesture gesture;
+    IPointer? captured;
+    readonly HashSet<Key> flightKeys = [];
+    readonly DispatcherTimer flight = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    long lastMotion;
+    bool boost;
+    public float FlySpeed { get; set => field = Math.Clamp(value, .1f, 100); } = 6;
+    public float LookSensitivity { get; set => field = Math.Clamp(value, .1f, 5); } = 1;
+    public bool InvertLookY { get; set; }
+    public bool IsFlying => gesture == Gesture.Fly;
+    float EyeDistance => SceneNavigation.EyeDistance(Distance, (float)(Bounds.Width / Math.Max(1, Bounds.Height)));
+
+    public void CancelNavigation()
+    {
+        if (gesture is not (Gesture.Fly or Gesture.Orbit or Gesture.Pan or Gesture.Zoom)) return;
+        gesture = Gesture.None;
+        StopFlight();
+        if (captured?.Captured == this) captured.Capture(null);
+        captured = null;
+        InvalidateVisual();
+    }
+
+    void StopFlight()
+    {
+        flight.Stop();
+        flightKeys.Clear();
+        boost = false;
+    }
+
+    void FlightKey(KeyEventArgs e, bool down)
+    {
+        if (gesture != Gesture.Fly) return;
+        if (down && e.Key == Key.Escape) { CancelNavigation(); e.Handled = true; return; }
+        e.Handled = true;
+        if (e.Key is not (Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.LeftShift or Key.RightShift)) return;
+        if (down) flightKeys.Add(e.Key); else flightKeys.Remove(e.Key);
+        boost = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (e.Key is Key.LeftShift or Key.RightShift) InvalidateVisual();
+    }
+
+    void Fly()
+    {
+        if (!IsFocused || GameTab || Orthographic || captured?.Captured != this) { CancelNavigation(); return; }
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)Stopwatch.GetElapsedTime(lastMotion, now).TotalSeconds;
+        lastMotion = now;
+        MoveCamera(dt);
+    }
+
+    void MoveCamera(float dt)
+    {
+        int AxisKey(Key positive, Key negative) => (flightKeys.Contains(positive) ? 1 : 0) - (flightKeys.Contains(negative) ? 1 : 0);
+        var offset = SceneNavigation.Motion(Yaw, Pitch, AxisKey(Key.D, Key.A), AxisKey(Key.E, Key.Q),
+            AxisKey(Key.W, Key.S), FlySpeed, boost, dt);
+        if (offset == Vector3.Zero) return;
+        Target += offset;
+        InvalidateVisual();
+    }
     Point last, origin;
     int handle, primary;
     int[] affected = [];
@@ -290,18 +351,26 @@ sealed class Viewport : Control, IDisposable
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
         prefabs = module.Prefabs.ToDictionary(p => p.Kind);
         ClipToBounds = Focusable = true;
+        flight.Tick += (_, _) => Fly();
+        KeyDown += (_, e) => FlightKey(e, true);
+        KeyUp += (_, e) => FlightKey(e, false);
+        LostFocus += (_, _) => CancelNavigation();
+        DetachedFromVisualTree += (_, _) => CancelNavigation();
         PointerWheelChanged += (_, e) =>
         {
             if (GameTab) return;
-            Distance = Math.Clamp(Distance * Pow(.9f, (float)e.Delta.Y), 1, 75); e.Handled = true; InvalidateVisual();
+            if (gesture == Gesture.Fly) FlySpeed *= Pow(1.25f, (float)e.Delta.Y);
+            else Distance = Math.Clamp(Distance * Pow(.9f, (float)e.Delta.Y), 1, 75);
+            e.Handled = true; InvalidateVisual();
         };
         PointerPressed += (_, e) =>
         {
             Focus();
-            if (GameTab) return;
+            if (GameTab || gesture != Gesture.None) return;
             origin = last = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
-            if (props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
+            bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+            if (!alt && props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
             {
                 for (int axis = 0; axis < 3; axis++) if (Gap(compassTips[axis], origin) <= 11)
                 {
@@ -312,9 +381,11 @@ sealed class Viewport : Control, IDisposable
             }
             additive = e.KeyModifiers.HasFlag(KeyModifiers.Control);
             handle = -1; moved = false;
-            if (props.IsRightButtonPressed) gesture = Gesture.Orbit;
+            if (alt && props.IsLeftButtonPressed) gesture = additive ? Gesture.Pan : Gesture.Orbit;
+            else if (alt && props.IsRightButtonPressed) gesture = Gesture.Zoom;
+            else if (props.IsRightButtonPressed) gesture = Orthographic ? Gesture.Orbit : Gesture.Fly;
             else if (props.IsMiddleButtonPressed || (Tool == "平移" && props.IsLeftButtonPressed)) gesture = Gesture.Pan;
-            else if (props.IsLeftButtonPressed && Game == null)
+            else if (props.IsLeftButtonPressed)
             {
                 if (Gizmos && Valid(Selected) && !additive) handle = Handles(Scene.Items[Selected], origin, null);
                 var hit = handle >= 0 ? Selected : Pick(origin);
@@ -340,7 +411,18 @@ sealed class Viewport : Control, IDisposable
                     gesture = Gesture.Drag;
                 }
             }
-            if (gesture != Gesture.None) e.Pointer.Capture(this);
+            if (gesture != Gesture.None)
+            {
+                captured = e.Pointer;
+                captured.Capture(this);
+                if (gesture == Gesture.Fly)
+                {
+                    boost = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+                    lastMotion = Stopwatch.GetTimestamp();
+                    flight.Start();
+                }
+                e.Handled = true;
+            }
             InvalidateVisual();
         };
         PointerMoved += (_, e) =>
@@ -349,18 +431,20 @@ sealed class Viewport : Control, IDisposable
             var p = e.GetPosition(this);
             if (!GameTab)
             {
-                if (gesture == Gesture.Orbit)
+                if (gesture is Gesture.Fly or Gesture.Orbit)
                 {
-                    Yaw -= (float)(p.X - last.X) * .008f;
-                    Pitch = Math.Clamp(Pitch + (float)(p.Y - last.Y) * .007f, .08f, 1.555f);
+                    SceneNavigation.Look(ref Target, ref Yaw, ref Pitch, gesture == Gesture.Fly ? EyeDistance : 0,
+                        (float)(p.X - last.X), (float)(p.Y - last.Y), LookSensitivity, InvertLookY);
                 }
+                if (gesture == Gesture.Zoom)
+                    Distance = Math.Clamp(Distance * Exp((float)(p.Y - last.Y + last.X - p.X) * .008f), 1, 75);
                 if (gesture == Gesture.Pan)
                 {
-                    var right = new Vector3(Cos(Yaw), 0, -Sin(Yaw));
-                    var up = new Vector3(-Sin(Yaw) * Sin(Pitch), Cos(Pitch), -Cos(Yaw) * Sin(Pitch));
-                    Target += (right * (float)(last.X - p.X) + up * (float)(p.Y - last.Y)) * Distance * .81f / (float)Max(1, (float)Bounds.Height);
+                    var right = SceneNavigation.Right(Yaw);
+                    var up = Vector3.Cross(SceneNavigation.Back(Yaw, Pitch), right);
+                    Target += (right * (float)(last.X - p.X) + up * (float)(p.Y - last.Y)) * EyeDistance * .81f / Max(1, (float)Bounds.Height);
                 }
-                if (gesture == Gesture.Drag && initial != null && Game == null && (moved || Gap(origin, p) > 2))
+                if (gesture == Gesture.Drag && initial != null && (moved || Gap(origin, p) > 2))
                 {
                     moved = true;
                     Move?.Invoke(TransformItems(initial, p, e.KeyModifiers.HasFlag(KeyModifiers.Shift)), false);
@@ -372,8 +456,10 @@ sealed class Viewport : Control, IDisposable
         void Finish()
         {
             var old = gesture; gesture = Gesture.None;
-            if (old == Gesture.Drag && moved && Game == null) Move?.Invoke(Scene.Items, true);
-            if (old == Gesture.Marquee && !GameTab && Game == null)
+            captured = null;
+            if (old == Gesture.Fly) StopFlight();
+            if (old == Gesture.Drag && moved && !GameTab) Move?.Invoke(Scene.Items, true);
+            if (old == Gesture.Marquee && !GameTab)
             {
                 var box = Box;
                 var indices = Enumerable.Range(0, Scene.Items.Length).Where(i => box.Contains(Screen(Center(Scene.Items[i])))).ToArray();
@@ -382,7 +468,12 @@ sealed class Viewport : Control, IDisposable
             initial = null;
             InvalidateVisual();
         }
-        PointerReleased += (_, e) => { Finish(); e.Pointer.Capture(null); };
+        PointerReleased += (_, e) =>
+        {
+            if (e.Pointer != captured) return;
+            if (gesture == Gesture.Fly && e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
+            Finish(); e.Pointer.Capture(null);
+        };
         PointerCaptureLost += (_, _) => Finish();
     }
     Node[] TransformItems(Document start, Point p, bool snap)
@@ -491,6 +582,13 @@ sealed class Viewport : Control, IDisposable
         if (!GameTab) c.DrawRectangle(Backdrop, null, new Rect(Bounds.Size));
         c.DrawImage(bitmap!, new Rect(Bounds.Size));
         if (GameTab) return;
+        if (gesture == Gesture.Fly)
+        {
+            var hint = new FormattedText($"Fly   {FlySpeed * (boost ? 3 : 1):0.##} m/s", System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Brushes.White);
+            c.DrawRectangle(CompassFill, null, new Rect((Bounds.Width - hint.Width) / 2 - 9, 8, hint.Width + 18, hint.Height + 8), 3, 3);
+            c.DrawText(hint, new Point((Bounds.Width - hint.Width) / 2, 12));
+        }
         var compass = new Point(Bounds.Width - 57, 56);
         c.DrawEllipse(CompassFill, null, compass, 43, 43);
         for (int i = 0; i < 3; i++)
@@ -509,7 +607,7 @@ sealed class Viewport : Control, IDisposable
             if (!Valid(index) || index == Selected) continue;
             c.DrawEllipse(SelectionFill, SelectionPen, Screen(Center(Scene.Items[index])), 9, 9);
         }
-        if (Gizmos && Tool != "平移" && Valid(Selected) && Game == null && new Rect(Bounds.Size).Contains(Screen(Center(Scene.Items[Selected]))))
+        if (Gizmos && Tool != "平移" && Valid(Selected) && new Rect(Bounds.Size).Contains(Screen(Center(Scene.Items[Selected]))))
             Handles(Scene.Items[Selected], default, c);
         if (gesture == Gesture.Marquee) c.DrawRectangle(SelectionFill, White, Box);
     }
@@ -528,5 +626,5 @@ sealed class Viewport : Control, IDisposable
         return bmp;
     }
 
-    public void Dispose() { bitmap?.Dispose(); renderer.Dispose(); }
+    public void Dispose() { CancelNavigation(); bitmap?.Dispose(); renderer.Dispose(); }
 }

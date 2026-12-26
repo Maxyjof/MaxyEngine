@@ -27,6 +27,17 @@ using (IGameModule module = new GameModule())
         Go(0, -3); Go(4, -3); Go(5, -3); Go(5, 3);
         if (!run.Won) throw new Exception("Exit failed");
     }
+    using (var live = (Run)Playback.Start(module, scene))
+    {
+        live.Step(Vector2.UnitX);
+        var liveEdit = new Document(scene.Items.Select(n => n.Kind == "Player"
+            ? module.Fields(scene, n).Single().Write(n with { Z = 4 }, 9) : n).ToArray());
+        var x = live.Position.X;
+        Playback.ApplyEdit(module, live, scene, liveEdit);
+        live.Step(Vector2.UnitX);
+        if (live.Ticks != 2 || Vector2.Distance(live.Position, new(x + 9f / 60, 4)) > .001f)
+            throw new Exception("Live board edit restarted player or failed to update speed");
+    }
     using var collision = (Run)module.Start(scene);
     for (int i = 0; i < 36; i++) collision.Step(-Vector2.UnitY);
     for (int i = 0; i < 120; i++) collision.Step(Vector2.UnitX);
@@ -114,7 +125,18 @@ using (IGameModule yard = new PhysicsPlayground.GameModule())
 {
     var port = Document.Load(Path.Combine(AppContext.BaseDirectory, "Playground.scene"));
     CheckSpeed(yard, port, "Driver", 8);
-    using var session = yard.Start(port);
+    using var session = Playback.Start(yard, port);
+    session.Step(Vector2.UnitX);
+    var moved = new Document(port.Items.Select(n => n.Kind == "Driver"
+        ? yard.Fields(port, n).Single().Write(n with { X = -1 }, 6)
+        : n.Name == "Port A1" ? n with { Scale = .65f, Yaw = 15 } : n).ToArray());
+    Playback.ApplyEdit(yard, session, port, moved);
+    var mesh = Playback.Build(yard, moved, session, 0).ToArray();
+    session.Step(Vector2.UnitX);
+    var updated = Playback.Build(yard, moved, session, 0);
+    if (!updated.Zip(mesh).Any(v => Math.Abs(v.First.Position.X - v.Second.Position.X - .1f) < .001f))
+        throw new Exception("Live driver edit failed");
+    Playback.ApplyEdit(yard, session, moved, port);
     session.Step(Vector2.UnitX);
 }
 
@@ -125,6 +147,20 @@ using (IGameModule sandbox = new Sandbox.GameModule())
     var copy = new Node("Second", "Visitor");
     var two = new Document([.. gallery.Items, copy]);
     if (sandbox.Fields(two, copy).Length != 0) throw new Exception("Uncontrolled visitor shows speed");
+    var actor = gallery.Items.Single(n => n.Kind == "Visitor");
+    var single = new Document([actor]);
+    using (var walk = Playback.Start(sandbox, single))
+    {
+        walk.Step(Vector2.UnitX);
+        var speed = sandbox.Fields(single, actor).Single();
+        var faster = new Document([speed.Write(actor, 12)]);
+        Playback.ApplyEdit(sandbox, walk, single, faster);
+        var start = Playback.Build(sandbox, faster, walk, 0)[^1].Position;
+        walk.Step(Vector2.UnitX);
+        if (Math.Abs(Playback.Build(sandbox, faster, walk, 0)[^1].Position.X - start.X - .2f) > .001f)
+            throw new Exception("Live visitor speed ignored");
+    }
+    Console.WriteLine("PASS live edits in Cube Run, Physics Playground and Sandbox");
     var still = new Document([new Node("Exhibit", "Torus")]);
     using var session = sandbox.Start(still);
     var before = sandbox.Build(still, session, 0, true).ToArray();

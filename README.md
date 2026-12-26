@@ -1,6 +1,8 @@
-# MaxyEngine · Maxy 0.3.2
+# MaxyEngine · Maxy 0.3.3
 
 用 C# 写游戏，也可以从编辑器里的空场景开始。Windows x64，.NET 10，Vulkan 1.3。这个版本提供三个能编辑、试玩和独立导出的项目，默认进入项目管理页。
+
+[0.3.3 编辑器和快捷键](Docs/12-Studio-0.3.3.md) · [MCP 连接和自定义技能](Docs/13-MCP.md) · [无窗口 CLI](Docs/14-CLI.md)
 
 ## 第一次运行
 
@@ -21,14 +23,14 @@ dotnet run --project tests/Maxy.Core.Checks -c Release
 dotnet run --project tests/Maxy.Playback.Checks -c Release
 dotnet run --project tests/Maxy.Checks -c Release
 ./Publish.ps1
-./artifacts/Maxy-0.3.1/Maxy.exe
+./artifacts/Maxy-0.3.3/Maxy.exe
 ```
 
 发布脚本会编译模块、空项目 SDK 和两个自包含宿主。重复发布请加 -Destination 指定新目录。单独调试宿主可使用下面的命令。游戏源目录的 bin 是 MSBuild 工作目录，编辑器需要发布后含 Bin/模块名.dll 的项目目录。
 
 ```powershell
-dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3.1/Projects/Sandbox
-dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3.1/Projects/PhysicsPlayground
+dotnet run --project src/Maxy.Studio -c Release -- --project artifacts/Maxy-0.3.3/Projects/Sandbox
+dotnet run --project src/Maxy.Player -c Release -- --project artifacts/Maxy-0.3.3/Projects/PhysicsPlayground
 ```
 
 新建项目使用 Templates，托管导出需要 Player。Maxy 原创代码和文档采用 [MIT](LICENSE)。第三方依赖遵循[各自许可](THIRD-PARTY.txt)，发布时另附 .NET 声明。

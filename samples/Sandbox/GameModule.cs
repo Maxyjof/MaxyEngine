@@ -69,11 +69,11 @@ public sealed partial class GameModule : IGameModule
 
     public void Dispose() { }
 
-    private sealed class Tour : IPlaySession
+    private sealed class Tour : ILiveEditSession
     {
         public Vector2 Offset { get; private set; }
         public readonly HashSet<Guid> Moving = [];
-        readonly float speed;
+        float speed;
         readonly string? name;
         public Tour(Document doc)
         {
@@ -90,6 +90,14 @@ public sealed partial class GameModule : IGameModule
                 foreach (var n in children[id]) pending.Push(n.Id);
             }
         }
+        public void ApplyEdit(Document previous, Document next)
+        {
+            if (Controlled(next) is not { } visitor) return;
+            speed = VisitorSpeed.Read(visitor);
+            var prior = Controlled(previous)!;
+            Offset = new(prior.X == visitor.X ? Offset.X : 0, prior.Z == visitor.Z ? Offset.Y : 0);
+        }
+
         public string Hud => name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
         public string Hint => name == null ? "添加访客后可使用 WASD 移动" : "WASD / 方向键    自由移动";
         public string? Result => null;

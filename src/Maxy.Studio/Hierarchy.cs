@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Maxy.Runtime;
 using PathShape = Avalonia.Controls.Shapes.Path;
 
 namespace Maxy.Studio;
@@ -14,6 +15,35 @@ sealed partial class Studio
     readonly List<int> visibleNodes = [];
     Guid? selectionAnchor;
     bool sceneFolded;
+
+    static Control SearchField(TextBox input, string placeholder)
+    {
+        input.PlaceholderText = placeholder;
+        input.Height = 19;
+        input.MinHeight = 0;
+        input.Padding = new Thickness(22, 0, 20, 0);
+        input.BorderThickness = new Thickness(1);
+        input.BorderBrush = Ink("262626");
+        input.Background = Ink("303134");
+        input.CornerRadius = new CornerRadius(8);
+        input.VerticalContentAlignment = VerticalAlignment.Center;
+        var magnifier = VectorIcon("M13 13 L18 18 M8 1 A7 7 0 1 1 7.99 1", "B4B4B4", 11);
+        magnifier.HorizontalAlignment = HorizontalAlignment.Left;
+        magnifier.Margin = new Thickness(6, 0, 0, 0);
+        magnifier.IsHitTestVisible = false;
+        var clear = Btn("", () => { input.Text = ""; input.Focus(); });
+        clear.Content = VectorIcon("M1 1 L9 9 M1 9 L9 1", "D0D0D0", 8);
+        clear.HorizontalAlignment = HorizontalAlignment.Right;
+        clear.Margin = new(0, 0, 2, 0);
+        clear.Background = Brushes.Transparent;
+        clear.Padding = default;
+        clear.Width = clear.Height = 17;
+        clear.MinHeight = clear.MinWidth = 0;
+        clear.IsVisible = !string.IsNullOrEmpty(input.Text);
+        input.TextChanged += (_, _) => clear.IsVisible = !string.IsNullOrEmpty(input.Text);
+        ToolTip.SetTip(clear, "清空搜索");
+        return new Grid { Margin = new(5, 0, 6, 0), Children = { input, magnifier, clear } };
+    }
 
     static Control TreeArrow(bool right = false) => new PathShape
     {
@@ -45,7 +75,7 @@ sealed partial class Studio
         var options = menu.Items;
         if (row)
         {
-            var add = new MenuItem { Header = "添加对象" };
+            var add = new MenuItem { Header = "添加对象", IsEnabled = view.Game == null };
             menu.Items.Add(add);
             options = add.Items;
             menu.Items.Add(new Separator());
@@ -55,8 +85,11 @@ sealed partial class Studio
                 item.Click += (_, _) => run();
                 menu.Items.Add(item);
             }
-            Command("复制", Duplicate, "Ctrl+D");
-            Command("删除", Delete, "Delete");
+            if (view.Game == null)
+            {
+                Command("复制", Duplicate, "Ctrl+D");
+                Command("删除", Delete, "Delete");
+            }
             Command("聚焦", view.FrameSelection, "F");
         }
         foreach (var prefab in project.Module.Prefabs)
@@ -71,27 +104,14 @@ sealed partial class Studio
     Control Hierarchy()
     {
         var panel = new Grid { Background = Ink(PanelColor), RowDefinitions = new("25,*"), ClipToBounds = true };
-        search.Height = 18;
-        search.MinHeight = 18;
-        search.PlaceholderText = "";
-        search.Padding = new Thickness(22, 0, 3, 0);
-        search.BorderThickness = new Thickness(1);
-        search.BorderBrush = Ink("202020");
-        search.Background = Ink(Inset);
-        search.CornerRadius = new CornerRadius(8);
-        search.VerticalContentAlignment = VerticalAlignment.Center;
+        var filter = SearchField(search, "搜索对象或组件");
         search.TextChanged += (_, _) => Tree();
         search.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { search.Text = ""; view.Focus(); e.Handled = true; }
             if (e.Key == Key.Enter && visibleNodes.Count > 0) { Select([visibleNodes[0]], false); view.Focus(); e.Handled = true; }
         };
-        ToolTip.SetTip(search, "搜索名称或类型");
-        var magnifier = VectorIcon("M13 13 L18 18 M8 1 A7 7 0 1 1 7.99 1", "B4B4B4", 11);
-        magnifier.HorizontalAlignment = HorizontalAlignment.Left;
-        magnifier.Margin = new Thickness(6, 0, 0, 0);
-        magnifier.IsHitTestVisible = false;
-        var filter = new Grid { Margin = new Thickness(5, 0, 6, 0), Children = { search, magnifier } };
+        ToolTip.SetTip(search, "按名称、类型或组件搜索。输入 t:Sway 仅查找类型或组件。");
         var create = Btn("", () => { });
         var icons = Row(5);
         icons.Children.Add(VectorIcon("M1 8 H15 M8 1 V15", White, 13));
@@ -102,7 +122,7 @@ sealed partial class Studio
         create.Background = Brushes.Transparent;
         create.Content = icons;
         ToolTip.SetTip(create, "添加对象");
-        create.Click += (_, _) => HierarchyMenu(create, false);
+        create.Click += (_, _) => { if (!Locked()) HierarchyMenu(create, false); };
         var toolbar = Box(Columns("36,*", create, filter), "404040", 0);
         toolbar.BorderBrush = Ink("222222");
         toolbar.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -144,16 +164,19 @@ sealed partial class Studio
         if (filter)
         {
             var byId = nodes.ToDictionary(n => n.Id);
-            bool Hit(string s) => s.Contains(query, StringComparison.OrdinalIgnoreCase);
+            bool typeOnly = query.StartsWith("t:", StringComparison.OrdinalIgnoreCase);
+            var term = typeOnly ? query[2..].Trim() : query;
+            bool Hit(string s) => s.Contains(term, StringComparison.OrdinalIgnoreCase);
             foreach (var node in nodes)
             {
-                if (!Hit(node.Name) && !Hit(node.Kind) && !Hit(prefabs[node.Kind].Title)) continue;
+                if ((typeOnly || !Hit(node.Name)) && !Hit(node.Kind) && !Hit(prefabs[node.Kind].Title) &&
+                    !Hit(node.Script) && !node.Components.Keys.Any(k => Hit(k) || Hit(Playback.Title(project.Module, k)))) continue;
                 matches.Add(node.Id);
                 for (var parent = node.Parent; parent is Guid id && context.Add(id); parent = byId[id].Parent) { }
             }
         }
 
-        var root = Label(Path.GetFileNameWithoutExtension(project.ScenePath) + (saved == view.Scene ? "" : "*"), White, 12, true);
+        var root = Label(Path.GetFileNameWithoutExtension(project.ScenePath) + (view.Game != null ? "    试玩" : saved == view.Scene ? "" : "*"), White, 12, true);
         root.TextTrimming = TextTrimming.CharacterEllipsis;
         var counter = Label(filter ? $"{matches.Count}/{nodes.Length}" : nodes.Length.ToString(), "A9A9A9", 11);
         var toggleScene = Twist(sceneFolded && !filter, () => { sceneFolded = !sceneFolded; Tree(); });
@@ -191,11 +214,20 @@ sealed partial class Studio
                 else prefix.Children.Add(new Border { Width = 14 });
                 var name = Label(node.Name, selected ? "FFFFFF" : filter && !matches.Contains(node.Id) ? "9A9A9A" : "D5D5D5", 12);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var entry = Columns("18,*", ObjectGlyph(), name);
+                var entry = Columns("18,*,Auto", ObjectGlyph(), name);
+                if (node.Components.Count != 0 || !string.IsNullOrEmpty(node.Script))
+                {
+                    var scripts = node.Components.Keys.Select(k => k + (node.DisabledComponents.Contains(k) ? "（已禁用）" : ""))
+                        .Append(node.Script).Where(k => !string.IsNullOrEmpty(k));
+                    var glyph = VectorIcon("M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16",
+                        node.DisabledComponents.Count == node.Components.Count && string.IsNullOrEmpty(node.Script) ? "979797" : "A5D6A9", 13);
+                    ToolTip.SetTip(glyph, string.Join("  ·  ", scripts));
+                    Put(entry, glyph, 2);
+                }
                 entry.Margin = new Thickness(2, 0, 6, 0);
                 entry.Background = Brushes.Transparent;
                 ToolTip.SetTip(entry, $"{node.Name}  ·  {p.Title}    双击聚焦");
-                var cell = Box(Columns("Auto,*", prefix, entry), selected ? "2C5D87" : PanelColor, 0);
+                var cell = Box(Columns("Auto,*", prefix, entry), selected ? "2B5D87" : PanelColor, 0);
                 cell.Height = 20;
                 if (!selected)
                 {

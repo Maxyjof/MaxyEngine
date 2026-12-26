@@ -116,6 +116,42 @@ using (var active = Playback.Start(manual, activeScene))
         throw new Exception("Explicit default setter failed");
 }
 
+using (var active = Playback.Start(manual, activeScene))
+{
+    var initialStarts = Drift.StartedCount;
+    for (int i = 0; i < 15; i++) active.Step(Vector2.Zero);
+    Node Render(Document d)
+    {
+        Playback.Build(manual, d, active, 0);
+        return manual.Seen!.Items[0];
+    }
+    var changed = new Document([moving with { Z = 5, Components = new() { ["Move"] = new() { ["Rate"] = 8 } } }]);
+    Playback.ApplyEdit(manual, active, activeScene, changed);
+    if (Vector3.Distance(Render(changed).Translation, new(11, 0, 5)) > .001f)
+        throw new Exception("Paused edit not reflected or lost accumulated drift");
+    for (int i = 0; i < 15; i++) active.Step(Vector2.Zero);
+    var stopped = new Document([changed.Items[0] with { DisabledComponents = ["Move"] }]);
+    Playback.ApplyEdit(manual, active, changed, stopped);
+    active.Step(Vector2.Zero);
+    if (Math.Abs(Render(stopped).X - 13) > .001f) throw new Exception("Live speed or disable failed");
+    Playback.ApplyEdit(manual, active, stopped, activeScene);
+    active.Step(Vector2.Zero);
+    if (Drift.StartedCount != initialStarts + 1 || Math.Abs(Render(activeScene).X - (13 + 4f / 60)) > .001f)
+        throw new Exception("Re-enable restarted component or failed to restore default");
+    try
+    {
+        Playback.ApplyEdit(manual, active, activeScene, new Document([root]));
+        throw new Exception("Removed script during play");
+    }
+    catch (InvalidOperationException) { }
+    var invalid = new Document([moving with { X = 100, Components = new() { ["Move"] = new() { ["Rate"] = float.NaN } } }]);
+    try { Playback.ApplyEdit(manual, active, activeScene, invalid); throw new Exception("Nonfinite edit accepted"); }
+    catch (InvalidDataException) { }
+    if (Render(activeScene).X > 14 || moving.X != 10 || moving.Components["Move"].Count != 0)
+        throw new Exception("Source mutated or invalid edit leaked");
+}
+Console.WriteLine("PASS live transforms, fields, defaults, pause, re-enable, edit isolation and lifecycle");
+
 try
 {
     Playback.ValidateComponents(manual, scene);

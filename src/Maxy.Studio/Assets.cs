@@ -3,6 +3,7 @@ using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -58,20 +59,13 @@ sealed partial class Studio
         var toolbar = Row(2);
         var filter = new TextBox
         {
-            PlaceholderText = "搜索名称",
             Width = 190,
-            Height = 20,
-            MinHeight = 0,
             FontSize = 12,
-            Background = Ink(Inset),
-            Foreground = Ink(White),
-            CornerRadius = new(0),
-            BorderThickness = default,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Padding = new(6, 0),
-            Margin = new(0, 0, 6, 0)
+            Foreground = Ink(White)
         };
-        var strip = Box(Columns("*,Auto", toolbar, filter), "404040", 0);
+        filter.KeyDown += (_, e) => { if (e.Key == Key.Escape) { filter.Text = ""; e.Handled = true; } };
+        var searchBox = SearchField(filter, "搜索资源");
+        var strip = Box(Columns("*,Auto", toolbar, searchBox), "404040", 0);
         strip.BorderBrush = Ink(Inset);
         strip.BorderThickness = new(0, 0, 0, 1);
         Put(panel, strip, 0, 1);
@@ -114,7 +108,7 @@ sealed partial class Studio
             if (icon != null)
             {
                 var group = Row(5);
-                group.Children.Add(VectorIcon(icon, Gray, 13));
+                group.Children.Add(VectorIcon(icon, icon == folderIcon ? "DFBE82" : Gray, 13));
                 group.Children.Add(Label(text, White, 12));
                 b.Content = group;
             }
@@ -153,7 +147,7 @@ sealed partial class Studio
             {
                 void Place()
                 {
-                    if (view.Game != null) { Log("停止运行后再编辑场景"); return; }
+                    if (view.Game != null) { Log("停止试玩后再创建对象"); return; }
                     if (definition.Unique)
                     {
                         int index = Array.FindIndex(view.Scene.Items, item => item.Kind == definition.Kind);
@@ -171,7 +165,8 @@ sealed partial class Studio
             }
         }
         var logScroll = new ScrollViewer();
-        var lines = new StackPanel { Spacing = 3 };
+        var lines = new StackPanel();
+        bool problemsOnly = false;
         logScroll.Content = lines;
         void ClearLog()
         {
@@ -183,15 +178,27 @@ sealed partial class Studio
         void History()
         {
             lines.Children.Clear();
-            if (logHistory.Count == 0) lines.Children.Add(Label("暂无运行记录", "939AAD", 12));
+            var query = filter.Text?.Trim() ?? "";
             foreach (var entry in logHistory)
             {
+                if (!entry.Text.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                bool error = entry.Text.Contains("error ", StringComparison.OrdinalIgnoreCase) || entry.Text.Contains("错误") || entry.Text.Contains("失败");
+                bool warning = entry.Text.Contains("warning ", StringComparison.OrdinalIgnoreCase) || entry.Text.Contains("警告");
+                if (problemsOnly && !error && !warning) continue;
                 var text = Label(entry.Text, "E2E2E2", 12);
                 text.TextWrapping = TextWrapping.Wrap;
-                var line = Columns("76,*", Label(entry.Time, "C0C0C0", 12), text);
+                var icon = error
+                    ? VectorIcon("M1 1L11 11M1 11L11 1", "FF8B81", 11)
+                    : warning ? VectorIcon("M7 1 L14 13 H0 Z M7 5 V9 M7 10 V11", "F2C66E", 13)
+                    : VectorIcon("M0 1L5 6L0 11M6 11H13", "A8BECF", 11);
+                icon.HorizontalAlignment = HorizontalAlignment.Left;
+                var line = Columns("22,72,*", icon, Label(entry.Time, "B9B9B9", 12), text);
                 LinkDiagnostic(line, entry.Text);
-                lines.Children.Add(line);
+                var row = Box(line, lines.Children.Count % 2 == 0 ? "383838" : "3D3D3D", 0);
+                row.Padding = new(9, 4);
+                lines.Children.Add(row);
             }
+            if (lines.Children.Count == 0) lines.Children.Add(Box(Label(logHistory.Count == 0 ? "暂无运行记录" : "没有匹配的记录", Gray, 12), PanelColor, 8));
             Dispatcher.UIThread.Post(() => logScroll.ScrollToEnd(), DispatcherPriority.Background);
         }
         refreshLog = () => { if (body.Child == logScroll) History(); };
@@ -256,7 +263,7 @@ sealed partial class Studio
             node.HorizontalContentAlignment = HorizontalAlignment.Left;
             node.Padding = new(indent, 0, 0, 0);
             node.Height = 20;
-            if (selected) node.Background = Ink("505D6A");
+            if (selected) node.Background = Ink("345D82");
             ToolTip.SetTip(node, text);
             treeRows.Children.Add(node);
         }
@@ -298,7 +305,7 @@ sealed partial class Studio
                                 next = item.FullName;
                         }
                         if (!library && path == folder)
-                            entries.Add((item.Name, VectorIcon(directory ? folderIcon : fileIcon, Gray),
+                            entries.Add((item.Name, FileIcon(item),
                                 () => { if (directory) Go(item.FullName); else ShowFile((FileInfo)item); }, item.FullName));
                     }
                     if (next == null || path == folder) break;
@@ -316,6 +323,18 @@ sealed partial class Studio
             scroller.Offset = default;
             Populate();
         }
+        Control FileIcon(FileSystemInfo item)
+        {
+            if (item is DirectoryInfo) return VectorIcon(folderIcon, "DABC83");
+            return item.Extension.ToLowerInvariant() switch
+            {
+                ".cs" or ".csproj" => VectorIcon("M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16", "A5D6A9"),
+                ".scene" => VectorIcon("M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13", "BBCBDF"),
+                ".prefab" => VectorIcon(Cube, "89BDF2"),
+                _ => VectorIcon(fileIcon, Gray)
+            };
+        }
+        string fileQuery = "", logQuery = "";
         var projectTab = Flat("项目", () => { }, folderIcon);
         var consoleTab = Flat("控制台", () => { }, "M1 2H17V16H1Z M4 6L7 9L4 12 M9 12H14");
         projectTab.Click += (_, _) => Switch(false);
@@ -324,38 +343,70 @@ sealed partial class Studio
         {
             tab.Height = 24;
             tab.Padding = new(10, 0);
+            tab.BorderThickness = new(0, 2, 0, 0);
             tabs.Children.Add(tab);
         }
         void Switch(bool console)
         {
+            bool wasConsole = body.Child == logScroll;
+            if (wasConsole) logQuery = filter.Text ?? ""; else fileQuery = filter.Text ?? "";
+            filter.Text = console ? logQuery : fileQuery;
+            filter.PlaceholderText = console ? "搜索日志" : "搜索资源";
             projectTab.Background = Ink(console ? Inset : PanelColor);
             consoleTab.Background = Ink(console ? PanelColor : Inset);
+            projectTab.BorderBrush = console ? Brushes.Transparent : Ink(Mint);
+            consoleTab.BorderBrush = console ? Ink(Mint) : Brushes.Transparent;
             toolbar.Children.Clear();
-            filter.IsVisible = !console;
             if (console)
             {
                 toolbar.Children.Add(Flat("清空", ClearLog));
+                var problems = Flat("错误和警告", () => { });
+                problems.Background = problemsOnly ? Ink(Blue) : Brushes.Transparent;
+                problems.Click += (_, _) =>
+                {
+                    problemsOnly = !problemsOnly;
+                    problems.Background = problemsOnly ? Ink(Blue) : Brushes.Transparent;
+                    History();
+                };
+                toolbar.Children.Add(problems);
                 body.Child = logScroll;
+                ArrangeTools();
                 History();
                 return;
             }
             toolbar.Children.Add(Flat("预制体", () => Go(null), Cube));
             toolbar.Children.Add(Flat("项目文件", () => Go(project.Root), folderIcon));
-            toolbar.Children.Add(Flat("刷新", Files));
-            toolbar.Children.Add(Flat("打开目录", FolderInExplorer));
+            var refresh = Flat("", Files, RotatePath);
+            ToolTip.SetTip(refresh, "刷新资源");
+            toolbar.Children.Add(refresh);
+            var browse = Flat("", FolderInExplorer, "M8 1 H17 V10 M17 1 L7 11 M6 4 H2 V17 H14 V13");
+            ToolTip.SetTip(browse, "在资源管理器中打开文件夹");
+            toolbar.Children.Add(browse);
+            ArrangeTools();
             Files();
         }
-        filter.TextChanged += (_, _) => Populate();
+        filter.TextChanged += (_, _) => { if (body.Child == logScroll) History(); else Populate(); };
         zoom.ValueChanged += (_, _) => Populate();
-        panel.SizeChanged += (_, _) =>
+        void ArrangeTools()
         {
             sidebar.IsVisible = panel.Bounds.Width >= 420;
-            filter.Width = Math.Clamp(panel.Bounds.Width - 290, 65, 230);
+            bool narrow = panel.Bounds.Width < 246;
+            toolbar.IsVisible = !narrow || string.IsNullOrEmpty(filter.Text);
+            searchBox.IsVisible = !narrow || !toolbar.IsVisible;
+            filter.Width = Math.Clamp(panel.Bounds.Width - 258, 76, 230);
             for (int i = 2; i < toolbar.Children.Count; i++)
-                toolbar.Children[i].IsVisible = panel.Bounds.Width >= 380;
-        };
+                toolbar.Children[i].IsVisible = panel.Bounds.Width >= 340;
+        }
+        panel.SizeChanged += (_, _) => ArrangeTools();
+        filter.TextChanged += (_, _) => ArrangeTools();
         refreshFiles = () => { if (body.Child == workspace) Files(); };
-        showErrors = () => Switch(true);
+        showErrors = () =>
+        {
+            if (body.Child == logScroll) filter.Text = "";
+            logQuery = "";
+            problemsOnly = false;
+            Switch(true);
+        };
         Switch(false);
         return panel;
     }

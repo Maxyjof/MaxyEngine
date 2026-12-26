@@ -54,7 +54,7 @@ sealed partial class Studio
         if (!HasCodeProject) { Log("该项目未附 Code/Game.csproj，请新建一个空白项目来编写脚本。"); return; }
         try
         {
-            var exe = FindRider();
+            var exe = preferences.RiderPath.Length == 0 ? FindRider() : preferences.RiderPath;
             if (exe == null) { Log("未找到 Rider。请设置 MAXY_RIDER 为 rider64.exe 的完整路径，或手动打开 " + RiderProject); return; }
             var code = Path.GetDirectoryName(RiderProject)!;
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = code, ArgumentList = { RiderProject } };

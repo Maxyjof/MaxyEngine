@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 namespace Maxy.Player;
 
-sealed class GameSurface : Control, IDisposable
+sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
     private readonly Renderer renderer = new();
     private WriteableBitmap? bitmap;
@@ -21,7 +21,7 @@ sealed class GameSurface : Control, IDisposable
     {
         if (Bounds.Width < 2 || Bounds.Height < 2) return false;
         double scale = Math.Min(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
-            Math.Min(1920 / Bounds.Width, 1080 / Bounds.Height));
+            Math.Min(settings.MaxRenderWidth / Bounds.Width, settings.MaxRenderHeight / Bounds.Height));
         var size = new PixelSize(Math.Max(2, (int)Math.Round(Bounds.Width * scale)),
             Math.Max(2, (int)Math.Round(Bounds.Height * scale)));
         if (bitmap?.PixelSize != size)

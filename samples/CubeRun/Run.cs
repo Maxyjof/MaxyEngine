@@ -5,14 +5,16 @@ using Maxy.Runtime;
 
 namespace CubeRun;
 
-public sealed class Run : IPlaySession
+public sealed class Run : ILiveEditSession
 {
     public const float StepSeconds = 1f / 60;
     private readonly World world = new();
-    private readonly BoardPhysics board;
+    private readonly PhysicsHost host;
+    private BoardPhysics board;
+    private float speed;
     private readonly Entity player;
-    private readonly Node[] gems;
-    private readonly Node goal;
+    private Node[] gems;
+    private Node goal;
     private readonly HashSet<Guid> collected = [];
     private readonly Dictionary<Guid, PropScript> scripts = [];
     private Vector2 input;
@@ -31,17 +33,18 @@ public sealed class Run : IPlaySession
     public bool Unlocked => Collected.Count == gems.Length;
 
     // Simulation is driven by a component on the player, registered in the same world as prop scripts.
-    private sealed class Pilot(Run run, float speed) : Component
+    private sealed class Pilot(Run run) : Component
     {
         public override void Update(float deltaSeconds)
         {
-            var p = run.board.Step(run.input * speed, deltaSeconds);
+            var p = run.board.Step(run.input * run.speed, deltaSeconds);
             Transform.Position = new(p.X, 0, p.Y);
         }
     }
 
     public Run(PhysicsHost host, Document snapshot)
     {
+        this.host = host;
         CubeRules.Validate(snapshot);
         var scene = snapshot;
         goal = scene.Items.Single(i => i.Kind == "Goal");
@@ -63,15 +66,43 @@ public sealed class Run : IPlaySession
             }
             var actor = scene.Items.Single(i => i.Kind == "Player");
             player = world.Find(actor.Id)!;
-            player.AddComponent(new Pilot(this, GameModule.PlayerSpeed.Read(actor)));
-            board = host.CreateBoard(Position, scene.Items.Where(i => i.Kind == "Wall")
-                .Select(i => new Obstacle(i.Position, i.Scale, i.Yaw * MathF.PI / 180)));
+            speed = GameModule.PlayerSpeed.Read(actor);
+            player.AddComponent(new Pilot(this));
+            board = CreateBoard(Position, scene);
         }
         catch
         {
             world.Dispose();
             throw;
         }
+    }
+
+    private BoardPhysics CreateBoard(Vector2 position, Document scene)
+        => host.CreateBoard(position, scene.Items.Where(i => i.Kind == "Wall")
+            .Select(i => new Obstacle(i.Position, i.Scale, i.Yaw * MathF.PI / 180)));
+
+    public void ApplyEdit(Document previous, Document next)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var actor = next.Items.Single(n => n.Kind == "Player");
+        var prior = previous.Items.Single(n => n.Kind == "Player");
+        var velocity = GameModule.PlayerSpeed.Read(actor);
+        // Only rebuild the collision board when a collider moves. The game clock,
+        // collected gems, player motion and world components survive the edit.
+        if (actor.Position != prior.Position || next.Items.Where((n, i) =>
+                n.Kind == "Wall" && n.Local != previous.Items[i].Local).Any())
+        {
+            var position = new Vector2(actor.X == prior.X ? Position.X : actor.X,
+                actor.Z == prior.Z ? Position.Y : actor.Z);
+            var replacement = CreateBoard(position, next);
+            board.Dispose();
+            board = replacement;
+            player.Transform.Position = new(position.X, 0, position.Y);
+        }
+        player.Transform.Rotation = actor.Rotation;
+        speed = velocity;
+        goal = next.Items.Single(n => n.Kind == "Goal");
+        gems = next.Items.Where(n => n.Kind == "Gem").ToArray();
     }
 
     private void ApplyPose(Transform transform, Node item)

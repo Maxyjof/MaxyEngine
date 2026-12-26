@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = 'artifacts/Maxy-0.3.1',
+    [string]$Destination = 'artifacts/Maxy-0.3.3',
     [switch]$ProjectsOnly
 )
 
@@ -61,6 +61,10 @@ try {
         return
     }
 
+    foreach ($tool in 'Cli','Mcp') {
+        dotnet publish "src/Maxy.$tool/Maxy.$tool.csproj" -c Release -r win-x64 --self-contained false -o "$Destination/Tools/$tool"
+        if ($LASTEXITCODE) {throw "Failed to publish Maxy.$tool"}
+    }
     Publish-MaxyHost 'Maxy.Player' 'Maxy.Player' "$Destination/Player"
     Publish-MaxyHost 'Maxy.Studio' 'Maxy' $Destination
     Copy-Item -LiteralPath 'LICENSE','THIRD-PARTY.txt' -Destination $Destination

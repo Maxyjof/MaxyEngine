@@ -1,0 +1,82 @@
+using System.Text.Json;
+using Maxy.Automation;
+using Maxy.Cli;
+using Maxy.Runtime;
+
+var root = Directory.CreateTempSubdirectory("MaxyAutomation-");
+try
+{
+    var template = root.CreateSubdirectory("Templates/Sandbox");
+    var bin = template.CreateSubdirectory("Bin");
+    File.Copy(typeof(Sandbox.GameModule).Assembly.Location, Path.Combine(bin.FullName, "Sandbox.dll"));
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "Game.maxy"), Path.Combine(template.FullName, "Game.maxy"));
+    new Document([]).Save(Path.Combine(template.FullName, "Main.scene"));
+    string project = Path.Combine(root.FullName, "带空格 Game");
+    var scene = Path.Combine(project, "Main.scene");
+    static JsonElement Run(bool success, params string[] argv)
+    {
+        using var output = new StringWriter();
+        int exitCode = CommandLine.Run(argv, output);
+        var json = JsonSerializer.Deserialize<JsonElement>(output.ToString());
+        if (json.GetProperty("ok").GetBoolean() != success || exitCode != (success ? 0 : 1))
+            throw new Exception($"Unexpected CLI result {string.Join(' ', argv)} => {output}");
+        return json;
+    }
+    JsonElement Ok(string command, params string[] args) => Run(true, [command, "--project", project, .. args]);
+    void Fail(string command, params string[] args) => Run(false, [command, "--project", project, .. args]);
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    Run(true, "--help");
+    Run(false, "tree");
+    Run(false, "bad");
+    Ok("new", "--editor-root", root.FullName);
+    Fail("new", "--editor-root", root.FullName);
+    Ok("project");
+    var created = Ok("create-object", "--kind", "Visitor", "--name", "玩家", "--save").GetProperty("data");
+    var guid = created.GetProperty("id").GetString()!;
+    Ok("create-object", "--kind", "Torus", "--name", "圆环", "--parent", guid, "--save");
+    var entries = Ok("tree").GetProperty("data").GetProperty("items");
+    Check(entries.GetArrayLength() == 2 && entries[1].GetProperty("parent").GetString() == guid, "Bad tree");
+    var original = File.ReadAllText(scene);
+    var preview = Ok("set", "--id", guid, "--field", "MoveSpeed", "--value", "6.25");
+    Check(!preview.GetProperty("saved").GetBoolean() &&
+        preview.GetProperty("data").GetProperty("parameters").GetProperty("MoveSpeed").GetSingle() == 6.25f, "Bad preview");
+    Fail("set", "--id", guid, "--field", "MoveSpeed", "--value", "120", "--save");
+    Fail("set", "--id", guid, "--field", "Scale", "--value", "-1", "--save");
+    Fail("set", "--id", guid, "--field", "X", "--value", "NaN", "--save");
+    Fail("set", "--id", guid, "--field", "X", "--value", "3", "--save", "--save");
+    Fail("add-component", "--id", guid, "--component", "Unknown", "--save");
+    Check(File.ReadAllText(scene) == original, "Preview or error persisted");
+    Ok("set", "--id", guid, "--field", "X", "--value", "-1.7", "--save");
+    Ok("set", "--id", guid, "--field", "MoveSpeed", "--value", "6.25", "--save");
+    Ok("add-component", "--id", "圆环", "--component", "Spin", "--save");
+    Ok("set", "--id", "圆环", "--component", "Spin", "--field", "Speed", "--value", "90", "--save");
+    Ok("set", "--id", "圆环", "--component", "Spin", "--field", "enabled", "--value", "false", "--save");
+    var config = Ok("get", "--id", "圆环").GetProperty("data").GetProperty("components").GetProperty("Spin");
+    Check(!config.GetProperty("enabled").GetBoolean() && config.GetProperty("fields").GetProperty("Speed").GetInt32() == 90, "Bad script fields");
+    using (var loaded = GameProject.Open(project))
+    {
+        Check(loaded.Scene.Items[0].X == -1.7f && loaded.Scene.Items[0].Parameters["MoveSpeed"] == 6.25f, "Bad object fields");
+        var result = SceneCommands.Execute(loaded, loaded.Scene, "set",
+            JsonSerializer.SerializeToElement(new { id = "圆环", component = "Spin", field = "Speed", value = 24 }));
+        Check(result.Updated!.Items[1].Components["Spin"]["Speed"] == 24 &&
+            loaded.Scene.Items[1].Components["Spin"]["Speed"] == 90, "Mutation damaged undo state");
+    }
+    original = File.ReadAllText(scene);
+    Check(Ok("step", "--frames", "60", "--x", "-1").GetProperty("data").GetProperty("frames").GetInt32() == 60, "Missing steps");
+    Fail("step", "--frames", "-1");
+    Fail("step", "--y", "2");
+    Fail("validate", "--save");
+    Fail("step", "--frames?", "30");
+    Check(original == File.ReadAllText(scene), "Simulation saved scene");
+    Ok("remove-component", "--id", "圆环", "--component", "Spin", "--save");
+    Ok("validate");
+    Ok("set", "--id", guid, "--field", "Name", "--value", "圆环", "--save");
+    Fail("get", "--id", "圆环");
+    Ok("get", "--id", guid);
+    Console.WriteLine("PASS CLI project, tree, object and component edits, dry run, validation, undo isolation, simulation");
+}
+finally { root.Delete(recursive: true); }

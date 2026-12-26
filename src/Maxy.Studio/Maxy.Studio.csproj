@@ -5,11 +5,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.3.2</Version>
+    <Version>0.3.3</Version>
     <ApplicationIcon>Maxy.ico</ApplicationIcon>
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Maxy.Automation/Maxy.Automation.csproj" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Generators/Maxy.Generators.csproj" />
     <EmbeddedResource Include="../../Templates/Game.csproj.template" LogicalName="Maxy.GameTemplate" />

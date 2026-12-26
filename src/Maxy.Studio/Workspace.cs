@@ -18,8 +18,7 @@ sealed partial class Studio
     Button advance = null!;
     void OneStep()
     {
-        if (view.Game == null) Toggle();
-        if (view.Game == null) return;
+        if (view.Game == null) { stepRequested = true; Toggle(); if (!compiling) stepRequested = false; return; }
         if (!paused) Pause();
         if (view.Game.Result == null) { view.Game.Step(default); view.Time += 1d / 60; view.InvalidateVisual(); second?.InvalidateVisual(); }
     }
@@ -46,7 +45,7 @@ sealed partial class Studio
             menu.Items.Add(head);
         }
         Group("文件", ("项目管理…", ShowWelcome), ("新建项目…", () => Pick(true)), ("打开项目…", () => Pick(false)), ("保存场景      Ctrl+S", () => Save()), ("构建设置…", Export), ("退出", () => Close()));
-        Group("编辑", ("撤销      Ctrl+Z", () => Restore(undo, redo)), ("重做      Ctrl+Y", () => Restore(redo, undo)), ("复制      Ctrl+D", Duplicate), ("删除      Delete", Delete), ("运行 / 停止      F5", Toggle), ("暂停 / 继续", Pause), ("单帧步进", OneStep), ("项目设置…", () => ShowSettings()));
+        Group("编辑", ("撤销      Ctrl+Z", () => Restore(undo, redo)), ("重做      Ctrl+Y", () => Restore(redo, undo)), ("复制      Ctrl+D", Duplicate), ("删除      Delete", Delete), ("运行 / 停止      Ctrl+P", Toggle), ("暂停 / 继续      Ctrl+Shift+P", Pause), ("单帧步进      Ctrl+Alt+P", OneStep), ("偏好设置…", ShowPreferences), ("项目设置…", () => ShowSettings()));
         if (HasCodeProject)
             Group("脚本", ("在 Rider 中打开项目", OpenRider), ("新建 C# 组件…", CreateBehaviour), ("检查并重新加载", () => RequestScripts(false)));
         Group("资源", ("另存为预制体…", SavePrefab), ("实例化预制体…", PickPrefab), ("打开项目目录", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(project.Root) { UseShellExecute = true })));
@@ -54,6 +53,7 @@ sealed partial class Studio
         var components = Playback.Catalog(project.Module);
         if (components.Count > 0) Group("组件", components.Select(pair => (Playback.Title(project.Module, pair.Key), (Action)(() =>
         {
+            if (Locked()) return;
             var i = view.Selected;
             if (i < 0 || view.Selection.Count != 1) { Log("请只选择一个对象"); return; }
             var n = view.Scene.Items[i];

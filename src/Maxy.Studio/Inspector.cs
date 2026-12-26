@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Avalonia.Media;
 using Maxy.Runtime;
 
@@ -14,51 +16,117 @@ sealed partial class Studio
     readonly HashSet<string> foldedSections = [];
     int inspectionGeneration;
 
+    TextBox? activeInspectorField;
+    Action? commitInspectorField;
+    bool applyingInspectorField;
+
+    // Unfocusable toolbar buttons and scene picks can invalidate the selection
+    // before TextBox.LostFocus. Commit on the tunnel route while it is still valid.
+    void CommitInspectorEdit() => commitInspectorField?.Invoke();
+
+    TextBox InspectorInput(Func<string> read, Action<string> apply, Func<bool> current)
+    {
+        var field = new TextBox
+        {
+            Text = read(),
+            MinWidth = 0, MinHeight = 0, Height = 22,
+            FontSize = 12, Padding = new Thickness(4, 0),
+            Foreground = Ink(White), Background = Ink("282828"),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            BorderBrush = Ink("202020"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(2)
+        };
+        void Commit()
+        {
+            if (applyingInspectorField || !current()) return;
+            var text = field.Text?.Trim() ?? "";
+            if (text == read())
+            {
+                if (field.Text != text) field.Text = text;
+                return;
+            }
+            // Keep the existing tree of inputs so Tab or a click in a different
+            // field doesn't destroy its target during focus transfer.
+            applyingInspectorField = true;
+            try { apply(text); }
+            finally { applyingInspectorField = false; }
+            if (current()) field.Text = read();
+        }
+        field.GotFocus += (_, _) =>
+        {
+            activeInspectorField = field;
+            commitInspectorField = Commit;
+            field.BorderBrush = Ink("5E9BDC");
+        };
+        field.LostFocus += (_, _) =>
+        {
+            if (activeInspectorField == field)
+            {
+                activeInspectorField = null;
+                commitInspectorField = null;
+            }
+            field.BorderBrush = Ink("202020");
+            Commit();
+        };
+        field.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter && e.Key != Key.Escape) return;
+            e.Handled = true;
+            if (e.Key == Key.Enter) Commit();
+            else if (current()) field.Text = read();
+            view.Focus();
+        };
+        ToolTip.SetTip(field, "Enter 或离开输入框确认，Esc 取消");
+        return field;
+    }
+
+    TextBox InspectorNumber(Func<float?> read, Action<float> apply, Func<bool> current)
+    {
+        var field = InspectorInput(() => read()?.ToString("0.#####", CultureInfo.InvariantCulture) ?? "", s =>
+        {
+            if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && float.IsFinite(value)) apply(value);
+            else Log("请输入有效数字");
+        }, current);
+        field.PlaceholderText = "—";
+        return field;
+    }
+
+    static Grid InspectorAxis(int index, TextBox input)
+    {
+        var color = index switch { 0 => "EE8E8A", 1 => "9DCB86", _ => "87B9EF" };
+        var label = Label("XYZ"[index].ToString(), input.IsEnabled ? color : "919191", 11, true);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        input.Padding = new Thickness(3, 0);
+        return Columns("16,*", label, input);
+    }
+
     void Inspect()
     {
+        if (applyingInspectorField) return;
+        if (inspectionGeneration == 0)
+        {
+            AddHandler(PointerPressedEvent, (_, e) =>
+            {
+                if (activeInspectorField is { } field && e.Source is Visual source &&
+                    source != field && !field.IsVisualAncestorOf(source)) CommitInspectorEdit();
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        }
+        activeInspectorField = null;
+        commitInspectorField = null;
         var generation = ++inspectionGeneration;
         var scene = view.Scene;
         int selected = view.Selected;
-        bool Current() => generation == inspectionGeneration && view.Game == null && view.Selected == selected && ReferenceEquals(scene, view.Scene);
+        bool playing = view.Game != null;
+        bool Current() => generation == inspectionGeneration && (view.Game != null) == playing &&
+            view.Selected == selected && ReferenceEquals(scene, view.Scene);
         inspector.Children.Clear();
-        var summary = new StackPanel { Margin = new Thickness(9, 8), Spacing = 4 };
+        var summary = new StackPanel { Margin = new Thickness(9, 8), Spacing = 5 };
         inspector.Children.Add(summary);
         var body = summary.Children;
+        if (playing)
+            body.Add(Box(Label("运行中   ·   停止后还原临时修改", "BAD8FB", 11), "344A60", 5, 2));
 
-        TextBox Input(string original, Action<string> apply)
-        {
-            var field = new TextBox
-            {
-                Text = original,
-                MinWidth = 0,
-                MinHeight = 0,
-                Height = 20,
-                FontSize = 12,
-                Padding = new Thickness(4, 0),
-                Foreground = Ink(White),
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Background = Ink(Inset),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(1)
-            };
-            field.KeyDown += (_, e) =>
-            {
-                if (e.Key != Key.Enter && e.Key != Key.Escape) return;
-                e.Handled = true;
-                var value = field.Text?.Trim() ?? "";
-                field.Text = original;
-                if (e.Key == Key.Enter && Current() && value != original) apply(value);
-                view.Focus();
-            };
-            field.LostFocus += (_, _) => field.Text = original;
-            ToolTip.SetTip(field, "Enter 确认，Esc 取消");
-            return field;
-        }
-        TextBox Number(float value, Action<float> apply) => Input(value.ToString("0.###", CultureInfo.InvariantCulture), s =>
-        {
-            if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) && float.IsFinite(f)) apply(f);
-            else Log("请输入有效数字");
-        });
+        TextBox Number(Func<float> read, Action<float> apply) => InspectorNumber(() => read(), apply, Current);
         const string axes = "M8 16 V1 M5 4 L8 1 11 4 M8 10 L16 14 M12 15 L16 14 15 10 M8 10 L1 14 M5 15 L1 14 2 10";
         const string code = "M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16";
         const string sliders = "M0 4 H4 M8 4 H16 M4 2 H8 V6 H4 Z M0 12 H9 M13 12 H16 M9 10 H13 V14 H9 Z";
@@ -68,7 +136,7 @@ sealed partial class Studio
             var fields = new StackPanel
             {
                 Margin = new Thickness(17, 5, 9, 7),
-                Spacing = 2,
+                Spacing = 3,
                 IsVisible = !foldedSections.Contains(key)
             };
             var title = Label(name, White, 12, true);
@@ -139,7 +207,7 @@ sealed partial class Studio
                     reset.Click += (_, _) => { if (Current()) Component(behaviour, new()); };
                     menu.Items.Add(reset);
                 }
-                if (execute != null)
+                if (execute != null && (!playing || (behaviour == null && icon != code)))
                 {
                     var item = new MenuItem { Header = command };
                     item.Click += (_, _) => { if (Current()) execute(); };
@@ -156,7 +224,7 @@ sealed partial class Studio
                 BorderBrush = Ink("242424"),
                 BorderThickness = new Thickness(0, 1, 0, 1),
                 Padding = new Thickness(5, 0, 1, 0),
-                Height = 24,
+                Height = 26,
                 Child = Columns("*,22", header, more)
             });
             inspector.Children.Add(fields);
@@ -164,8 +232,12 @@ sealed partial class Studio
         }
         if ((uint)selected >= (uint)scene.Items.Length)
         {
-            body.Add(Label("未选择对象", Gray));
-            body.Add(Label("在视口拖框或按 Ctrl 多选", Gray, 12));
+            summary.Margin = new Thickness(14, 20);
+            summary.Spacing = 8;
+            body.Add(Caption(Cube, "未选择对象", "9299A2", 16));
+            var hint = Label("在层级或场景中选择对象，即可编辑属性。按住 Ctrl 可多选。", Gray, 12);
+            hint.TextWrapping = TextWrapping.Wrap;
+            body.Add(hint);
             return;
         }
         var node = scene.Items[selected];
@@ -175,6 +247,11 @@ sealed partial class Studio
             if (!Current() || updated == node) return;
             var next = scene.Items.ToArray(); next[selected] = updated;
             Edit(scene with { Items = next });
+            if (applyingInspectorField)
+            {
+                scene = view.Scene;
+                node = scene.Items[selected];
+            }
         }
         void Component(string type, Dictionary<string, float>? properties)
         {
@@ -190,6 +267,7 @@ sealed partial class Studio
             var combo = new ComboBox
             {
                 ItemsSource = labels,
+                IsEnabled = !playing,
                 SelectedIndex = index,
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -212,11 +290,12 @@ sealed partial class Studio
         if (view.Selection.Count > 1) { InspectSelection(summary); return; }
         var preview = Box(new Image { Source = AssetPreview(def.Kind), Width = 38, Height = 38 }, PanelColor, 0);
         preview.ClipToBounds = true;
-        var nameField = Input(node.Name, s =>
+        var nameField = InspectorInput(() => node.Name, s =>
         {
             if (s.Length is 0 or > 72) { Log("对象名称长度应为 1 至 72 个字符"); return; }
             Change(node with { Name = s });
-        });
+        }, Current);
+        nameField.IsReadOnly = playing;
         nameField.FontWeight = FontWeight.SemiBold;
         nameField.FontSize = 12;
         nameField.PlaceholderText = "对象名称";
@@ -245,26 +324,23 @@ sealed partial class Studio
         }
 
         Section("变换", axes, "重置变换", () => Change(node with { X = 0, Y = 0, Z = 0, Yaw = 0, Pitch = 0, Roll = 0, Scale = 1, ScaleY = 1, ScaleZ = 1 }));
-        void VectorField(string title, Vector3 value, Action<int, float> apply, int disabled = -1)
+        void VectorField(string title, Func<Vector3> read, Action<int, float> apply, int disabled = -1)
         {
             Control Axis(int i)
             {
-                var axis = Label("XYZ"[i].ToString(), Gray, 11);
-                axis.HorizontalAlignment = HorizontalAlignment.Center;
-                var entry = Number(value[i], v => apply(i, v));
-                entry.Padding = new Thickness(3, 0);
+                var entry = Number(() => read()[i], v => apply(i, v));
                 entry.IsEnabled = disabled < 0 || (disabled & (1 << i)) == 0;
-                return Columns("15,*", axis, entry);
+                return InspectorAxis(i, entry);
             }
             body.Add(Columns("56,*,*,*", Label(title, Gray, 12), Axis(0), Axis(1), Axis(2)));
         }
-        VectorField("位置", node.Translation, (i, v) => Change(i switch
+        VectorField("位置", () => node.Translation, (i, v) => Change(i switch
         {
             0 => node with { X = v },
             1 => node with { Y = v },
             _ => node with { Z = v }
         }), def.Grounded ? 2 : 0);
-        VectorField("旋转", new(node.Pitch, node.Yaw, node.Roll), (i, v) => Change(i switch
+        VectorField("旋转", () => new(node.Pitch, node.Yaw, node.Roll), (i, v) => Change(i switch
         {
             0 => node with { Pitch = v % 360 },
             1 => node with { Yaw = v % 360 },
@@ -273,9 +349,9 @@ sealed partial class Studio
         if (!def.FixedSize)
         {
             if (def.Grounded)
-                body.Add(Columns("84,*", Label("等比缩放", Gray, 12), Number(node.Scale, v => Change(node with { Scale = Math.Clamp(v, .5f, 2f) }))));
+                body.Add(Columns("84,*", Label("等比缩放", Gray, 12), Number(() => node.Scale, v => Change(node with { Scale = Math.Clamp(v, .5f, 2f) }))));
             else
-                VectorField("缩放", node.Scaling, (i, v) =>
+                VectorField("缩放", () => node.Scaling, (i, v) =>
                 {
                     var scale = node.Scaling;
                     scale[i] = Math.Clamp(v, .05f, 10);
@@ -293,12 +369,13 @@ sealed partial class Studio
             });
             foreach (var field in group)
             {
-                var input = Number(field.Read(node), value =>
+                var input = Number(() => field.Read(node), value =>
                 {
                     try { Change(field.Write(node, value)); }
                     catch (InvalidDataException ex) { Log(ex.Message); }
                 });
-                ToolTip.SetTip(input, $"{field.Min} – {field.Max} {field.Unit}，Enter 确认");
+                input.Tag = field.Key;
+                ToolTip.SetTip(input, $"{field.Min} – {field.Max} {field.Unit}，Enter 或失焦确认");
                 body.Add(Columns("84,*,40", Label(field.Label, Gray, 12), input, Label("  " + field.Unit, Gray, 11)));
             }
         }
@@ -314,10 +391,23 @@ sealed partial class Studio
         if (def.Scriptable || node.Components.Count > 0)
         {
             var catalog = Playback.Catalog(project.Module);
-            foreach (var (type, properties) in node.Components)
+            foreach (var type in node.Components.Keys)
             {
                 var caption = Playback.Title(project.Module, type);
                 Section(caption == type ? type : caption + "  (" + type + ")", code, "移除组件", () => Component(type, null), type);
+                var source = Path.Combine(project.Root, "Code", type + ".cs");
+                if (HasCodeProject && File.Exists(source))
+                {
+                    var script = Btn("", () => OpenSource(source));
+                    script.Content = Caption(code, type + ".cs", "A6D598", 12);
+                    script.Background = Ink(Inset);
+                    script.HorizontalContentAlignment = HorizontalAlignment.Left;
+                    script.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    script.Height = 22;
+                    script.Padding = new Thickness(6, 0);
+                    ToolTip.SetTip(script, "在 Rider 中编辑脚本");
+                    body.Add(Columns("84,*", Label("脚本", Gray, 12), script));
+                }
                 if (!catalog.TryGetValue(type, out var defaults))
                 {
                     body.Add(Label("未找到组件类型", Gray, 12)); continue;
@@ -327,15 +417,17 @@ sealed partial class Studio
                     var unit = Playback.Unit(project.Module, type, key);
                     var name = Label(Playback.Title(project.Module, type, key) + (unit.Length == 0 ? "" : " (" + unit + ")"), Gray, 12); name.TextTrimming = TextTrimming.CharacterEllipsis;
                     ToolTip.SetTip(name, key);
-                    body.Add(Columns("84,*", name, Number(properties.GetValueOrDefault(key, initial), v =>
+                    var input = Number(() => node.Components[type].GetValueOrDefault(key, initial), v =>
                     {
-                        var copy = new Dictionary<string, float>(properties) { [key] = v };
+                        var copy = new Dictionary<string, float>(node.Components[type]) { [key] = v };
                         Component(type, copy);
-                    })));
+                    });
+                    input.Tag = type + "." + key;
+                    body.Add(Columns("84,*", name, input));
                 }
             }
             var available = catalog.Keys.Except(node.Components.Keys).Order(StringComparer.Ordinal).ToArray();
-            if (def.Scriptable)
+            if (def.Scriptable && !playing)
             {
                 add = Btn("添加组件", () =>
                 {
@@ -347,7 +439,8 @@ sealed partial class Studio
                     }
                     foreach (var type in available)
                     {
-                        var item = new MenuItem { Header = Playback.Title(project.Module, type) + "  (" + type + ")" };
+                        var caption = Playback.Title(project.Module, type);
+                        var item = new MenuItem { Header = caption == type ? type : caption + "  (" + type + ")" };
                         item.Click += (_, _) => { if (Current()) Component(type, new Dictionary<string, float>(catalog[type])); };
                         menu.Items.Add(item);
                     }

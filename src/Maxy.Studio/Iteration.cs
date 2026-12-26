@@ -111,7 +111,7 @@ sealed partial class Studio
                 showErrors?.Invoke();
             }
         }
-        finally { compiling = playRequested = false; }
+        finally { stepRequested = compiling = playRequested = false; }
     }
 
     void ReplaceScripts()

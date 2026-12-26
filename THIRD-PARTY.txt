@@ -5348,3 +5348,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+=== Maxy.Mcp (editor tools only) ===
+ModelContextProtocol.Core 2.5.0
+Copyright Model Context Protocol a Series of LF Projects, LLC
+Apache License 2.0 (see license text above).
+
+Microsoft.Extensions.AI.Abstractions 11.1.0, Microsoft.Extensions.DependencyInjection.Abstractions 11.0.1,
+Microsoft.Extensions.Logging.Abstractions 11.0.1 and System.Diagnostics.DiagnosticSource 11.0.1
+Copyright Microsoft Corporation. MIT License (see MIT permission and warranty terms above).

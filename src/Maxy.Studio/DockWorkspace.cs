@@ -39,7 +39,7 @@ sealed class DockWorkspace : UserControl
     static readonly string[] Names = ["层级", "检查器", "项目与控制台"];
     static readonly string[] Sides = ["左侧", "右侧", "底部", "顶部"];
     static readonly IBrush Surface = Brush.Parse("#383838");
-    static readonly IBrush Accent = Brush.Parse("#C8C8C8");
+    static readonly IBrush Accent = Brush.Parse("#83B5ED");
     static readonly IBrush Muted = Brush.Parse("#999999");
     static readonly IBrush Seam = Brush.Parse("#202020");
     readonly Grid grid = new() { ColumnDefinitions = new("0,0,*,0,0"), RowDefinitions = new("0,0,*,0,0") };
@@ -53,9 +53,9 @@ sealed class DockWorkspace : UserControl
     {
         IsVisible = false,
         IsHitTestVisible = false,
-        CornerRadius = new(6),
+        CornerRadius = new(2),
         BorderBrush = Accent,
-        Background = Brush.Parse("#48547BF3"),
+        Background = Brush.Parse("#42548DD4"),
         BorderThickness = new(2)
     };
     readonly TextBlock dropHint = new()
@@ -93,6 +93,9 @@ sealed class DockWorkspace : UserControl
         grid.ColumnDefinitions[2].MinWidth = 365;
         grid.RowDefinitions[2].MinHeight = 235;
         centerFrame.Children.Add(center); Grid.SetColumn(projectSplit, 1); centerFrame.Children.Add(projectSplit); Put(centerFrame, 2, 2);
+        projectSplit.PointerEntered += (_, _) => projectSplit.Background = Accent;
+        projectSplit.PointerExited += (_, _) => projectSplit.Background = Seam;
+        projectSplit.DragCompleted += (_, _) => Dispatcher.UIThread.Post(SaveLayout);
         tools[0] = Pane(0, hierarchy);
         tools[1] = Pane(1, inspector);
         tools[2] = Pane(2, assets);
@@ -186,25 +189,35 @@ sealed class DockWorkspace : UserControl
             Background = Surface,
             HorizontalAlignment = shelf ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
             Cursor = new Cursor(StandardCursorType.SizeAll),
-            Padding = shelf ? new(0, 9) : new(6, 0),
+            BorderBrush = Brush.Parse("#65686B"),
+            BorderThickness = shelf ? default : new(0, 2, 0, 0),
+            Padding = shelf ? new(0, 9) : new(9, 0, 10, 2),
             Child = title
         };
         title.VerticalAlignment = shelf ? VerticalAlignment.Top : VerticalAlignment.Center;
+        if (!shelf)
+        {
+            var tabLine = grip.BorderBrush;
+            child.GotFocus += (_, _) => grip.BorderBrush = Accent;
+            child.LostFocus += (_, _) => grip.BorderBrush = tabLine;
+        }
         ToolTip.SetTip(grip, "拖到边缘停靠或交换面板，拖到中间浮动。右键选择位置。");
         BindDrag(grip, id);
 
         var toggle = floatButtons[id] = new Button
         {
-            Width = 17,
+            Width = shelf ? 17 : 22,
             Height = 21,
             Padding = default,
             Background = Brushes.Transparent,
+            BorderThickness = default,
+            CornerRadius = new(2),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Focusable = false,
             Foreground = Muted,
             FontSize = 15,
-            Margin = shelf ? new(0, 3) : new(5, 0)
+            Margin = shelf ? new(0, 3) : new(3, 0)
         };
         toggle.Click += (_, _) => Move(id, state.Panes[id].Floating ? state.Panes[id].Side : null);
         var menu = new ContextMenu();
@@ -222,7 +235,7 @@ sealed class DockWorkspace : UserControl
         menu.Items.Add(reset);
         grip.ContextMenu = menu;
 
-        var chrome = new DockPanel { Background = Brush.Parse("#2D2D2D") };
+        var chrome = new DockPanel { Background = Brush.Parse("#292A2C") };
         DockPanel.SetDock(toggle, shelf ? Dock.Top : Dock.Right);
         chrome.Children.Add(toggle);
         if (!shelf)
@@ -234,7 +247,7 @@ sealed class DockWorkspace : UserControl
             chrome.Children.Add(dots);
         }
         chrome.Children.Add(grip);
-        if (shelf) chrome.Width = 17; else chrome.Height = 23;
+        if (shelf) chrome.Width = 17; else chrome.Height = 24;
         DockPanel.SetDock(chrome, shelf ? Dock.Left : Dock.Top);
         return new DockPanel { Background = Surface, ClipToBounds = true, Children = { chrome, child } };
     }

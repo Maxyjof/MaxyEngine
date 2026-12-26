@@ -1,8 +1,7 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Maxy.Runtime;
 
 namespace Maxy.Studio;
@@ -12,7 +11,7 @@ sealed partial class Studio
     // An edit produces one immutable scene snapshot, including multi-object changes.
     void EditSelection(Func<Node, Node> change)
     {
-        if (Locked() || view.Selection.Count == 0) return;
+        if (view.Selection.Count == 0) return;
         var items = view.Scene.Items.ToArray();
         foreach (var i in view.Selection) items[i] = change(items[i]);
         Edit(view.Scene with { Items = items });
@@ -34,44 +33,31 @@ sealed partial class Studio
         bool grounded = nodes.Any(n => project.Module.Prefabs.First(p => p.Kind == n.Kind).Grounded);
         bool fixedSize = nodes.Any(n => project.Module.Prefabs.First(p => p.Kind == n.Kind).FixedSize);
         body.Children.Add(Label($"已选择 {nodes.Length} 个对象", White, 13, true));
-        body.Children.Add(Label("— 表示值不同。Enter 同时修改所选对象。", Gray, 11));
+        body.Children.Add(Label("— 表示值不同。编辑后同时应用到全部对象。", Gray, 11));
         body.Children.Add(Box(Label("局部变换", White, 12, true), "424242", 5));
+        var selected = view.Selection.ToArray();
+        bool Current() => generation == inspectionGeneration && ReferenceEquals(scene, view.Scene) && view.Selection.SetEquals(selected);
+        TextBox MultiNumber(Func<Node, float> get, Func<Node, float, Node> set)
+        {
+            float? Read()
+            {
+                float value = get(scene.Items[selected[0]]);
+                return selected.All(i => get(scene.Items[i]) == value) ? value : null;
+            }
+            return InspectorNumber(Read, value =>
+            {
+                try { EditSelection(n => set(n, value)); }
+                catch (InvalidDataException ex) { Log(ex.Message); }
+                scene = view.Scene;
+            }, Current);
+        }
         void RowField(string title, Func<Node, int, float> get, Func<Node, int, float, Node> set, int mask = 7)
         {
             Control Axis(int axis)
             {
-                var values = nodes.Select(n => get(n, axis)).Distinct().ToArray();
-                string initial = values.Length == 1 ? values[0].ToString("0.###", CultureInfo.InvariantCulture) : "";
-                var field = new TextBox
-                {
-                    Text = initial,
-                    PlaceholderText = "—",
-                    IsEnabled = (mask & (1 << axis)) != 0,
-                    Background = Ink(Inset),
-                    Foreground = Ink(White),
-                    FontSize = 12,
-                    Height = 21,
-                    MinWidth = 0,
-                    MinHeight = 0,
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(3, 0),
-                    VerticalContentAlignment = VerticalAlignment.Center
-                };
-                field.LostFocus += (_, _) => field.Text = initial;
-                field.KeyDown += (_, e) =>
-                {
-                    if (e.Key != Key.Enter && e.Key != Key.Escape) return;
-                    e.Handled = true;
-                    string value = field.Text?.Trim() ?? "";
-                    if (e.Key == Key.Enter && value != initial && generation == inspectionGeneration && ReferenceEquals(view.Scene, scene))
-                    {
-                        if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f))
-                            EditSelection(n => set(n, axis, f));
-                        else Log("请输入有效数字");
-                    }
-                    view.Focus();
-                };
-                return Columns("15,*", Label(" XYZ"[axis + 1].ToString(), Gray, 11), field);
+                var field = MultiNumber(n => get(n, axis), (n, v) => set(n, axis, v));
+                field.IsEnabled = (mask & (1 << axis)) != 0;
+                return InspectorAxis(axis, field);
             }
             body.Children.Add(Columns("46,*,*,*", Label(title, Gray, 12), Axis(0), Axis(1), Axis(2)));
         }
@@ -83,12 +69,25 @@ sealed partial class Studio
             return n with { Scale = scale.X, ScaleY = scale.Y / scale.X, ScaleZ = scale.Z / scale.X };
         });
         if (grounded || fixedSize) body.Children.Add(Label("仅显示所有对象都可编辑的轴。", Gray, 11));
+        var catalog = Playback.Catalog(project.Module);
         foreach (var key in nodes[0].Components.Keys.Where(k => nodes.All(n => n.Components.ContainsKey(k))))
         {
             var states = nodes.Select(n => !n.DisabledComponents.Contains(key)).Distinct().ToArray();
             var toggle = new CheckBox { Content = Playback.Title(project.Module, key), IsChecked = states.Length == 1 ? states[0] : null };
-            toggle.Click += (_, _) => { if (generation == inspectionGeneration) SetEnabled(key, toggle.IsChecked == true); };
+            toggle.Click += (_, _) => { if (Current()) SetEnabled(key, toggle.IsChecked == true); };
             body.Children.Add(toggle);
+            if (!catalog.TryGetValue(key, out var fields)) continue;
+            foreach (var (property, initial) in fields)
+            {
+                var input = MultiNumber(n => n.Components[key].GetValueOrDefault(property, initial), (n, value) =>
+                {
+                    var copy = new Dictionary<string, float>(n.Components[key]) { [property] = value };
+                    return n with { Components = new(n.Components) { [key] = copy } };
+                });
+                var caption = Label(Playback.Title(project.Module, key, property), Gray, 12);
+                ToolTip.SetTip(caption, property);
+                body.Children.Add(Columns("84,*", caption, input));
+            }
         }
     }
 
@@ -96,6 +95,32 @@ sealed partial class Studio
     {
         if (view.Selected != -1) throw new InvalidOperationException("Unexpected startup selection");
         if (saved.Items.Length == 0) return;
+        // Route edit events through the actual inspector controls, including
+        // changes in consecutive fields, to catch stale snapshot replacement.
+        void Blur(TextBox field, string text)
+        {
+            field.Text = text;
+            field.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        }
+        Select([0], false);
+        var inputs = inspector.GetVisualDescendants().OfType<TextBox>().ToArray();
+        var name = inputs.First(input => input.PlaceholderText == "对象名称");
+        var x = inputs.First(input => input.PlaceholderText == "—");
+        var original = saved.Items[0];
+        name.Text = "取消修改";
+        name.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        if (name.Text != original.Name || view.Scene != saved) throw new Exception("Inspector cancel failed");
+        var testName = original.Name == "名称测试" ? "名称测试 2" : "名称测试";
+        var testX = original.X == 2.375f ? 3.125f : 2.375f;
+        var testValue = FormattableString.Invariant($"{testX}");
+        Blur(name, testName);
+        Blur(x, testValue);
+        if (view.Scene.Items[0].Name != testName || view.Scene.Items[0].X != testX)
+            throw new Exception("Consecutive inspector commits failed");
+        Blur(x, "NaN");
+        if (x.Text != testValue || view.Scene.Items[0].X != testX) throw new Exception("Inspector invalid edit accepted");
+        Restore(undo, redo); Restore(undo, redo);
+        if (view.Scene != saved) throw new Exception("Inspector undo failed");
         int target = Array.FindIndex(saved.Items, n => project.Module.Fields(saved, n).Length > 0);
         if (target >= 0)
         {
@@ -120,8 +145,8 @@ sealed partial class Studio
         if (saved.Items.Length >= 2)
         {
             Select([0, 1], false);
-            EditSelection(n => n with { X = 2.375f });
-            if (view.Scene.Items.Take(2).Any(n => n.X != 2.375f)) throw new Exception("Multi-edit failed");
+            Blur(inspector.GetVisualDescendants().OfType<TextBox>().First(), testValue);
+            if (view.Scene.Items.Take(2).Any(n => n.X != testX)) throw new Exception("Multi-edit failed");
             Restore(undo, redo);
             if (!view.Selection.SetEquals([0, 1]) || view.Scene != saved) throw new Exception("Selection undo failed");
             Restore(redo, undo); Restore(undo, redo);

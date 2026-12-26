@@ -23,7 +23,7 @@ sealed class GameWindow : Window
     private readonly TextBlock hud = Label(16), hint = Label(13), message = Label(22);
     private readonly Border popup;
     private readonly HashSet<Key> keys = [];
-    private readonly PeriodicTimer timer = new(TimeSpan.FromMilliseconds(16));
+    private readonly BuildSettings settings;
     private bool preciseTimer, closed;
 
     [DllImport("winmm.dll")]
@@ -42,9 +42,10 @@ sealed class GameWindow : Window
     {
         project = game;
         this.verifyDirectory = verifyDirectory;
-        var settings = BuildSettings.Load(game.Root);
+        settings = BuildSettings.Load(game.Root);
         settings.EnsureSupported();
-        surface = new();
+        surface = new(settings);
+        CanResize = settings.Resizable;
         Title = string.IsNullOrWhiteSpace(settings.WindowTitle) ? game.Name : settings.WindowTitle;
         Width = settings.Width;
         Height = settings.Height;
@@ -57,11 +58,8 @@ sealed class GameWindow : Window
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
         var layout = new Grid { Children = { surface } };
-        if (settings.ShowHud)
-        {
-            layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
-            layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
-        }
+        if (settings.ShowHud) layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
+        if (settings.ShowHud && settings.ShowHints) layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
         layout.Children.Add(popup);
         Content = layout;
         KeyDown += (_, e) =>
@@ -72,7 +70,7 @@ sealed class GameWindow : Window
                 case Key.Space when play.Result == null: SetPaused(!paused); break;
                 case Key.Escape: Close(); break;
                 case Key.R: Restart(); break;
-                case Key.F11:
+                case Key.F11 when settings.AllowFullscreenSwitch:
                     WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
                     break;
             }
@@ -81,19 +79,27 @@ sealed class GameWindow : Window
         Deactivated += (_, _) =>
         {
             keys.Clear();
-            if (verifyDirectory == null && play.Result == null) SetPaused(true);
+            if (!settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
         };
         Opened += async (_, _) =>
         {
-            // A periodic source avoids adding frame execution time to the next deadline.
+            // Schedule against an absolute deadline: rounding each 60 Hz tick to 16 ms would target 62.5 Hz.
             preciseTimer = timeBeginPeriod(1) == 0;
             clock.Start();
-            while (await timer.WaitForNextTickAsync() && !closed) Tick();
+            var periodMs = 1000d / settings.TargetFrameRate;
+            var deadline = periodMs;
+            while (!closed)
+            {
+                var waitMs = Math.Max(1, (int)Math.Ceiling(deadline - clock.Elapsed.TotalMilliseconds));
+                await Task.Delay(waitMs);
+                if (closed) break;
+                Tick();
+                deadline = Math.Max(clock.Elapsed.TotalMilliseconds, deadline + periodMs);
+            }
         };
         Closed += (_, _) =>
         {
             closed = true;
-            timer.Dispose();
             if (preciseTimer) timeEndPeriod(1);
             play.Dispose();
             surface.Dispose();
@@ -142,7 +148,8 @@ sealed class GameWindow : Window
     private void UpdateLabels()
     {
         hud.Text = play.Hud;
-        hint.Text = $"{play.Hint}     空格 暂停     R 重开     F11 全屏     Esc 退出";
+        var fullscreenHint = settings.AllowFullscreenSwitch ? "     F11 全屏" : "";
+        hint.Text = $"{play.Hint}     空格 暂停     R 重开{fullscreenHint}     Esc 退出";
         popup.IsVisible = paused || play.Result != null;
         if (popup.IsVisible) message.Text = play.Result is { } result ? $"{result}    /    R 再来一局" : "已暂停    /    空格继续";
     }
@@ -205,6 +212,12 @@ sealed class GameWindow : Window
             Title,
             fullscreen = WindowState == WindowState.FullScreen,
             showHud = hud.Parent != null,
+            showHints = hint.Parent != null,
+            CanResize,
+            settings.AllowFullscreenSwitch,
+            settings.RunInBackground,
+            settings.TargetFrameRate,
+            settings.MaxRenderHeight,
             surface.Adapter,
             target = surface.TargetSize.ToString(),
             samples = rendering.Count,
@@ -213,7 +226,7 @@ sealed class GameWindow : Window
             inputSteps,
             meshVulkanAndReadback = Stats(rendering),
             timerInterval = Stats(intervals),
-            sampling = "Wall clock on UI thread. Render includes mesh generation, Vulkan draw and bitmap readback. Timer cadence includes the 16 ms scheduling target. Neither number measures monitor FPS."
+            sampling = "Wall clock on UI thread. Render includes mesh generation, Vulkan draw and bitmap readback. Timer cadence reflects requested scheduling and workload. Neither number measures monitor FPS."
         };
         File.WriteAllText(Path.Combine(directory, "performance.json"),
             JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));

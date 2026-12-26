@@ -6,8 +6,14 @@ namespace Maxy.Runtime;
 public enum BuildBackend { Managed, NativeAot }
 
 /// <summary>Project-wide launch and export options. Window dimensions are Avalonia logical units.</summary>
-public sealed record BuildSettings(BuildBackend Backend = BuildBackend.Managed, string WindowTitle = "", int Width = 1280, int Height = 800, bool Fullscreen = false, bool ShowHud = true, string ExecutableName = "")
+public sealed record BuildSettings(
+    BuildBackend Backend = BuildBackend.Managed, string WindowTitle = "", int Width = 1280, int Height = 800,
+    bool Fullscreen = false, bool ShowHud = true, string ExecutableName = "",
+    bool Resizable = true, bool AllowFullscreenSwitch = true, bool RunInBackground = false,
+    bool ShowHints = true, int TargetFrameRate = 60, int MaxRenderHeight = 1080)
 {
+    // Constructor defaults preserve legacy JSON with source-generated deserialization.
+    [JsonIgnore] public int MaxRenderWidth => MaxRenderHeight * 16 / 9;
     const string FileName = "ProjectSettings.json";
     static readonly JsonSerializerOptions Json = new(Document.Json)
     {
@@ -46,6 +52,10 @@ public sealed record BuildSettings(BuildBackend Backend = BuildBackend.Managed, 
     public void Validate()
     {
         if (!Enum.IsDefined(Backend)) throw new InvalidDataException("未知构建后端。");
+        if (TargetFrameRate is < 24 or > 240)
+            throw new InvalidDataException("质量与运行中的目标帧率范围为 24–240。");
+        if (MaxRenderHeight is not (540 or 720 or 900 or 1080 or 1440 or 2160))
+            throw new InvalidDataException("不支持的内部渲染分辨率上限。");
         if (Width is < 640 or > 3840 || Height is < 480 or > 2160)
             throw new InvalidDataException("窗口宽度范围为 640–3840，高度范围为 480–2160。");
         if (WindowTitle is null || WindowTitle.Length > 128 || WindowTitle.Any(char.IsControl))
