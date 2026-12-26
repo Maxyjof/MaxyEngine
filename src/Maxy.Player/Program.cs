@@ -54,6 +54,7 @@ sealed class Program : Application
 sealed class PlayerOptions
 {
     public bool Verify { get; }
+    public string? VerifySurface { get; }
     public string? VerificationDirectory { get; }
 #if MAXY_NETWORK
     public NetworkOptions? Network { get; }
@@ -65,6 +66,12 @@ sealed class PlayerOptions
     public PlayerOptions(string[] args)
     {
         Verify = args.Contains("--verify");
+        int surface = Array.IndexOf(args, "--verify-surface");
+        if (surface >= 0)
+        {
+            if (!Verify || surface + 1 >= args.Length) throw new ArgumentException("Expected --verify --verify-surface <button-id>");
+            VerifySurface = args[surface + 1];
+        }
 #if MAXY_NETWORK
         Network = NetworkOptions.Parse(args);
         VerificationDirectory = Network?.Verification;

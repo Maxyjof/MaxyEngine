@@ -45,6 +45,8 @@ public interface IUiController
     void OnUiReady(UI.Root root) { }
     /// <summary>Called after OnUiReady for layouts containing reusable templates.</summary>
     void OnUiTemplates(UiInstances instances) { }
+    /// <summary>Called once after static bindings and templates, even in a project with only deferred layouts.</summary>
+    void OnUiLayouts(UiLayouts layouts) { }
     void OnUiEvent(string id, UI.Element element) { }
 }
 
@@ -54,7 +56,8 @@ public sealed class SessionUI
     readonly IGameUI? source;
     readonly UI.Root? layout;
     readonly UiInstances? instances;
-    UI.Root? last, lastInstances, combined;
+    readonly UiLayouts? layouts;
+    UI.Root? last, lastInstances, lastLayouts, combined;
 
     public SessionUI(string projectRoot, IPlaySession session)
     {
@@ -66,6 +69,12 @@ public sealed class SessionUI
             instances = new UiInstances(document, controller, layout!, source);
             controller.OnUiTemplates(instances);
         }
+        if (session is IUiController receiver)
+        {
+            layouts = new UiLayouts(projectRoot, receiver, layout, source, instances);
+            if (instances != null) instances.Layouts = layouts;
+            receiver.OnUiLayouts(layouts);
+        }
     }
 
     public UI.Root? Current
@@ -74,12 +83,15 @@ public sealed class SessionUI
         {
             var next = source?.Interface;
             var dynamicPanels = instances?.Current;
-            if (!ReferenceEquals(next, last) || !ReferenceEquals(dynamicPanels, lastInstances))
+            var deferred = layouts?.Current;
+            if (!ReferenceEquals(next, last) || !ReferenceEquals(dynamicPanels, lastInstances) || !ReferenceEquals(deferred, lastLayouts))
             {
                 instances?.CheckOverlay(next);
+                layouts?.CheckOverlay(next);
+                lastLayouts = deferred;
                 last = next;
                 lastInstances = dynamicPanels;
-                combined = UI.Root.Combine(UI.Root.Combine(layout, dynamicPanels), next);
+                combined = UI.Root.Combine(UI.Root.Combine(UI.Root.Combine(layout, dynamicPanels), next), deferred);
             }
             return combined;
         }

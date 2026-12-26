@@ -11,7 +11,7 @@ sealed partial class Studio
         void AddAssetTools(StackPanel tools)
         {
             Button documents = null!, styles = null!;
-            documents = Tool(StackIcon, "布局 ▾", "切换布局文件。运行时会合并加载主布局与 UI 目录下的布局。", () =>
+            documents = Tool(StackIcon, "布局 ▾", "切换布局文件。普通布局随项目启动，按需布局由游戏代码加载。", () =>
             {
                 if (interactive) { Notify("请先退出交互预览。"); return; }
                 try
@@ -19,7 +19,7 @@ sealed partial class Studio
                     var menu = new ContextMenu();
                     foreach (var name in UiDocument.LayoutFiles(root))
                     {
-                        var item = new MenuItem { Header = (activeFile == name ? "✓  " : "    ") + name };
+                        var item = new MenuItem { Header = (activeFile == name ? "✓  " : "    ") + name + (UiDocument.IsLazy(name) ? "    ·    按需" : "") };
                         item.Click += (_, _) => OpenLayout(name);
                         menu.Items.Add(item);
                     }
@@ -31,7 +31,7 @@ sealed partial class Studio
                 }
                 catch (Exception ex) { Notify(ex.Message, true); }
             });
-            styles = Tool(GearIcon, "样式 ▾", "选择文本或面板，创建共享样式或取消关联。", () => StyleMenu(styles));
+            styles = Tool(GearIcon, "样式 ▾", "为当前布局应用主题，或选中文本、面板管理共享样式。", () => StyleMenu(styles));
             tools.Children.Add(documents);
             tools.Children.Add(styles);
         }
@@ -41,19 +41,25 @@ sealed partial class Studio
             if (Dirty) { Notify("请先保存布局或重载，再创建文件。", true); return; }
             var dialog = new Window
             {
-                Title = "新建 UI 布局", Width = 395, Height = 175, CanResize = false,
+                Title = "新建 UI 布局", Width = 402, Height = 212, CanResize = false,
                 FontFamily = Window.FontFamily, Background = Ink(Body),
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var box = new TextBox { PlaceholderText = "例如 Inventory" };
+            var lazy = new CheckBox { Content = "由代码按需加载", IsChecked = false };
+            var hint = Label("保存在 UI 目录，自动添加 .ui.json 后缀。", Gray, 12);
+            Describe(lazy, "仅在调用 UiLayouts.Load 时显示，适合背包、商店等界面。");
+            lazy.IsCheckedChanged += (_, _) => hint.Text = lazy.IsChecked == true
+                ? "保存在 UI 目录，自动添加 .lazy.ui.json 后缀。"
+                : "保存在 UI 目录，自动添加 .ui.json 后缀。";
             dialog.Content = new StackPanel
             {
                 Margin = new(16), Spacing = 10,
-                Children = { Label("文件保存到 UI 目录，自动添加 .ui.json 后缀。"), box,
+                Children = { box, lazy, hint,
                     Btn("创建布局", () => dialog.Close(box.Text?.Trim()), true) }
             };
             if (await dialog.ShowDialog<string?>(Window) is { Length: > 0 } name)
-                OpenLayout(name + ".ui.json", true);
+                OpenLayout(name + (lazy.IsChecked == true ? ".lazy.ui.json" : ".ui.json"), true);
         }
 
         void OpenLayout(string name, bool createFile = false)
@@ -108,12 +114,39 @@ sealed partial class Studio
 
         void StyleMenu(Button owner)
         {
-            if (interactive || Current() is not { } entry || entry.Node.Kind is not (UiKind.Panel or UiKind.Label))
+            if (interactive) { Notify("请先退出交互预览。"); return; }
+            stage.Focus();
+            var menu = new ContextMenu();
+            void Preset(string title, string background, string heading, string body)
             {
-                Notify("请在编辑模式选择文本或面板。");
+                var chip = new Border
+                {
+                    Width = 15, Height = 15, CornerRadius = new(3), Background = Ink(background),
+                    BorderBrush = Ink(heading), BorderThickness = new(3)
+                };
+                var item = new MenuItem { Header = title, Icon = chip, IsEnabled = document.Styles.Length > 0 };
+                ToolTip.SetTip(item, "仅调整当前布局中的共享面板和文字颜色。Ctrl+Z 撤销。");
+                item.Click += (_, _) =>
+                {
+                    var theme = new UiTheme(title, document.Styles.Select(style => style.Kind == UiKind.Panel
+                        ? style with { Background = "#" + background }
+                        : style with { Color = "#" + (style.Bold || style.FontSize >= 16 ? heading : body) }).ToArray());
+                    var next = UiTheme.Apply(document, title, theme);
+                    if (!next.Styles.SequenceEqual(document.Styles)) Change(next, selected);
+                };
+                menu.Items.Add(item);
+            }
+
+            menu.Items.Add(new MenuItem { Header = "布局主题 · 共享样式", IsEnabled = false });
+            Preset("深海薄荷", "F0152736", "82E4D2", "E4F2F8");
+            Preset("暮色琥珀", "F0302534", "FFBD78", "FFF0DF");
+            menu.Items.Add(new Separator());
+            if (Current() is not { } entry || entry.Node.Kind is not (UiKind.Panel or UiKind.Label))
+            {
+                menu.Items.Add(new MenuItem { Header = "选择文本或面板以编辑样式", IsEnabled = false });
+                menu.Open(owner);
                 return;
             }
-            var menu = new ContextMenu();
             var node = Styled(entry.Node);
             void Option(string title, Action run)
             {

@@ -90,6 +90,50 @@ public static class GameUI
     /// <summary>Vertical scroll viewport. Set Height explicitly or use the 160 DIP default.</summary>
     public sealed class Scroll(params Element[] children) : Layout(children);
 
+    /// <summary>Fixed-height, lazily evaluated text rows. Indices are zero-based. A click or Enter activates the selected row.</summary>
+    public sealed class VirtualList : Element
+    {
+        public VirtualList(int count, Func<int, string> textAt, Action<int>? activated = null, double rowHeight = 30)
+        {
+            if (!double.IsFinite(rowHeight) || rowHeight < 20 || rowHeight > 1024)
+                throw new ArgumentOutOfRangeException(nameof(rowHeight));
+            RowHeight = rowHeight;
+            TextAt = textAt ?? throw new ArgumentNullException(nameof(textAt));
+            Activated = activated;
+            Count = count;
+        }
+
+        public double RowHeight { get; }
+        public Func<int, string> TextAt { get; }
+        public Action<int>? Activated { get; }
+        public int Count
+        {
+            get;
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(value);
+                if (field == value) return;
+                field = value;
+                if (SelectedIndex >= value) SelectedIndex = -1;
+                InvalidateRows();
+            }
+        }
+        public int SelectedIndex { get; set => field = Math.Clamp(value, -1, Count - 1); } = -1;
+        public long Revision { get; private set; }
+
+        /// <summary>Call after editing or reordering the data source without changing its count.</summary>
+        public void InvalidateRows() => Revision++;
+
+        /// <summary>Half-open range of intersecting rows plus one buffered row at each end.</summary>
+        public (int Start, int End) Window(double offset, double viewport)
+        {
+            if (Count == 0 || !(viewport > 0) || !double.IsFinite(viewport) || !double.IsFinite(offset)) return (0, 0);
+            offset = Math.Clamp(offset, 0, Math.Max(0, Count * RowHeight - viewport));
+            return ((int)Math.Max(0, Math.Floor(offset / RowHeight) - 1),
+                    (int)Math.Min(Count, Math.Ceiling((offset + viewport) / RowHeight) + 1));
+        }
+    }
+
     /// <summary>PNG under UI/. Slice is a uniform border thickness in source pixels, or zero to preserve aspect.</summary>
     public sealed class Image(string imagePath, int slice = 0) : Element
     {

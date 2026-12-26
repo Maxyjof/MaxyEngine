@@ -35,12 +35,16 @@ public sealed partial record UiDocument
         }
     }
 
+    internal const string LazySuffix = ".lazy.ui.json";
+    public static bool IsLazy(string file) => file.EndsWith(LazySuffix, StringComparison.OrdinalIgnoreCase);
+
     public static string LayoutPath(string root, string file, bool create = false)
     {
         if (file == FileName) return Path.Combine(root, file);
-        if (!file.EndsWith(".ui.json", StringComparison.OrdinalIgnoreCase) || file.Length is < 9 or > 100 ||
-            file[..^8].Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_')))
-            throw new InvalidDataException("布局文件名只能包含字母、数字、中文、下划线或短横线，并以 .ui.json 结尾。");
+        var suffix = IsLazy(file) ? LazySuffix : ".ui.json";
+        if (!file.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || file.Length <= suffix.Length || file.Length > 100 ||
+            file[..^suffix.Length].Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_')))
+            throw new InvalidDataException("布局文件名只能包含字母、数字、中文、下划线或短横线，并以 .ui.json 或 .lazy.ui.json 结尾。");
         var dir = Path.Combine(root, "UI");
         if (create) Directory.CreateDirectory(dir);
         if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
@@ -67,12 +71,20 @@ public sealed partial record UiDocument
         long size = 0;
         foreach (var file in files)
         {
+            // Do not read deferred files on startup. Saving a draft still checks it against always-on panels.
+            if (IsLazy(file))
+            {
+                if (file == replacing) draft?.Validate();
+                continue;
+            }
             var doc = file == replacing ? draft : Load(root, file);
             if (doc == null) continue;
             size += System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(doc, Json.UiDocument).Length;
             CheckSize(size);
             parts.Add(doc);
         }
+        if (replacing != null && IsLazy(replacing) && draft != null)
+            UiLayouts.CheckPermanentIds(parts, draft, replacing);
         if (parts.Count == 0) return null;
         if (parts.Count == 1) { parts[0].Validate(); return parts[0]; }
         var merged = new UiDocument

@@ -14,6 +14,8 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
+    internal Maxy.Presentation.SurfaceCanvas Desk { get; } = new();
+    internal bool Press(Vector2 uv, IPlaySession? session) => Desk.Press(renderer, uv, camera, session);
     private Matrix4x4 camera;
     internal Matrix4x4 PresentedCamera => camera;
 #if MAXY_NETWORK
@@ -49,6 +51,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public bool Present(GameProject project, IPlaySession play, float seconds, Maxy.Presentation.GameCanvas ui)
     {
         if (Bounds.Width < 2 || Bounds.Height < 2) return false;
+        Desk.Update(renderer, Playback.VisualState(project.Scene, play).Game, project.Root);
         double scale = Math.Min(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
             Math.Min(settings.MaxRenderWidth / Bounds.Width, settings.MaxRenderHeight / Bounds.Height));
         var size = new PixelSize(Math.Max(2, (int)Math.Round(Bounds.Width * scale)),

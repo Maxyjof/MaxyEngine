@@ -1,0 +1,14 @@
+{
+  "Styles": [
+    { "Id": "catalogueTitle", "Kind": "Label", "FontSize": 16 },
+    { "Id": "catalogueCard", "Kind": "Panel" }
+  ],
+  "Panels": [{
+    "Id": "catalogue", "Kind": "Panel", "Style": "catalogueCard",
+    "Anchor": "BottomLeft", "Width": 202, "Y": -182,
+    "Children": [
+      { "Id": "selection", "Kind": "Label", "Style": "catalogueTitle", "Text": "展品目录 · 10 万件" },
+      { "Id": "closeCatalogue", "Kind": "Button", "Text": "关闭目录" }
+    ]
+  }]
+}

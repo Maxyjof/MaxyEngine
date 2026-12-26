@@ -10,7 +10,9 @@ $game = "$root/Code/GameModule.cs"
 $code = [IO.File]::ReadAllText($game)
 $members = [IO.File]::ReadAllText("$PSScriptRoot/Guide.cs.txt")
 $members += [IO.File]::ReadAllText("$PSScriptRoot/Console.cs.txt")
-$code = $code.Replace("        return frame;", "        if (!preview && game is Tour visitor) visitor.DrawSign(frame);`n        return frame;")
+$step = 'public void Step\(Vector2 input\)\s*\{'
+if ($code -notmatch $step) { throw '找不到模拟步。' }
+$code = $code -replace $step, ('$0' + "`n            motion?.Tick(1d / 60);")
 $pattern = 'class Tour : ILiveEditSession, ILookInput\s*\{'
 if ($code -notmatch $pattern) { throw '找不到展厅游戏会话。' }
 [IO.File]::WriteAllText($game, ($code -replace $pattern, $members))

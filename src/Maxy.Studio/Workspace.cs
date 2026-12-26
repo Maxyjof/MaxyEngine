@@ -146,7 +146,7 @@ sealed partial class Studio
                 second = new Viewport(project.Module) { Lighting = view.Lighting, FrameData = view.FrameData, GameTab = true, Scene = view.Scene, Game = view.Game };
                 second.BindGameInput(z => { outputZoom = z; view.SetOutput(outputFormat, z); SyncGameControls(true); });
                 second.SetOutput(outputFormat, outputZoom);
-                host.Children.Add(second); host.Children.Add(dualUI); host.Children.Add(badge);
+                host.Children.Add(second); host.Children.Add(dualUI); host.Children.Add(second.Desk); host.Children.Add(badge);
 
             }
             arrangeAssetTabs?.Invoke(dual);
@@ -160,6 +160,7 @@ sealed partial class Studio
     {
         SyncGameControls();
         var ui = sessionUI?.Current;
+        view.UpdateSurface(project.Root);
         PresentUI(mainUI, view.GameTab ? view : null, ui);
 
         view.GamePreviewAspect = second?.PreviewAspect ?? 0;
@@ -168,6 +169,7 @@ sealed partial class Studio
         {
             second.Scene = view.Scene; second.Game = view.Game; second.Time = view.Time; second.InvalidateVisual();
         }
+        second.UpdateSurface(project.Root);
         PresentUI(dualUI, second, ui);
         previewHud.Text = view.Game == null ? "游戏预览   ·   F5 运行" : paused ? "已暂停   ·   空格继续" : view.Game.Result ?? view.Game.Hud;
     }

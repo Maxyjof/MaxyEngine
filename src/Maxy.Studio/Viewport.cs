@@ -347,15 +347,22 @@ sealed partial class Viewport : Control, IDisposable
         return axis;
     }
 
+    internal Maxy.Presentation.SurfaceCanvas Desk { get; } = new();
+    internal void UpdateSurface(string path)
+    {
+        if (!Desk.Update(renderer, GameTab && Game != null ? Playback.VisualState(Scene, Game).Game : null, path)) return;
+        displayDirty = true;
+        InvalidateVisual();
+    }
+
     internal bool PressSurface(Point point)
     {
         if (!GameTab || !drawnTab || !drawnGame || Game is not { Result: null } ||
-            TopLevel.GetTopLevel(this) is Studio { GamePaused: true } ||
-            Playback.VisualState(Scene, Game).Game is not IUiSurfaceInput handler) return false;
+            TopLevel.GetTopLevel(this) is Studio { GamePaused: true }) return false;
         var rect = GameImageBounds(GameRenderSize);
         if (!rect.Contains(point) || rect.Width <= 0 || rect.Height <= 0) return false;
         var uv = new Vector2((float)((point.X - rect.X) / rect.Width), (float)((point.Y - rect.Y) / rect.Height));
-        try { return handler.PressSurface(uv, drawnCamera); }
+        try { return Desk.Press(renderer, uv, drawnCamera, Playback.VisualState(Scene, Game).Game); }
         catch (Exception e) { System.Diagnostics.Trace.TraceError(e.ToString()); return false; }
     }
 

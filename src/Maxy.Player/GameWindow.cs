@@ -18,7 +18,7 @@ sealed partial class GameWindow : Window
     private const int WarmupFrames = 10;
     private const int SampleFrames = 90;
     private readonly GameProject project;
-    private readonly string? verifyDirectory;
+    private readonly string? verifyDirectory, verifySurface;
     private readonly GameSurface surface;
     private SessionUI sessionUI;
     private SessionUI CreateUI() => new(project.Root, Playback.VisualState(project.Scene, play).Game!);
@@ -57,6 +57,7 @@ sealed partial class GameWindow : Window
     {
         project = game;
         gameUI.ProjectRoot = game.Root;
+        verifySurface = launch.VerifySurface;
         verifyDirectory = launch.Verify ? launch.VerificationDirectory ?? project.Root : null;
         settings = BuildSettings.Load(game.Root);
         settings.EnsureSupported();
@@ -96,7 +97,7 @@ sealed partial class GameWindow : Window
         sessionUI = CreateUI();
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
-        var layout = new Grid { Children = { surface, gameUI } };
+        var layout = new Grid { Children = { surface, gameUI, surface.Desk } };
         if (settings.ShowHud) layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
         if (settings.ShowHud && settings.ShowHints) layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
         layout.Children.Add(popup);
@@ -112,12 +113,11 @@ sealed partial class GameWindow : Window
         surface.PointerPressed += (_, e) =>
         {
             if (!paused && play.Result == null && surface.PresentedCamera != default &&
-                e.GetCurrentPoint(surface).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed &&
-                Playback.VisualState(project.Scene, play).Game is IUiSurfaceInput handler)
+                e.GetCurrentPoint(surface).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
             {
                 var point = e.GetPosition(surface);
                 var uv = new Vector2((float)(point.X / surface.Bounds.Width), (float)(point.Y / surface.Bounds.Height));
-                try { e.Handled = handler.PressSurface(uv, surface.PresentedCamera); }
+                try { e.Handled = surface.Press(uv, Playback.VisualState(project.Scene, play).Game); }
                 catch (Exception ex) { gameUI.CallbackError?.Invoke(ex); }
                 return;
             }
@@ -316,6 +316,12 @@ sealed partial class GameWindow : Window
 #endif
         if (verifyDirectory == null) return;
         rendered++;
+        if (rendered == WarmupFrames && verifySurface != null)
+        {
+            var uv = surface.Desk.ProjectCenter(verifySurface, surface.PresentedCamera);
+            if (!surface.Press(uv, Playback.VisualState(project.Scene, play).Game))
+                throw new InvalidOperationException($"Surface button did not receive input: {verifySurface}");
+        }
 #if MAXY_NETWORK
         if (rendered == 2 && network != null)
             Capture(verifyDirectory, $"network-{network.Options.Index}-start.png");

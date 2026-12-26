@@ -30,6 +30,7 @@ public sealed class UiInstances
     }
 
     public int Count => instances.Count;
+    internal UiLayouts? Layouts { get; set; }
 
     internal static void ValidateId(string instanceId)
     {
@@ -45,7 +46,7 @@ public sealed class UiInstances
         var elements = Elements(panel).ToArray();
         var overlay = source?.Interface;
         foreach (var element in elements)
-            if (controls.ContainsKey(element.Id) || layoutIds.Contains(element.Id) || overlay?.Find<UI.Element>(element.Id) != null)
+            if (controls.ContainsKey(element.Id) || layoutIds.Contains(element.Id) || Layouts?.ContainsId(element.Id) == true || overlay?.Find<UI.Element>(element.Id) != null)
                 throw new InvalidOperationException($"UI 绑定 ID「{element.Id}」已被占用。");
 
         instances.Add(instanceId, new(panel, events));
@@ -88,7 +89,7 @@ public sealed class UiInstances
                 throw new InvalidOperationException($"UI 绑定 ID「{element.Id}」与动态模板实例冲突。");
     }
 
-    static IEnumerable<UI.Element> Elements(UI.Element item)
+    internal static IEnumerable<UI.Element> Elements(UI.Element item)
     {
         if (!string.IsNullOrEmpty(item.Id)) yield return item;
         if (item is UI.Panel panel)

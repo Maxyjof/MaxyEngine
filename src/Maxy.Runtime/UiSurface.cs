@@ -88,3 +88,11 @@ public readonly record struct UiSurface(Matrix4x4 World, Vector2 Size, Vector2 P
     static bool Finite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
     static bool Positive(Vector2 size) => size.X > 0 && float.IsFinite(size.X) && size.Y > 0 && float.IsFinite(size.Y);
 }
+
+/// <summary>One front-facing textured panel. Increment SurfaceRevision after changing its content.</summary>
+public interface IUiSurfaceSource
+{
+    UiSurface Surface { get; }
+    GameUI.Root SurfaceUI { get; }
+    int SurfaceRevision { get; }
+}

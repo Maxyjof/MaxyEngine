@@ -254,7 +254,7 @@ sealed partial class Studio : Window
         tools.Children.Add(Command(HomeIcon, "复位", "恢复场景相机默认视角", view.Reset));
         toolShortcut = SetTool;
         mainUI.CallbackError = dualUI.CallbackError = ex => Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString());
-        var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view); screen.Children.Add(mainUI);
+        var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view); screen.Children.Add(mainUI); screen.Children.Add(view.Desk);
         overlay = Box(hud, "DE181C29", 10, 6); help = Box(hint, "DE181C29", 8, 6);
         foreach (var box in new[] { overlay, help })
         {

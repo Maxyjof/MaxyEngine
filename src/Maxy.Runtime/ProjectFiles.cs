@@ -14,12 +14,34 @@ public static class ProjectFiles
         return Validate(project, scene, appRoot, out _, out _);
     }
 
-    static BuildSettings Validate(GameProject project, Document scene, string appRoot, out PackagePlan plan, out UiDocument? ui)
+    sealed record UiBundle(UiDocument? Main, Dictionary<string, UiDocument> Lazy, UiDocument Assets);
+
+    static UiBundle CollectLayouts(string root)
+    {
+        var main = UiDocument.LoadProject(root);
+        var lazy = new Dictionary<string, UiDocument>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in UiDocument.LayoutFiles(root).Where(UiDocument.IsLazy))
+        {
+            var doc = UiDocument.Load(root, file) ?? throw new FileNotFoundException($"找不到布局「{file}」。");
+            UiLayouts.CheckPermanentIds(main == null ? [] : [main], doc, file);
+            if (!lazy.TryAdd(file, doc)) throw new InvalidDataException($"按需布局文件名冲突「{file}」。");
+        }
+        // Collect image references only. Independent layouts keep their own styles and binding IDs.
+        var documents = main == null ? lazy.Values.AsEnumerable() : lazy.Values.Prepend(main);
+        var assets = new UiDocument
+        {
+            Panels = [.. documents.SelectMany(d => d.Panels)],
+            Templates = [.. documents.SelectMany(d => d.Templates)]
+        };
+        UiImages.ValidateAssets(root, assets);
+        return new(main, lazy, assets);
+    }
+
+    static BuildSettings Validate(GameProject project, Document scene, string appRoot, out PackagePlan plan, out UiBundle ui)
     {
         var settings = BuildSettings.Load(project.Root);
         settings.EnsureSupported();
-        ui = UiDocument.LoadProject(project.Root);
-        if (ui != null) UiImages.ValidateAssets(project.Root, ui);
+        ui = CollectLayouts(project.Root);
         string name = ExecutableName(settings, project);
         BuildSettings.ValidateExecutable(name);
         scene.Validate();
@@ -82,11 +104,13 @@ public static class ProjectFiles
         }
         File.WriteAllLines(Path.Combine(folder, "Packages.txt"),
             [$"Player={plan.Variant}", $"Network={plan.Network}", $"WebDebug={plan.WebDebug}", plan.Reason, ..plan.Assets,
-             ..(ui == null ? Array.Empty<string>() : [UiDocument.FileName]),
-             ..(ui == null ? Array.Empty<string>() : UiImages.Assets(ui).Select(a => a.Path)),
+             ..(ui.Main == null ? Array.Empty<string>() : [UiDocument.FileName]),
+             ..ui.Lazy.Keys.Select(file => "UI/" + file),
+             ..UiImages.Assets(ui.Assets).Select(a => a.Path),
              ..modules.Select(m => $"Bin/{m}.dll")]);
-        ui?.Save(folder);
-        if (ui != null) UiImages.CopyAssets(project.Root, folder, ui);
+        ui.Main?.Save(folder);
+        foreach (var (file, doc) in ui.Lazy) doc.Save(folder, file);
+        UiImages.CopyAssets(project.Root, folder, ui.Assets);
         settings.Save(folder);
         // Leave no launchable executable in an incomplete export.
         File.Copy(Path.Combine(player, host), exe);

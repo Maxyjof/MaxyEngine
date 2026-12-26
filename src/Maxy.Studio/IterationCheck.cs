@@ -134,13 +134,28 @@ sealed partial class Studio
                 await Wait(() => panel.IsVisible && panel.Opacity >= .999);
                 if (!panel.IsHitTestVisible) throw new Exception("Restored panel lost input");
                 var image = view.GameImageBounds(view.GameRenderSize);
-                if (!WorldUI.TryProject(new(-2.1f, .83f, 4.25f), GameCamera.Projection(project.Module, view.Scene, view.Game,
-                        view.PreviewAspect), out var uv)) throw new Exception("Sign not visible");
-                var point = new Point(image.X + image.Width * uv.X, image.Y + image.Height * uv.Y);
-                if (view.PressSurface(image.TopLeft) || !view.PressSurface(point)) throw new Exception("Sign hit target");
+                Point ButtonCenter(string id)
+                {
+                    var uv = view.Desk.ProjectCenter(id, GameCamera.Projection(project.Module, view.Scene, view.Game, view.PreviewAspect));
+                    return new Point(image.X + image.Width * uv.X, image.Y + image.Height * uv.Y);
+                }
+                if (view.PressSurface(image.TopLeft) || !view.PressSurface(ButtonCenter("signGuide")))
+                    throw new Exception("Sign hit target");
                 await Wait(() => !panel.IsVisible);
                 await Task.Delay(160);
                 shot("assets-console");
+                if (!view.PressSurface(ButtonCenter("signList"))) throw new Exception("Catalogue hit target");
+                await Wait(() => mainUI.ControlFor("exhibits") != null);
+                await Task.Delay(240);
+                if (panel.IsVisible || mainUI.ControlFor("selection") is not Avalonia.Controls.TextBlock { FontSize: 18 })
+                    throw new Exception("Catalogue theme or button isolation");
+                shot("assets-catalogue");
+                ((Avalonia.Controls.Button)mainUI.ControlFor("closeCatalogue")!).RaiseEvent(
+                    new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                await Wait(() => mainUI.ControlFor("exhibits") == null && mainUI.ControlFor("selection") == null);
+                await Task.Delay(150);
+                if (!view.PressSurface(ButtonCenter("signList"))) throw new Exception("Catalogue reopen");
+                await Wait(() => mainUI.ControlFor("exhibits") != null);
             }
             if (Program.Args.Contains("--verify-counter"))
             {

@@ -1,0 +1,47 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std140) uniform Panel {
+    mat4 clipToLocal;
+    vec4 dimensions; // scene units, texture pixels
+    vec4 bounds;     // origin and extent in viewport pixels
+};
+layout(binding=1) uniform sampler2D sceneDepth;
+layout(binding=2,std430) readonly buffer Image { uint pixels[]; };
+layout(binding=3,std430) buffer OutputImage { uint outputPixels[]; };
+layout(binding=4,std430) writeonly buffer Coverage { uint visible[]; };
+
+vec4 samplePixel(ivec2 p) {
+    ivec2 size = ivec2(dimensions.zw);
+    p = clamp(p, ivec2(0), size - 1);
+    return unpackUnorm4x8(pixels[p.y * size.x + p.x]);
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pos, ivec2(bounds.zw)))) return;
+    int index = pos.y * int(bounds.z) + pos.x;
+    visible[index] = 0;
+    ivec2 p = pos + ivec2(bounds.xy);
+    ivec2 size = textureSize(sceneDepth, 0);
+    vec2 ndc = ((vec2(p) + 0.5) / vec2(size) * 2.0 - 1.0) * vec2(1,-1);
+
+    // Intersect local Z=0 in homogeneous coordinates, keeping Vulkan device depth.
+    vec4 a = clipToLocal * vec4(ndc, 0, 1);
+    vec4 b = clipToLocal * vec4(ndc, 1, 1);
+    if (a.w <= 0 || a.z < 0 || b.z * a.w >= a.z * b.w) return;
+    float z = a.z / (a.z - b.z);
+    if (z < 0 || z > 1 || z > texelFetch(sceneDepth,p,0).r) return;
+    vec4 point = mix(a,b,z);
+    if (point.w <= 0) return;
+    vec2 uv = 0.5 + point.xy / point.w / dimensions.xy * vec2(1,-1);
+    if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) return;
+    vec2 texel = uv * dimensions.zw - 0.5;
+    ivec2 i = ivec2(floor(texel));
+    vec2 t = fract(texel);
+    vec4 ui = mix(mix(samplePixel(i), samplePixel(i+ivec2(1,0)), t.x),
+                  mix(samplePixel(i+ivec2(0,1)), samplePixel(i+ivec2(1,1)), t.x), t.y);
+    if (ui.a < 0.5/255.0) return;
+    visible[index] = 1;
+    int dst = p.y * size.x + p.x;
+    outputPixels[dst] = packUnorm4x8(vec4(ui.rgb + unpackUnorm4x8(outputPixels[dst]).rgb * (1.0-ui.a),1.0));
+}

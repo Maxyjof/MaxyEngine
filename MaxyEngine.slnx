@@ -27,6 +27,7 @@
     <Project Path="src/Maxy.Studio/Maxy.Studio.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Maxy.UiList.Checks/Maxy.UiList.Checks.csproj" />
     <Project Path="tests/Maxy.UiBindings.Checks/Maxy.UiBindings.Checks.csproj" />
     <Project Path="tests/Maxy.Online.Checks/Maxy.Online.Checks.csproj" />
     <Project Path="tests/Maxy.Networking.PrefabChecks/Maxy.Networking.PrefabChecks.csproj" />

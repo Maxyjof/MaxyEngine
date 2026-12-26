@@ -291,6 +291,7 @@ public sealed unsafe partial class Renderer : IDisposable
             DisposeGeometry();
             DisposeReflections();
             DisposeScreen();
+            DisposeUi();
             vk.DestroyCommandPool(device, pool, null);
             vk.DestroyFence(device, fence, null);
             vk.DestroyQueryPool(device, timestamps, null);
@@ -342,7 +343,7 @@ public sealed unsafe partial class Renderer : IDisposable
             ImageView = shadow ? lightMap.View : depth.View,
             ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
             LoadOp = AttachmentLoadOp.Clear,
-            StoreOp = shadow || screenActive ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
+            StoreOp = shadow || screenActive || uiActive ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
             ClearValue = new() { DepthStencil = new(1, 0) }
         };
         RenderingAttachmentInfo rgb = new()
@@ -435,6 +436,7 @@ public sealed unsafe partial class Renderer : IDisposable
         bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0 || inspecting);
         PrepareReflections(mesh, objects, preview || inspecting);
         PrepareScreen(camera, preview || inspecting);
+        PrepareUi(camera, preview || inspecting);
         PrepareMotion(objects, mesh.Length);
         PrepareInspection();
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
@@ -471,7 +473,7 @@ public sealed unsafe partial class Renderer : IDisposable
         if (updateProbes) TraceProbes();
         Pass(false, (uint)mesh.Length, distance < 0, transparent, grid);
         if (screenActive) RunScreen();
-        if (timestamps.Handle != 0)
+        if (!uiActive && timestamps.Handle != 0)
             vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, timestamps, 1);
         if (!screenActive)
         {
@@ -481,12 +483,24 @@ public sealed unsafe partial class Renderer : IDisposable
             BufferImageCopy copy = new() { ImageSubresource = new(ImageAspectFlags.ColorBit, 0, 0, 1), ImageExtent = new((uint)w, (uint)h, 1) };
             vk.CmdCopyImageToBuffer(cmd, color.Image, ImageLayout.TransferSrcOptimal, output.Handle, 1, in copy);
         }
+        if (uiActive)
+        {
+            RunUi();
+            if (timestamps.Handle != 0)
+                vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, timestamps, 1);
+        }
         MemoryBarrier host = new()
         {
             SType = StructureType.MemoryBarrier, DstAccessMask = AccessFlags.HostReadBit,
             SrcAccessMask = screenActive ? AccessFlags.ShaderWriteBit : AccessFlags.TransferWriteBit
         };
-        vk.CmdPipelineBarrier(cmd, screenActive ? PipelineStageFlags.ComputeShaderBit : PipelineStageFlags.TransferBit,
+        var source = screenActive ? PipelineStageFlags.ComputeShaderBit : PipelineStageFlags.TransferBit;
+        if (uiActive)
+        {
+            source |= PipelineStageFlags.ComputeShaderBit;
+            host.SrcAccessMask |= AccessFlags.ShaderWriteBit;
+        }
+        vk.CmdPipelineBarrier(cmd, source,
             PipelineStageFlags.HostBit, 0, 1, &host, 0, null, 0, null);
         Check(vk.EndCommandBuffer(cmd));
         var commands = cmd;

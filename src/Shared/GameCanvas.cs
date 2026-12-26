@@ -109,6 +109,9 @@ public sealed partial class GameCanvas : Grid
         }
     }
 
+    internal bool EnabledInTree(UI.Element element) =>
+        elements.Any(pair => pair.Value == element && pair.Key.IsEffectivelyEnabled);
+
     public Control? ControlFor(string id) => named.GetValueOrDefault(id);
 
     public Rect? ElementBounds(string id) => ControlFor(id) is { } view ? BoundsOf(view) : null;
@@ -236,6 +239,7 @@ public sealed partial class GameCanvas : Grid
         Control view = element switch
         {
             UI.Panel panel => CreatePanel(panel, state),
+            UI.VirtualList list => CreateVirtualList(list, state),
             UI.Scroll scroll => new ScrollViewer
             {
                 Height = 160, Content = CreateLayout(scroll, state),
@@ -315,6 +319,123 @@ public sealed partial class GameCanvas : Grid
 
     // Shared between all instances in this canvas, released with the last attached control.
     readonly Dictionary<string, (Bitmap Bitmap, int Users)> images = new(StringComparer.OrdinalIgnoreCase);
+
+    ScrollViewer CreateVirtualList(UI.VirtualList list, PanelState state)
+    {
+        var content = new Canvas { MinWidth = 96 };
+        var viewer = new ScrollViewer
+        {
+            Content = content, Height = 180, Focusable = true,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        var highlight = Brush.Parse("#35597C");
+        var odd = Brush.Parse("#182631");
+        var even = Brush.Parse("#1E2D3A");
+        (int Start, int End) previous = (-1, -1);
+        long version = -1;
+        double width = -1;
+        int selected = -1;
+
+        void Activate(int index)
+        {
+            if (!AcceptInput(viewer) || index < 0 || index >= list.Count || !list.Enabled || !list.Visible) return;
+            list.SelectedIndex = index;
+            Dispatch(viewer, () => list.Activated?.Invoke(index));
+        }
+
+        Button NewRow()
+        {
+            var label = new TextBlock
+            {
+                FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = TextColor, VerticalAlignment = VerticalAlignment.Center
+            };
+            var button = new Button
+            {
+                Height = list.RowHeight, MinHeight = 0, MinWidth = 0, Padding = new(9, 0, 14, 0),
+                BorderThickness = default, CornerRadius = default, Content = label, Focusable = false,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            button.Click += (_, _) =>
+            {
+                if (button.Parent == content && button.Tag is int index)
+                {
+                    viewer.Focus();
+                    Activate(index);
+                }
+            };
+            return button;
+        }
+
+        void Realize()
+        {
+            var height = list.Count * list.RowHeight;
+            if (content.Height != height) content.Height = height;
+            var window = list.Window(viewer.Offset.Y, viewer.Viewport.Height);
+            if (window == previous && width == viewer.Viewport.Width && version == list.Revision &&
+                selected == list.SelectedIndex) return;
+            var read = version != list.Revision;
+            version = list.Revision;
+            previous = window;
+            selected = list.SelectedIndex;
+            width = viewer.Viewport.Width;
+            var length = window.End - window.Start;
+            while (content.Children.Count > length) content.Children.RemoveAt(content.Children.Count - 1);
+            while (content.Children.Count < length) content.Children.Add(NewRow());
+            for (var index = window.Start; index < window.End; index++)
+            {
+                // Map nearby positions onto the same slots when scrolling one row.
+                int slot = index % length;
+                var button = (Button)content.Children[slot];
+                if (button.Tag is not int old || index != old || read)
+                {
+                    // A press begun before recycling must not activate an unrelated item on release.
+                    if (button.IsPressed) content.Children[slot] = button = NewRow();
+                    button.Tag = index;
+                    Canvas.SetTop(button, index * list.RowHeight);
+                    var label = (TextBlock)button.Content!;
+                    try { label.Text = list.TextAt(index) ?? ""; }
+                    catch (Exception e)
+                    {
+                        label.Text = "—";
+                        if (CallbackError != null) CallbackError(e);
+                        else System.Diagnostics.Trace.TraceError(e.ToString());
+                    }
+                }
+                button.Width = width;
+                button.Background = index == selected ? highlight : (index % 2 == 0 ? even : odd);
+            }
+        }
+
+        viewer.ScrollChanged += (_, _) => Realize();
+        viewer.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (!AcceptInput(viewer) || list.Count == 0 || e.KeyModifiers != KeyModifiers.None) return;
+            int index = list.SelectedIndex;
+            switch (e.Key)
+            {
+                case Key.Home: index = 0; break;
+                case Key.End: index = list.Count - 1; break;
+                case Key.Up: index = Math.Max(0, index - 1); break;
+                case Key.Down: index = Math.Min(list.Count - 1, index + 1); break;
+                case Key.Enter: Activate(index); e.Handled = true; return;
+                default: return;
+            }
+            e.Handled = true;
+            list.SelectedIndex = index;
+            double top = index * list.RowHeight;
+            var y = viewer.Offset.Y;
+            if (top < y) y = top;
+            else if (top + list.RowHeight > y + viewer.Viewport.Height)
+                y = top + list.RowHeight - viewer.Viewport.Height;
+            viewer.Offset = new(0, y);
+            Realize();
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        state.Bindings.Add(Realize);
+        return viewer;
+    }
 
     Control CreateImage(UI.Image image)
     {
