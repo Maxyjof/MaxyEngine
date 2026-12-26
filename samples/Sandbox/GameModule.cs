@@ -6,7 +6,7 @@ using static System.MathF;
 namespace Sandbox;
 
 /// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
-public sealed partial class GameModule : IGameModule, ISceneGeometry
+public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 {
     public Prefab[] Prefabs { get; } =
     [
@@ -55,12 +55,9 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry
         frame.Clear();
         if (!preview) frame.AddRange(floor);
         // The walked offset is in world space. Propagate it to descendants without editing the authored scene.
-        var tour = game as Tour;
         foreach (var node in scene.Items)
         {
-            var m = scene.Matrix(node);
-            if (tour?.Moving.Contains(node.Id) == true)
-                m.Translation += new Vector3(tour.Offset.X, 0, tour.Offset.Y);
+            var m = GizmoMatrix(scene, game, node);
             foreach (var v in models[node.Kind])
                 frame.Add(new Vertex(Vector3.Transform(v.Position, m), v.Color));
         }
@@ -70,10 +67,16 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry
     public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
     {
         var node = scene.Items[index];
+        var matrix = GizmoMatrix(scene, game, node);
+        return models[node.Kind].Select(v => new Vertex(Vector3.Transform(v.Position, matrix), v.Color)).ToArray();
+    }
+
+    public Matrix4x4 GizmoMatrix(Document scene, IPlaySession? game, Node node)
+    {
         var matrix = scene.Matrix(node);
         if (game is Tour tour && tour.Moving.Contains(node.Id))
             matrix.Translation += new Vector3(tour.Offset.X, 0, tour.Offset.Y);
-        return models[node.Kind].Select(v => new Vertex(Vector3.Transform(v.Position, matrix), v.Color)).ToArray();
+        return matrix;
     }
 
     public void Dispose() { }

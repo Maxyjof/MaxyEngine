@@ -4,7 +4,7 @@ using Maxy.Runtime;
 
 namespace PhysicsPlayground;
 
-public sealed class GameModule : IGameModule, ISceneGeometry
+public sealed class GameModule : IGameModule, ISceneGeometry, IColliderGizmos
 {
     private readonly Yard yard = new(false);
     private readonly Yard icon = new(true);
@@ -19,6 +19,7 @@ public sealed class GameModule : IGameModule, ISceneGeometry
     internal static readonly ObjectField DriverSpeed = new("装卸车控制", "MoveSpeed", "行驶速度", 8, 1, 12, "m/s", "Speed");
     public ObjectField[] Fields(Document scene, Node node) => node.Kind == "Driver" ? [DriverSpeed] : [];
 
+    internal static readonly Vector3 DriverHalf = new(.62f, .48f, .62f);
     internal const float Side = .9f;
     internal static int Count(string kind) => kind switch
     {
@@ -32,15 +33,23 @@ public sealed class GameModule : IGameModule, ISceneGeometry
 
     // The local pivot is the middle of the bottom face. Validate the entire stack
     // with an oriented box so an airborne stack can pass over another object.
-    private readonly struct Bounds(Node node)
+    internal readonly struct Bounds(Vector3 position, Vector3 half, Quaternion rotation)
     {
-        private readonly Vector3 center = node.Kind == "Driver" ? node.Translation + Vector3.UnitY * .51f :
-            Vector3.Transform(new Vector3(0, Count(node.Kind) * Side / 2, 0), node.Local);
-        private readonly Vector3 half = node.Kind == "Driver" ? new(.62f, .48f, .62f) :
-            node.Scaling * new Vector3(1, Count(node.Kind), 1) * (Side / 2);
-        private readonly Vector3 x = Vector3.Transform(Vector3.UnitX, node.Rotation);
-        private readonly Vector3 y = Vector3.Transform(Vector3.UnitY, node.Rotation);
-        private readonly Vector3 z = Vector3.Transform(Vector3.UnitZ, node.Rotation);
+        readonly Vector3 center = position;
+        public Bounds(Node node) : this(
+            node.Kind == "Driver" ? node.Translation + Vector3.UnitY * .51f :
+                Vector3.Transform(new Vector3(0, Count(node.Kind) * Side / 2, 0), node.Local),
+            node.Kind == "Driver" ? DriverHalf : node.Scaling * new Vector3(1, Count(node.Kind), 1) * (Side / 2),
+            node.Rotation) { }
+
+        private readonly Vector3 x = Vector3.Transform(Vector3.UnitX, rotation);
+        private readonly Vector3 y = Vector3.Transform(Vector3.UnitY, rotation);
+        private readonly Vector3 z = Vector3.Transform(Vector3.UnitZ, rotation);
+
+        public bool OutsideDock(Vector3 prior) =>
+            MathF.Abs(center.X) > MathF.Max(7.0001f - Radius(Vector3.UnitX), MathF.Abs(prior.X)) ||
+            MathF.Abs(center.Z) > MathF.Max(5.0001f - Radius(Vector3.UnitZ), MathF.Abs(prior.Z)) ||
+            center.Y < MathF.Min(Radius(Vector3.UnitY) - .0001f, prior.Y);
 
         private float Radius(Vector3 axis) =>
             half.X * MathF.Abs(Vector3.Dot(axis, x)) +
@@ -116,6 +125,18 @@ public sealed class GameModule : IGameModule, ISceneGeometry
 
     public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
         => icon.ObjectMesh(scene, game as Session, time, scene.Items[index]);
+
+    public void DrawColliders(Document scene, IPlaySession? game, Gizmos gizmos)
+    {
+        foreach (var node in scene.Items)
+        {
+            if (node.Kind == "Driver")
+                gizmos.Box(node.Translation + Vector3.UnitY * .51f, DriverHalf * 2, node.Rotation);
+            else
+                for (int i = 0; i < Count(node.Kind); i++)
+                    gizmos.Box(CrateCenter(node, i), Side * node.Scaling, node.Rotation);
+        }
+    }
 
     public void Dispose() { }
 }

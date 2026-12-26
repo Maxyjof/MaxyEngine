@@ -1,11 +1,27 @@
 using Maxy.Runtime;
+using System.Numerics;
 
 // Select an object, add Sway in the inspector and press F5.
-public sealed class Sway : Behaviour
+public sealed class Sway : Behaviour, IGizmoDrawer
 {
     public float Distance { get; set; } = 1;
     public float Speed { get; set; } = 2;
     private float origin, time;
+
+    // Scene-only preview for a root object. Never touch Transform in edit mode.
+    public void DrawGizmos(Gizmos g)
+    {
+        if (!g.IsSelected || g.IsPlaying) return;
+        var center = g.LocalToWorld.Translation;
+        var range = Vector3.UnitX * Distance;
+        g.Color = 0x67E2FF;
+        g.WorldLine(center - range, center + range);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var end = center + side * range;
+            g.WorldLine(end, end + Vector3.UnitY * .25f);
+        }
+    }
 
     public override void Start() => origin = Transform.Position.X;
 

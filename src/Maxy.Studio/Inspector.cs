@@ -103,6 +103,8 @@ sealed partial class Studio
         }
         activeInspectorField = null;
         commitInspectorField = null;
+        refreshBodyInspector = null;
+        view.TrackBody(null);
         var generation = ++inspectionGeneration;
         var scene = view.Scene;
         int selected = view.Selected;
@@ -320,6 +322,11 @@ sealed partial class Studio
             node = scene.Items[selected];
         }
         TransformFields(body, indices, Current, Sync);
+        if (playing && Playback.VisualState(scene, view.Game).Game is IPhysicsDebug debug && debug.BodyCount(node.Id) > 0)
+        {
+            Section("刚体监视   ·   世界空间", Cube);
+            BodyInspector(body, debug, node.Id, Current);
+        }
         foreach (var group in project.Module.Fields(scene, node).GroupBy(field => field.Group))
         {
             Section(group.Key, sliders, "恢复默认值", () =>

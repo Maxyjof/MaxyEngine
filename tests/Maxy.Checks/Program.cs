@@ -159,6 +159,32 @@ using (IGameModule yard = new PhysicsPlayground.GameModule())
         var full = Playback.Build(yard, resized, dropping, 0).ToHashSet();
         if (landed.Min(v => v.Position.Y) is < -.05f or > .2f || !landed.All(full.Contains))
             throw new Exception("Live cargo selection did not match Jolt world");
+        var debug = (IPhysicsDebug)Playback.VisualState(resized, dropping).Game!;
+        if (debug.BodyCount(cargo.Id) != 2 || debug.BodyCount(truck.Id) != 1 || debug.BodyCount(Guid.Empty) != 0 ||
+            debug.ReadBody(truck.Id, 0).CanEdit) throw new Exception("Physics inspector target mapping");
+        var first = debug.ReadBody(cargo.Id, 0);
+        var second = debug.ReadBody(cargo.Id, 1);
+        if (!second.CanEdit || Vector3.Distance(second.HalfExtents, resized.Items[1].Scaling * .45f) > 1e-5f)
+            throw new Exception("Incorrect collision extents");
+        void InvalidPose(Vector3 p, Vector3 v)
+        {
+            try { debug.SetBody(cargo.Id, 1, p, v); }
+            catch (InvalidDataException) { return; }
+            throw new Exception("Invalid physics debug mutation accepted");
+        }
+        InvalidPose(first.Position, Vector3.Zero);
+        InvalidPose(new Vector3(0, -2, 0), Vector3.Zero);
+        InvalidPose(new Vector3(float.NaN, 0, 0), Vector3.Zero);
+        InvalidPose(second.Position, new Vector3(0, 31, 0));
+        if (debug.ReadBody(cargo.Id, 1) != second) throw new Exception("Invalid debug edit changed the simulation");
+        var lifted = second.Position + Vector3.UnitY;
+        debug.SetBody(cargo.Id, 1, lifted, Vector3.UnitX);
+        var movedBody = debug.ReadBody(cargo.Id, 1);
+        if (movedBody.Position != lifted || movedBody.Velocity != Vector3.UnitX || first != debug.ReadBody(cargo.Id, 0))
+            throw new Exception("Physics edit failed or moved another body");
+        debug.SetBody(cargo.Id, 1, second.Position, second.Velocity);
+        if (debug.ReadBody(cargo.Id, 1) != second) throw new Exception("Restore failed");
+        Console.WriteLine("PASS per-body inspection, world pose and velocity changes, isolation, validation and restore");
         Console.WriteLine("PASS 3D dock validation, XYZ scale/rotation, live resize, Jolt drop, dynamic selection mesh");
     }
     using var session = Playback.Start(yard, port);

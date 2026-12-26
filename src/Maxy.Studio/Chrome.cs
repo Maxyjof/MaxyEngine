@@ -101,6 +101,7 @@ sealed partial class Studio
         Shortcut("Alt + 右键 / 滚轮", "拖动缩放 / 滚动缩放");
         Heading("编辑对象");
         Shortcut("Q / W / E / R", "手形工具 / 移动 / 旋转 / 缩放");
+        Shortcut("V / Ctrl + Shift + 左键", "移动工具下拖动，吸附顶点 / 表面");
         Shortcut("F / 双击层级对象", "聚焦选中对象");
         Shortcut("Enter / Esc", "检查器中确认 / 取消输入，失焦也会确认");
         Shortcut("Ctrl + D / Ctrl + S", "复制选中对象 / 保存场景");

@@ -64,13 +64,13 @@ public sealed unsafe partial class Renderer
             return module;
         }
     }
-    private Pipeline NewPipeline(bool shadow)
+    private Pipeline NewPipeline(bool shadow, bool grid = false)
     {
-        var vert = Shader(shadow ? "shadow.vert" : "world.vert");
+        var vert = Shader(shadow ? "shadow.vert" : grid ? "grid.vert" : "world.vert");
         ShaderModule frag = default;
         try
         {
-            if (!shadow) frag = Shader("world.frag");
+            if (!shadow) frag = Shader(grid ? "grid.frag" : "world.frag");
             fixed (byte* main = "main\0"u8)
             {
                 var stages = stackalloc PipelineShaderStageCreateInfo[2];
@@ -83,9 +83,9 @@ public sealed unsafe partial class Renderer
                 PipelineVertexInputStateCreateInfo input = new()
                 {
                     SType = StructureType.PipelineVertexInputStateCreateInfo,
-                    VertexBindingDescriptionCount = 1,
+                    VertexBindingDescriptionCount = grid ? 0u : 1u,
                     PVertexBindingDescriptions = &binding,
-                    VertexAttributeDescriptionCount = shadow ? 1u : 2u,
+                    VertexAttributeDescriptionCount = grid ? 0u : shadow ? 1u : 2u,
                     PVertexAttributeDescriptions = attrs
                 };
                 PipelineInputAssemblyStateCreateInfo assembly = new() { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };
@@ -96,10 +96,20 @@ public sealed unsafe partial class Renderer
                 {
                     SType = StructureType.PipelineDepthStencilStateCreateInfo,
                     DepthTestEnable = true,
-                    DepthWriteEnable = true,
-                    DepthCompareOp = CompareOp.Less
+                    DepthWriteEnable = !grid,
+                    DepthCompareOp = grid ? CompareOp.LessOrEqual : CompareOp.Less
                 };
                 PipelineColorBlendAttachmentState outputInfo = new() { ColorWriteMask = (ColorComponentFlags)15 };
+                if (grid)
+                {
+                    // Offset the overlay slightly to survive coplanar floors. Never write scene depth.
+                    raster.DepthBiasEnable = true;
+                    raster.DepthBiasConstantFactor = -8;
+                    outputInfo.BlendEnable = true;
+                    outputInfo.SrcColorBlendFactor = BlendFactor.SrcAlpha;
+                    outputInfo.SrcAlphaBlendFactor = BlendFactor.One;
+                    outputInfo.DstColorBlendFactor = outputInfo.DstAlphaBlendFactor = BlendFactor.OneMinusSrcAlpha;
+                }
                 PipelineColorBlendStateCreateInfo blend = new()
                 {
                     SType = StructureType.PipelineColorBlendStateCreateInfo,

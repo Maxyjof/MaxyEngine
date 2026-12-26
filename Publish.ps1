@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = 'artifacts/Maxy-0.3.4',
+    [string]$Destination = 'artifacts/Maxy-0.3.5',
     [switch]$ProjectsOnly
 )
 

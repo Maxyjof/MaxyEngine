@@ -5,7 +5,7 @@ using Maxy.Runtime;
 
 namespace PhysicsPlayground;
 
-sealed class Session : ILiveEditSession
+sealed partial class Session : ILiveEditSession, IPhysicsDebug
 {
     internal sealed class Cargo(BodyID id, Entity entity, Node stack, Vector3 start, Vector3 size, int tint)
     {
@@ -75,11 +75,13 @@ sealed class Session : ILiveEditSession
             speed = GameModule.DriverSpeed.Read(player);
             Vehicle = world.CreateEntity(player.Name, player.Id);
             var position = new Vector3(player.X, .51f, player.Z);
-            driver = Box(position, new(.62f, .48f, .62f), player.Rotation, true, true);
+            driverNode = player.Id;
+            driver = Box(position, GameModule.DriverHalf, player.Rotation, true, true);
             Vehicle.Transform.Position = position;
             Vehicle.Transform.Rotation = player.Rotation;
             foreach (var stack in scene.Items.Where(n => n.Kind != "Driver"))
             {
+                stackRanges[stack.Id] = (Crates.Count, GameModule.Count(stack.Kind));
                 for (int i = 0; i < GameModule.Count(stack.Kind); i++)
                 {
                     var size = GameModule.Side * stack.Scaling;
@@ -123,6 +125,7 @@ sealed class Session : ILiveEditSession
     public void ApplyEdit(Document previous, Document next)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        restorePose = null;
         var api = physics.BodyInterface;
         int crateIndex = 0;
         for (int i = 0; i < next.Items.Length; i++)
@@ -168,6 +171,7 @@ sealed class Session : ILiveEditSession
     public void Step(Vector2 input)
     {
         if (winFrame != 0 && Frame >= winFrame + 45) return;
+        restorePose = null;
         Frame++;
         var api = physics.BodyInterface;
         if (input.LengthSquared() > 1) input = Vector2.Normalize(input);

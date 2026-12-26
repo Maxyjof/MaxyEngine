@@ -45,6 +45,24 @@ sealed partial class Viewport : Control, IDisposable
     double drawnTime;
     public void ReleaseSession() => ClearGeometry();
     public double FrameMilliseconds { get; private set; }
+    public double MeshMilliseconds { get; private set; }
+    public double? GpuMilliseconds => renderer.GpuMilliseconds;
+    internal bool AutoGrid = true;
+    internal float GridUnit = 1;
+    internal float GridSpacing
+    {
+        get
+        {
+            if (!AutoGrid) return GridUnit;
+            float ratio = (float)(Bounds.Width / Math.Max(1, Bounds.Height));
+            float height = SceneNavigation.EyeDistance(Distance, ratio) * 2 * Tan(VerticalFov * PI / 360);
+            // Keep each interval near 36 logical pixels, with familiar 1/2/5 steps.
+            float target = height * 36 / (float)Math.Max(1, Bounds.Height);
+            float decade = Pow(10, Floor(Log10(Max(.001f, target))));
+            float factor = target / decade;
+            return Math.Clamp(decade * (factor < 1.414f ? 1 : factor < 3.162f ? 2 : factor < 7.071f ? 5 : 10), .001f, 1000);
+        }
+    }
     public long RenderedFrames { get; private set; }
     public int TriangleCount { get; private set; }
     public int PixelWidth => bitmap?.PixelSize.Width ?? 0;
@@ -110,17 +128,13 @@ sealed partial class Viewport : Control, IDisposable
     {
         get
         {
+            if (GameTab) return GameProjection(GameAspect);
             float ratio = (float)(Bounds.Width / Math.Max(Bounds.Height, 1));
-            if (GameTab) ratio = GameAspect;
-            float yaw = GameTab ? .13f : Yaw, pitch = GameTab ? 1.02f : Pitch;
-            var center = GameTab ? default : Target;
-            Vector3 eye = center + SceneNavigation.Back(yaw, pitch) * SceneNavigation.EyeDistance(GameTab ? 19 : Distance, ratio);
-            var fov = GameTab ? .77f : VerticalFov * (PI / 180);
-            var height = Vector3.Distance(eye, center) * 2 * Tan(fov / 2);
-            var near = GameTab ? .08f : NearClip;
-            var far = GameTab ? 300 : FarClip;
-            var projection = Orthographic && !GameTab ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, near, far) : Matrix4x4.CreatePerspectiveFieldOfView(fov, Math.Max(.1f, ratio), near, far);
-            return Matrix4x4.CreateLookAt(eye, center, Vector3.UnitY) * projection;
+            Vector3 eye = Target + SceneNavigation.Back(Yaw, Pitch) * SceneNavigation.EyeDistance(Distance, ratio);
+            var fov = VerticalFov * (PI / 180);
+            var height = Vector3.Distance(eye, Target) * 2 * Tan(fov / 2);
+            var projection = Orthographic ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, NearClip, FarClip) : Matrix4x4.CreatePerspectiveFieldOfView(fov, Math.Max(.1f, ratio), NearClip, FarClip);
+            return Matrix4x4.CreateLookAt(eye, Target, Vector3.UnitY) * projection;
         }
     }
     Point Screen(Vector3 v)
@@ -278,6 +292,8 @@ sealed partial class Viewport : Control, IDisposable
 
     public void CancelNavigation()
     {
+        ClearSnapHover();
+        if (gesture == Gesture.Drag && snapDrag != null) CancelMeshDrag();
         if (gesture is not (Gesture.Fly or Gesture.Orbit or Gesture.Pan or Gesture.Zoom)) return;
         gesture = Gesture.None;
         StopFlight();
@@ -339,6 +355,9 @@ sealed partial class Viewport : Control, IDisposable
         flight.Tick += (_, _) => Fly();
         KeyDown += (_, e) => FlightKey(e, true);
         KeyUp += (_, e) => FlightKey(e, false);
+        KeyDown += (_, e) => MeshSnapKey(e, true);
+        KeyUp += (_, e) => MeshSnapKey(e, false);
+        PointerExited += (_, _) => { vertexHint = null; InvalidateVisual(); };
         LostFocus += (_, _) => CancelNavigation();
         DetachedFromVisualTree += (_, _) => CancelNavigation();
         PointerWheelChanged += (_, e) =>
@@ -372,8 +391,21 @@ sealed partial class Viewport : Control, IDisposable
             else if (props.IsMiddleButtonPressed || (Tool == "平移" && props.IsLeftButtonPressed)) gesture = Gesture.Pan;
             else if (props.IsLeftButtonPressed)
             {
-                if (Gizmos && Valid(Selected)) handle = Handles(Scene.Items[Selected], origin, null);
-                var hit = handle >= 0 ? Selected : Pick(origin);
+                var mode = SnapMode(e.KeyModifiers);
+                if (mode == MeshMode.None && Gizmos && Valid(Selected)) handle = Handles(Scene.Items[Selected], origin, null);
+                var source = mode == MeshMode.Vertex ? SnapSource(origin) : null;
+                var hit = mode == MeshMode.Vertex ? source?.Index ?? -1 : handle >= 0 ? Selected : Pick(origin);
+                if (mode == MeshMode.Vertex && hit < 0)
+                {
+                    // A latched tool must still allow changing selection between snaps.
+                    int picked = Pick(origin);
+                    if (picked >= 0)
+                    {
+                        SelectMany?.Invoke([picked], additive);
+                        return;
+                    }
+                }
+                if (mode != MeshMode.None) additive = false;
                 if (hit < 0) gesture = Gesture.Marquee;
                 else if (additive && handle < 0) { SelectMany?.Invoke([hit], true); InvalidateVisual(); return; }
                 else
@@ -393,6 +425,7 @@ sealed partial class Viewport : Control, IDisposable
                         return false;
                     }
                     affected = indices.Where(i => !HasAncestor(Scene.Items[i])).ToArray();
+                    if (mode != MeshMode.None) BeginMeshDrag(mode, source?.Position ?? dragPivot);
                     gesture = Gesture.Drag;
                 }
             }
@@ -412,8 +445,13 @@ sealed partial class Viewport : Control, IDisposable
         };
         PointerMoved += (_, e) =>
         {
-            if (gesture == Gesture.None) return;
             var p = e.GetPosition(this);
+            if (gesture == Gesture.None)
+            {
+                last = p;
+                RefreshSnapHover();
+                return;
+            }
             if (!GameTab)
             {
                 if (gesture is Gesture.Fly or Gesture.Orbit)
@@ -432,7 +470,8 @@ sealed partial class Viewport : Control, IDisposable
                 if (gesture == Gesture.Drag && initial != null && (moved || Gap(origin, p) > 2))
                 {
                     moved = true;
-                    Move?.Invoke(TransformItems(initial, p, SnapEnabled ^ e.KeyModifiers.HasFlag(KeyModifiers.Control)), false);
+                    if (snapDrag != null) Move?.Invoke(SnapItems(initial, p), false);
+                    else Move?.Invoke(TransformItems(initial, p, SnapEnabled ^ e.KeyModifiers.HasFlag(KeyModifiers.Control)), false);
                 }
             }
             last = p;
@@ -443,6 +482,7 @@ sealed partial class Viewport : Control, IDisposable
             var old = gesture; gesture = Gesture.None;
             captured = null;
             if (old == Gesture.Fly) StopFlight();
+            snapDrag = null;
             if (old == Gesture.Drag && moved && !GameTab) Move?.Invoke(Scene.Items, true);
             if (old == Gesture.Marquee && !GameTab)
             {
@@ -459,7 +499,11 @@ sealed partial class Viewport : Control, IDisposable
             if (gesture == Gesture.Fly && e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
             Finish(); e.Pointer.Capture(null);
         };
-        PointerCaptureLost += (_, _) => Finish();
+        PointerCaptureLost += (_, _) =>
+        {
+            if (snapDrag != null) CancelMeshDrag();
+            else Finish();
+        };
     }
     Node[] TransformItems(Document start, Point p, bool snap)
     {
@@ -558,13 +602,17 @@ sealed partial class Viewport : Control, IDisposable
         }
         var camera = Camera;
         bool grid = GridVisible && !GameTab;
-        Cached = ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
+        float spacing = grid ? GridSpacing : 1;
+        Cached = spacing == renderer.GridSpacing && ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
         if (!Cached)
         {
+            renderer.GridSpacing = spacing;
+            long revision = FrameData.Revision;
             long begin = Stopwatch.GetTimestamp();
             var mesh = Game != null ? FrameData.Read(module, Scene, Game, Time)
                 : CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false));
             LastRevision = Game == null ? 0 : FrameData.Revision;
+            MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             using (var frame = bitmap!.Lock())
                 renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: !GameTab);
             TriangleCount = mesh.Length / 3; RenderedFrames++;
@@ -575,6 +623,7 @@ sealed partial class Viewport : Control, IDisposable
         if (GameTab) { DrawGameImage(c, bitmap!); return; }
         c.DrawImage(bitmap!, new Rect(Bounds.Size));
         if (ShowOutline) DrawSelectionOutline(c, camera, WorldVertices);
+        DrawSceneGizmos(c, camera);
         if (gesture == Gesture.Fly)
         {
             var hint = new FormattedText($"Fly   {FlySpeed * (boost ? 3 : 1):0.##} m/s", System.Globalization.CultureInfo.InvariantCulture,
@@ -591,6 +640,8 @@ sealed partial class Viewport : Control, IDisposable
         if (Gizmos && Tool != "平移" && Valid(Selected) && new Rect(Bounds.Size).Contains(Screen(SceneCenter(Selected))))
             Handles(Scene.Items[Selected], default, c);
         if (gesture == Gesture.Marquee) c.DrawRectangle(SelectionFill, White, Box);
+        if (ShowOutline) DrawBodyMarker(c);
+        DrawMeshSnap(c);
     }
 
     void DrawCompass(DrawingContext c)

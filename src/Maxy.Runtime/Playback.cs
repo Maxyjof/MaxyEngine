@@ -27,7 +27,7 @@ public sealed record BehaviourField<T>(string Name, string Title, string Unit, f
 public sealed class BehaviourRegistry
 {
     internal sealed record Field(string Title, string Unit, float Default, Action<Behaviour, float> Set);
-    internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields);
+    internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields, bool DrawsGizmos);
     internal readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
     private bool sealedRegistry;
     internal BehaviourRegistry() { }
@@ -42,7 +42,7 @@ public sealed class BehaviourRegistry
             ArgumentNullException.ThrowIfNull(f.Set);
             map.Add(f.Name, new(f.Title, f.Unit, f.Default, (instance, value) => f.Set((T)instance, value)));
         }
-        Store(key, new(title, factory, map));
+        Store(key, new(title, factory, map, typeof(IGizmoDrawer).IsAssignableFrom(typeof(T))));
     }
 
     private void Store(string key, Entry entry)
@@ -81,7 +81,7 @@ public sealed class BehaviourRegistry
                 fields.Add(p.Name, new(meta?.Title ?? p.Name, meta?.Unit ?? "", (float)p.GetValue(prototype)!,
                     (component, value) => p.SetValue(component, value)));
             }
-            Store(type.Name, new(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name, CreateInstance, fields));
+            Store(type.Name, new(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name, CreateInstance, fields, prototype is IGizmoDrawer));
         }
     }
 }
@@ -93,7 +93,7 @@ public interface ILiveEditSession : IPlaySession
     void ApplyEdit(Document previous, Document next);
 }
 
-public static class Playback
+public static partial class Playback
 {
     // Do not retain collectible project assemblies after the owning project is released.
     private static readonly ConditionalWeakTable<IGameModule, Lazy<BehaviourRegistry>> Cache = new();
@@ -224,6 +224,7 @@ public static class Playback
         : IPlaySession
     {
         internal IPlaySession Inner { get; } = inner;
+        internal Behaviour? GizmoInstance(Guid id, string name) => instances.GetValueOrDefault((id, name));
         internal Document Visuals { get; } = visuals;
         public string Hint => Inner.Hint;
         public string Hud => Inner.Hud;

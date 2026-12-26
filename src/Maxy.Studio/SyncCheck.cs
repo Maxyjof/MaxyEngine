@@ -15,6 +15,7 @@ sealed partial class Studio
         await Task.Delay(350);
         keys.Clear();
         Pause();
+        await VerifyBodyInspector(screenshot);
         await Task.Delay(200);
         screenshot("synced");
         void Check()
@@ -31,6 +32,7 @@ sealed partial class Studio
         if (view.LastRevision <= first) throw new Exception("Single step did not update both views");
         Pause();
         await VerifyDualGameTools(screenshot);
+        await VerifyProfiler(screenshot);
         Pause();
         await Task.Delay(180);
         Check();

@@ -14,10 +14,18 @@ sealed partial class Studio
     {
         var camera = (view.VerticalFov, view.NearClip, view.FarClip, view.FlySpeed, view.LookSensitivity, view.Target);
         var snap = (view.MoveSnap, view.RotateSnap, view.ScaleSnap, view.SnapEnabled, linkSnap);
+        var grid = (view.GridUnit, view.AutoGrid, view.Distance);
+        var modes = (view.VertexSnap, view.SurfaceSnap, view.ShowColliders, view.ShowFrustum, view.ShowCustomGizmos);
         var helpers = (view.Gizmos, view.ShowCompass, view.ShowOutline, view.ShowCenters, view.GridVisible);
         T Find<T>(string tag) where T : Control =>
             scenePopup.GetVisualDescendants().OfType<T>().Single(x => Equals(x.Tag, tag));
         static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void ToggleField(string key, bool value)
+        {
+            var field = Find<CheckBox>(key);
+            field.IsChecked = value;
+            Click(field);
+        }
         void Set(string key, string text)
         {
             var input = Find<TextBox>(key);
@@ -55,6 +63,23 @@ sealed partial class Studio
             await Task.Delay(120);
             screenshot("scene-camera");
 
+            await Open(SceneSheet.Grid);
+            Set("固定间距", "0.5");
+            await Task.Delay(150);
+            if (view.AutoGrid || !view.GridVisible || view.GridSpacing != .5f) throw new Exception("Fixed grid failed");
+            long draws = view.RenderedFrames;
+            Set("固定间距", "1");
+            await Task.Delay(160);
+            if (draws == view.RenderedFrames) throw new Exception("Grid spacing did not invalidate viewport");
+            ToggleField("自动密度", true);
+            float near = view.GridSpacing;
+            view.Distance *= 10;
+            if (view.GridSpacing <= near) throw new Exception("Grid density did not adapt to zoom");
+            view.Distance = grid.Distance;
+            view.InvalidateVisual();
+            await Task.Delay(150);
+            screenshot("grid-density");
+
             await Open(SceneSheet.Snap);
             Click(snapButton);
             Set("移动.X", ".5");
@@ -68,8 +93,19 @@ sealed partial class Studio
                 throw new Exception("Snap independent axes failed");
             await Task.Delay(120);
             screenshot("scene-snap");
+            ToggleField("顶点吸附", true);
+            if (!view.VertexSnap || view.SurfaceSnap) throw new Exception("Vertex toggle failed");
+            ToggleField("表面吸附", true);
+            if (view.VertexSnap || !view.SurfaceSnap) throw new Exception("Surface toggle failed");
+            ToggleField("表面吸附", false);
 
             await Open(SceneSheet.Gizmos);
+            ToggleField("碰撞体", true);
+            ToggleField("相机视锥", true);
+            ToggleField("自定义 Gizmos", false);
+            if (!view.ShowColliders || !view.ShowFrustum || view.ShowCustomGizmos) throw new Exception("Debug switches failed");
+            ToggleField("相机视锥", false);
+            ToggleField("自定义 Gizmos", true);
             var centers = Find<CheckBox>("对象中心");
             centers.IsChecked = true;
             Click(centers);
@@ -83,6 +119,9 @@ sealed partial class Studio
             (view.VerticalFov, view.NearClip, view.FarClip, view.FlySpeed, view.LookSensitivity, view.Target) = camera;
             (view.MoveSnap, view.RotateSnap, view.ScaleSnap, view.SnapEnabled, linkSnap) = snap;
             (view.Gizmos, view.ShowCompass, view.ShowOutline, view.ShowCenters, view.GridVisible) = helpers;
+            (view.GridUnit, view.AutoGrid, view.Distance) = grid;
+            (view.VertexSnap, view.SurfaceSnap, view.ShowColliders, view.ShowFrustum, view.ShowCustomGizmos) = modes;
+            SetSceneGrid(view.GridVisible);
             SyncSceneToggles();
             view.InvalidateVisual();
         }

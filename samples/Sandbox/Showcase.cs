@@ -21,8 +21,19 @@ public sealed class Bob : Behaviour
 }
 
 [InspectorLabel("自转")]
-public sealed class Spin : Behaviour
+public sealed class Spin : Behaviour, IGizmoDrawer
 {
+    public void DrawGizmos(Gizmos g)
+    {
+        if (!g.IsSelected) return;
+        var center = new Vector3(0, .7f, 0);
+        g.Color = 0x55E9FF;
+        g.Circle(center, Vector3.UnitY, .94f);
+        var tip = center + Vector3.UnitX * .94f;
+        var back = Vector3.UnitZ * MathF.Sign(Speed) * .17f;
+        g.Line(tip, tip + back + Vector3.UnitX * .09f);
+        g.Line(tip, tip + back - Vector3.UnitX * .09f);
+    }
     [InspectorLabel("转速", "°/s")]
     public float Speed { get; set; } = 45f;
     public override void Update(float deltaSeconds)

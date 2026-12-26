@@ -22,9 +22,12 @@ public sealed unsafe partial class Renderer : IDisposable
     private CommandPool pool;
     private CommandBuffer cmd;
     private Fence fence;
+    private QueryPool timestamps;
+    private ulong timestampMask;
+    private double tickMilliseconds;
     private PhysicalDeviceMemoryProperties heaps;
     private PipelineLayout layout;
-    private Pipeline worldPipeline, lightPipeline;
+    private Pipeline worldPipeline, lightPipeline, gridPipeline;
     private DescriptorSetLayout setLayout;
     private DescriptorPool descriptors;
     private DescriptorSet set;
@@ -34,6 +37,14 @@ public sealed unsafe partial class Renderer : IDisposable
     private int width, height;
     private bool disposed;
     public string Adapter { get; private set; } = "";
+    /// <summary>Last GPU render interval, including shadow and optional grid, excluding readback. Null if unavailable.</summary>
+    public double? GpuMilliseconds { get; private set; }
+    /// <summary>Distance between minor lines in world units. Major lines repeat every ten cells.</summary>
+    public float GridSpacing
+    {
+        get;
+        set => field = float.IsFinite(value) ? Math.Clamp(value, .001f, 1000f) : 1f;
+    } = 1;
     private static readonly Matrix4x4 Light =
         Matrix4x4.CreateLookAt(new(-12, 20, -7.6f), default, Vector3.UnitY)
         * Matrix4x4.CreateOrthographic(24, 24, .1f, 60);
@@ -97,6 +108,9 @@ public sealed unsafe partial class Renderer : IDisposable
                     gpu = candidate;
                     Adapter = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
                     family = (uint)i;
+                    var bits = families[i].TimestampValidBits;
+                    timestampMask = bits is > 0 and <= 64 ? ulong.MaxValue >> (64 - (int)bits) : 0;
+                    tickMilliseconds = properties.Limits.TimestampPeriod / 1_000_000d;
                 }
             }
             if (best < 0) throw new NotSupportedException("Maxy needs Vulkan 1.3 with dynamic rendering and sampled D32 depth.");
@@ -114,6 +128,11 @@ public sealed unsafe partial class Renderer : IDisposable
             Check(vk.AllocateCommandBuffers(device, in ac, out cmd));
             FenceCreateInfo fc = new() { SType = StructureType.FenceCreateInfo };
             Check(vk.CreateFence(device, in fc, null, out fence));
+            if (timestampMask != 0 && tickMilliseconds > 0 && double.IsFinite(tickMilliseconds))
+            {
+                QueryPoolCreateInfo qc = new() { SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2 };
+                if (vk.CreateQueryPool(device, in qc, null, out var queries) == Result.Success) timestamps = queries;
+            }
             uniforms = NewBuffer(144, BufferUsageFlags.UniformBufferBit);
             lightMap = NewTexture(ShadowSize, ShadowSize, true, true);
             SetupBindings();
@@ -214,6 +233,8 @@ public sealed unsafe partial class Renderer : IDisposable
             vk.DeviceWaitIdle(device);
             vk.DestroyCommandPool(device, pool, null);
             vk.DestroyFence(device, fence, null);
+            vk.DestroyQueryPool(device, timestamps, null);
+            vk.DestroyPipeline(device, gridPipeline, null);
             vk.DestroyPipeline(device, worldPipeline, null);
             vk.DestroyPipeline(device, lightPipeline, null);
             vk.DestroyPipelineLayout(device, layout, null);
@@ -245,7 +266,7 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdPipelineBarrier(cmd, src, dst, 0, 0, null, 0, null, 1, &barrier);
     }
 
-    private void Pass(bool shadow, uint count, bool preview, bool transparent = false)
+    private void Pass(bool shadow, uint count, bool preview, bool transparent = false, bool grid = false)
     {
         var w = shadow ? ShadowSize : width;
         var h = shadow ? ShadowSize : height;
@@ -283,6 +304,11 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdSetScissor(cmd, 0, 1, in region);
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : worldPipeline);
         if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
+        if (grid)
+        {
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, gridPipeline);
+            vk.CmdDraw(cmd, 6, 16 * 16, 0, 0);
+        }
         vk.CmdEndRendering(cmd);
     }
 
@@ -314,11 +340,20 @@ public sealed unsafe partial class Renderer : IDisposable
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
         matrices[1] = Light;
-        *(Vector4*)(matrices + 2) = new(0, Math.Abs(distance), grid ? 1 : 0, 0);
+        if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
+        Vector3 origin = default;
+        if (grid && Matrix4x4.Invert(camera, out var inv) && inv.M44 != 0)
+            origin = inv.Translation / inv.M44;
+        *(Vector4*)(matrices + 2) = new(origin.X, Math.Abs(distance), GridSpacing, origin.Z);
 
         Check(vk.ResetCommandPool(device, pool, 0));
         CommandBufferBeginInfo start = new() { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
         Check(vk.BeginCommandBuffer(cmd, in start));
+        if (timestamps.Handle != 0)
+        {
+            vk.CmdResetQueryPool(cmd, timestamps, 0, 2);
+            vk.CmdWriteTimestamp(cmd, PipelineStageFlags.TopOfPipeBit, timestamps, 0);
+        }
         ulong offset = 0;
         if (bytes != 0) vk.CmdBindVertexBuffers(cmd, 0, 1, in vertices.Handle, in offset);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, layout, 0, 1, in set, 0, null);
@@ -333,7 +368,9 @@ public sealed unsafe partial class Renderer : IDisposable
         Pass(true, (uint)mesh.Length, false);
         Barrier(lightMap, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal,
             zStages, PipelineStageFlags.FragmentShaderBit, AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);
-        Pass(false, (uint)mesh.Length, distance < 0, transparent);
+        Pass(false, (uint)mesh.Length, distance < 0, transparent, grid);
+        if (timestamps.Handle != 0)
+            vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, timestamps, 1);
         Barrier(color, ImageLayout.ColorAttachmentOptimal, ImageLayout.TransferSrcOptimal,
             PipelineStageFlags.ColorAttachmentOutputBit, PipelineStageFlags.TransferBit,
             AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
@@ -347,6 +384,14 @@ public sealed unsafe partial class Renderer : IDisposable
         Check(vk.ResetFences(device, 1, in fence));
         Check(vk.QueueSubmit(queue, 1, in submit, fence));
         Check(vk.WaitForFences(device, 1, in fence, true, ulong.MaxValue));
+        // The existing readback fence also guarantees query completion. Do not insert an extra wait.
+        GpuMilliseconds = null;
+        if (timestamps.Handle != 0)
+        {
+            ulong* ticks = stackalloc ulong[2];
+            if (vk.GetQueryPoolResults(device, timestamps, 0, 2, 2 * sizeof(ulong), ticks, sizeof(ulong), QueryResultFlags.Result64Bit) == Result.Success)
+                GpuMilliseconds = (unchecked(ticks[1] - ticks[0]) & timestampMask) * tickMilliseconds;
+        }
         if (pitch == w * 4) System.Buffer.MemoryCopy(output.Address, (void*)dest, output.Size, output.Size);
         else for (int y = 0; y < h; y++) System.Buffer.MemoryCopy((byte*)output.Address + y * w * 4, (byte*)dest + (nint)y * pitch, pitch, w * 4);
     }

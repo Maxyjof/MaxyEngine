@@ -92,7 +92,16 @@ sealed partial class Studio : Window
     Document saved;
     Document? drag;
     bool paused, closing;
-    double last, delay, nextStats;
+    double last, delay, nextStats, previousSample, simulationCpu;
+    int simulationSteps;
+    void Simulate(IPlaySession session, Vector2 input)
+    {
+        long start = Stopwatch.GetTimestamp();
+        session.Step(input);
+        simulationCpu += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        simulationSteps++;
+        view.Time += 1d / 60;
+    }
     readonly Action<string> toolShortcut;
     readonly StackPanel sceneCommands, sceneExtras;
 
@@ -109,6 +118,10 @@ sealed partial class Studio : Window
         view.Move = (nodes, end) =>
         {
             drag ??= view.Scene;
+            if (end && ReferenceEquals(nodes, drag.Items))
+            {
+                view.Scene = drag; drag = null; view.InvalidateVisual(); return;
+            }
             if (!end) { view.Scene = drag with { Items = nodes }; return; }
             view.Scene = drag; drag = null; Edit(view.Scene with { Items = nodes });
         };
@@ -212,7 +225,7 @@ sealed partial class Studio : Window
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.4      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
+        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.5      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
         Put(root, tutorial, 0, 2);
         Content = root; SetupDual(left, middle);
         Select([], false); Tab(false);
@@ -232,7 +245,7 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.4";
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.5";
         fileState.Text = view.Game != null ? "● 试玩中 · 临时修改" : saved == view.Scene ? "已保存" : "● 未保存";
         fileState.Foreground = Ink(view.Game != null ? "93C6FF" : saved == view.Scene ? Gray : "FFC271");
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
@@ -514,13 +527,18 @@ sealed partial class Studio : Window
                 if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
                 while (delay >= 1d / 60 && session.Result == null)
                 {
-                    session.Step(input); view.Time += 1d / 60; delay -= 1d / 60;
+                    Simulate(session, input); delay -= 1d / 60;
                 }
                 view.InvalidateVisual();
             }
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
         UpdateGameView(); last = now;
+        UpdateBodyInspector();
+        if (previousSample > 0) SampleProfiler((now - previousSample) * 1000, simulationCpu, simulationSteps);
+        previousSample = now;
+        simulationCpu = 0;
+        simulationSteps = 0;
         if (now > nextStats)
         {
             stats.Text = $"{view.PixelWidth} × {view.PixelHeight}     {view.TriangleCount:N0} tris     {(view.Cached ? "缓存" : view.FrameMilliseconds.ToString("F2") + " ms")}  ";
@@ -541,8 +559,10 @@ sealed partial class Studio : Window
             if (Program.Args.Contains("--inspect"))
             {
                 view.VerifyNavigation();
+                view.VerifyMeshSnap(name => { UpdateGameView(); Shot(name); });
                 view.VerifyOutline();
                 await VerifySceneToolbar(Shot);
+                await VerifyGizmos(Shot);
                 await VerifyPreferences(dir);
                 await VerifySettings(dir);
                 await VerifyInspector(Shot);

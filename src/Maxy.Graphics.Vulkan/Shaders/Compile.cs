@@ -7,7 +7,7 @@ unsafe {
     using var api=Shaderc.GetApi();
     var compiler=api.CompilerInitialize();
     try {
-        foreach(var file in new[]{"world.frag","world.vert","shadow.vert"}) {
+        foreach(var file in new[]{"world.frag","world.vert","shadow.vert","grid.vert","grid.frag"}) {
             var source=File.ReadAllText(file);
             var kind=file.EndsWith(".vert")?ShaderKind.VertexShader:ShaderKind.FragmentShader;
             var result=api.CompileIntoSpv(compiler,source,(nuint)Encoding.UTF8.GetByteCount(source),kind,file,"main",null);

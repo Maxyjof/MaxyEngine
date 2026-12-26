@@ -24,7 +24,7 @@ sealed partial class Studio
 {
     const string CameraGlyph = "M1 6 H5 L7 3 H13 L15 6 H19 V17 H1 Z M6 11 A4 4 0 1 1 14 11 A4 4 0 1 1 6 11";
     const string MagnetGlyph = "M2 2 H7 V11 A3 3 0 0 0 13 11 V2 H18 V11 A8 8 0 0 1 2 11 Z M2 6 H7 M13 6 H18";
-    enum SceneSheet { Camera, Snap, Gizmos }
+    enum SceneSheet { Camera, Grid, Snap, Gizmos }
     readonly Dictionary<SceneSheet, Button> sheetButtons = [];
     readonly Border scenePopup = new()
     {
@@ -62,12 +62,13 @@ sealed partial class Studio
             panel.Children.Add(more);
         }
 
+        More(left, SceneSheet.Grid, "参考网格 · 自动密度与固定间距");
         snapButton = Add(left, MagnetGlyph, "吸附", "", () =>
         {
             view.SnapEnabled = !view.SnapEnabled;
             SyncSceneToggles();
         });
-        More(left, SceneSheet.Snap, "吸附步长 · 移动、旋转、缩放");
+        More(left, SceneSheet.Snap, "吸附 · 步长、顶点、表面");
         left.Children.Add(focus);
         left.Children.Add(home);
         responsive.Add((gridButton, GridPath, "网格", false));
@@ -86,7 +87,7 @@ sealed partial class Studio
 
         void Resize()
         {
-            bool compact = view.Bounds.Width < 538;
+            bool compact = view.Bounds.Width < 568;
             foreach (var (b, glyph, text, arrow) in responsive)
             {
                 b.Padding = new Thickness(compact ? 6 : 8, 1);
@@ -94,8 +95,8 @@ sealed partial class Studio
                 if (arrow) content.Children.Add(VectorIcon("M0 0L4 4L8 0", "DBDCDF", 8));
                 b.Content = content;
             }
-            home.IsVisible = view.Bounds.Width >= 336;
-            focus.IsVisible = view.Bounds.Width >= 300;
+            home.IsVisible = view.Bounds.Width >= 365;
+            focus.IsVisible = view.Bounds.Width >= 330;
         }
         view.SizeChanged += (_, _) => { Resize(); CloseScenePopup(); };
         Resize();
@@ -143,11 +144,12 @@ sealed partial class Studio
         if (at is not Point corner) return;
         openSheet = sheet;
         anchor.Background = Ink(Blue);
-        var x = sheet == SceneSheet.Snap ? corner.X - 80 : corner.X - scenePopup.Width;
+        var x = sheet is SceneSheet.Snap or SceneSheet.Grid ? corner.X - 80 : corner.X - scenePopup.Width;
         var y = Math.Min(corner.Y + 4, root.Bounds.Height - 335);
         scenePopup.Margin = new(Math.Clamp(x, 6, Math.Max(6, root.Bounds.Width - scenePopup.Width - 6)), Math.Max(4, y), 0, 0);
         Grid.SetRowSpan(scenePopup, root.RowDefinitions.Count);
-        scenePopup.Child = SceneSheetBody(sheet);
+        scenePopup.MaxHeight = Math.Max(100, root.Bounds.Height - scenePopup.Margin.Top - 6);
+        scenePopup.Child = new ScrollViewer { Content = SceneSheetBody(sheet) };
         root.Children.Add(scenePopup);
     }
 
@@ -158,7 +160,8 @@ sealed partial class Studio
         var (icon, name) = sheet switch
         {
             SceneSheet.Camera => (CameraGlyph, "场景相机"),
-            SceneSheet.Snap => (MagnetGlyph, "增量吸附"),
+            SceneSheet.Grid => (GridPath, "参考网格"),
+            SceneSheet.Snap => (MagnetGlyph, "吸附设置"),
             _ => (AxesIcon, "Gizmos  ·  辅助显示")
         };
         var close = Command("M2 2L14 14 M14 2L2 14", "", "关闭   Esc", CloseScenePopup);
@@ -302,14 +305,45 @@ sealed partial class Studio
                     view.InvertLookY = preferences.InvertLookY;
                 };
                 break;
+            case SceneSheet.Grid:
+                Switch("地面网格", "显示 XZ 平面参考线", () => view.GridVisible, SetSceneGrid);
+                Switch("自动密度", "根据视距和视野调整间距", () => view.AutoGrid, v =>
+                {
+                    if (!v) view.GridUnit = view.GridSpacing;
+                    view.AutoGrid = v;
+                });
+                Scalar("固定间距", "m", () => view.GridUnit, v =>
+                {
+                    view.AutoGrid = false;
+                    view.GridUnit = v;
+                    SetSceneGrid(true);
+                }, .001f, 1000, .01f);
+                var spacing = Label("", Mint, 12, true);
+                updates.Add(() => spacing.Text = $"每格 {view.GridSpacing:0.###} m   ·   主线 {view.GridSpacing * 10:0.###} m");
+                body.Children.Add(Columns("112,*", Label("当前间距", White, 12), spacing));
+                var match = Btn("将当前间距用作 XYZ 移动步长", () =>
+                {
+                    view.MoveSnap = new(view.GridSpacing);
+                    view.SnapEnabled = linkSnap = true;
+                    Update();
+                    Log($"移动吸附已开启   ·   XYZ 每步 {view.GridSpacing:0.###} m");
+                });
+                match.HorizontalAlignment = HorizontalAlignment.Stretch;
+                body.Children.Add(match);
+                note = "改变显示密度不会自动改变吸附步长";
+                reset = () => { view.AutoGrid = true; view.GridUnit = 1; SetSceneGrid(preferences.ShowGrid); };
+                break;
             case SceneSheet.Snap:
                 Switch("手柄吸附", "按步长移动、旋转和缩放", () => view.SnapEnabled, v => view.SnapEnabled = v);
                 Heading("每步增量");
                 Triple("移动", () => view.MoveSnap, v => view.MoveSnap = v, true);
                 Scalar("旋转", "°", () => view.RotateSnap, v => view.RotateSnap = v, .1f, 180, .5f);
                 Scalar("缩放", "×", () => view.ScaleSnap, v => view.ScaleSnap = v, .001f, 10, .01f);
-                note = "Ctrl 暂时反转吸附 · 移动单位为米";
-                reset = () => { view.MoveSnap = Vector3.One; view.RotateSnap = 15; view.ScaleSnap = .1f; view.SnapEnabled = false; };
+                Heading("几何吸附   ·   移动工具 W");
+                Switch("顶点吸附", "按住 V 拖动顶点", () => view.VertexSnap, v => view.VertexSnap = v);
+                Switch("表面吸附", "Ctrl + Shift 拖到表面", () => view.SurfaceSnap, v => view.SurfaceSnap = v);
+                note = "勾选可常开 · Ctrl 反转增量吸附";
+                reset = () => { view.MoveSnap = Vector3.One; view.RotateSnap = 15; view.ScaleSnap = .1f; view.SnapEnabled = view.VertexSnap = view.SurfaceSnap = false; linkSnap = true; };
                 break;
             default:
                 Switch("变换手柄", "显示移动、旋转和缩放手柄", () => view.Gizmos, v => view.Gizmos = v);
@@ -317,11 +351,16 @@ sealed partial class Studio
                 Switch("对象中心", "标记选中对象中心点", () => view.ShowCenters, v => view.ShowCenters = v);
                 Switch("方向罗盘", "显示右上角场景坐标轴", () => view.ShowCompass, v => view.ShowCompass = v);
                 Switch("地面网格", "显示参考网格", () => view.GridVisible, v => SetSceneGrid(v));
+                Heading("调试绘制");
+                Switch("碰撞体", "显示碰撞形状", () => view.ShowColliders, v => view.ShowColliders = v);
+                Switch("相机视锥", "显示游戏相机拍摄范围", () => view.ShowFrustum, v => view.ShowFrustum = v);
+                Switch("自定义 Gizmos", "显示项目的 C# 辅助图形", () => view.ShowCustomGizmos, v => view.ShowCustomGizmos = v);
                 note = "辅助标记仅在场景视图中显示";
                 reset = () =>
                 {
                     view.ShowCompass = view.ShowOutline = view.Gizmos = true;
-                    view.ShowCenters = false;
+                    view.ShowCenters = view.ShowColliders = view.ShowFrustum = false;
+                    view.ShowCustomGizmos = true;
                     SetSceneGrid(preferences.ShowGrid);
                 };
                 break;

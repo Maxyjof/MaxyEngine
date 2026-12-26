@@ -187,6 +187,7 @@ sealed partial class Studio
         var statsToggle = Small(right, "统计", "显示或隐藏此视图的性能统计", () => { showPerformance = !showPerformance; SyncGameControls(true); });
 
         var heading = Label("游戏视图统计", White, 12, true);
+        var profilerButton = Small(right, "分析", "打开性能分析器，查看历史采样与 GPU 时间", ShowProfiler);
         var rate = Label("", "A4D9FB", 12, true);
         rate.HorizontalAlignment = HorizontalAlignment.Right;
         var lines = Label("", "E0E2E6", 12);
@@ -205,12 +206,13 @@ sealed partial class Studio
         strip.SizeChanged += (_, e) =>
         {
             double w = e.NewSize.Width;
-            label.IsVisible = w >= 440;
-            resolution.IsVisible = w >= 485;
-            track.IsVisible = w >= 620;
-            track.Width = Math.Clamp(w - 525, 80, 148);
+            label.IsVisible = w >= 480;
+            resolution.IsVisible = w >= 525;
+            track.IsVisible = w >= 660;
+            profilerButton.IsVisible = w >= 360;
+            track.Width = Math.Clamp(w - 570, 80, 148);
             scale.Width = 2 * track.Width;
-            fit.IsVisible = w >= 380;
+            fit.IsVisible = w >= 420;
             hudToggle.IsVisible = w >= 285;
             zoom.IsVisible = w >= 242;
         };
@@ -251,7 +253,8 @@ sealed partial class Studio
             var details = new List<string>
             {
                 $"渲染目标     {size.Width} × {size.Height} px",
-                $"渲染耗时     {camera.FrameMilliseconds:F2} ms",
+                $"视图总耗时  {camera.FrameMilliseconds:F2} ms",
+                $"GPU 绘制    {(camera.GpuMilliseconds is double gpu ? $"{gpu:F2} ms" : "不可用")}",
                 $"三角形         {camera.TriangleCount:N0}",
                 $"顶点数         {camera.TriangleCount * 3:N0}",
                 $"场景对象     {camera.Scene.Items.Length:N0}",

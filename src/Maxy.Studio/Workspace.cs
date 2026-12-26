@@ -20,7 +20,7 @@ sealed partial class Studio
     {
         if (view.Game == null) { stepRequested = true; Toggle(); if (!compiling) stepRequested = false; return; }
         if (!paused) Pause();
-        if (view.Game.Result == null) { view.Game.Step(default); view.Time += 1d / 60; view.InvalidateVisual(); second?.InvalidateVisual(); }
+        if (view.Game.Result == null) { Simulate(view.Game, default); view.InvalidateVisual(); second?.InvalidateVisual(); }
     }
     void LayoutPopup()
     {
@@ -62,7 +62,7 @@ sealed partial class Studio
             nodes[i] = n with { Components = new(n.Components) { [pair.Key] = new(pair.Value) } };
             Edit(view.Scene with { Items = nodes });
         }))).ToArray());
-        Group("窗口", ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset));
+        Group("窗口", ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
         Group("帮助", ("快速入门      F1", () => Guide(true)));
         return menu;
     }
@@ -138,6 +138,7 @@ sealed partial class Studio
     void UpdateGameView()
     {
         SyncGameControls();
+        view.GamePreviewAspect = second?.PreviewAspect ?? 0;
         if (second == null) return;
         if (second.Scene != view.Scene || second.Game != view.Game || second.Time != view.Time)
         {
