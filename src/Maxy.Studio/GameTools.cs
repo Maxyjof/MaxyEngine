@@ -87,7 +87,7 @@ sealed partial class Studio
             CanResize = false, Background = Ink(PanelColor), FontFamily = FontFamily, Icon = Icon
         };
         var body = new StackPanel { Margin = new(18, 12), Spacing = 8 };
-        TextBox Pixels(string name, int value, int maximum)
+        DraftNumber Pixels(string name, int value, int maximum)
         {
             var label = Label(name, Gray, 12);
             var input = new TextBox
@@ -95,9 +95,12 @@ sealed partial class Studio
                 Text = value.ToString(), MinHeight = 0, Height = 26, FontSize = 12,
                 Padding = new(6, 2), Background = Ink(Inset), CornerRadius = new(2)
             };
+            var draft = new DraftNumber(input);
+            draft.Reset(value);
+            ToolTip.SetTip(input, NumericExpression.Hint);
             BindNumberDrag(label, input, 1, 64, maximum);
             body.Children.Add(Columns("91,*,30", label, input, Label("  px", Gray, 12)));
-            return input;
+            return draft;
         }
         body.Children.Add(Label("固定渲染像素", White, 13, true));
         var width = Pixels("宽度", Math.Clamp(current.Width, 64, 3840), 3840);
@@ -106,10 +109,10 @@ sealed partial class Studio
         body.Children.Add(note);
         void Apply()
         {
-            if (!int.TryParse(width.Text, out int x) || !int.TryParse(height.Text, out int y) ||
+            if (!width.TryInt(out int x) || !height.TryInt(out int y) ||
                 x is < 64 or > 3840 || y is < 64 or > 3840 || x * y > 3840 * 2160 || x > 10 * y || y > 10 * x)
             {
-                note.Text = "尺寸无效，单边不超过 3840，长宽比不超过 10。";
+                note.Text = "尺寸须为 64–3840 整数，长宽比 ≤ 10，最多 829 万像素。";
                 note.Foreground = Ink("FFC573");
                 return;
             }

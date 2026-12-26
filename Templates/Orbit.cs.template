@@ -1,6 +1,8 @@
 using Maxy.Runtime;
 using System.Numerics;
 
+public enum OrbitDirection { Forward, Reverse }
+
 // Attach to a root object. Its authored position is the start of the orbit.
 [EditorIcon("Orbit", "M1 10A9 5 0 1 0 19 10A9 5 0 1 0 1 10 M8 10A2 2 0 1 0 12 10A2 2 0 1 0 8 10")]
 [InspectorLabel("轨道运动")]
@@ -12,6 +14,17 @@ public sealed class Orbit : Behaviour, IGizmoDrawer
     public float Speed { get; set; } = 60;
     [InspectorLabel("倾角", "°")]
     public float Tilt { get; set; } = 12;
+
+    [InspectorLabel("轨道名称")]
+    public string RouteName { get; set; } = "主轨道";
+    [InspectorLabel("绘制轨迹")]
+    public bool Trace = true;
+    [InspectorLabel("方向")]
+    public OrbitDirection Direction = OrbitDirection.Forward;
+    [InspectorLabel("轨迹分段")]
+    public int Segments = 64;
+    [InspectorLabel("中心偏移", "m")]
+    public Vector3 OffsetCenter = Vector3.Zero;
 
     private Vector3 origin;
     private float angle;
@@ -27,19 +40,20 @@ public sealed class Orbit : Behaviour, IGizmoDrawer
 
     public override void Update(float deltaSeconds)
     {
-        angle = (angle + Speed * (MathF.PI / 180) * deltaSeconds) % MathF.Tau;
-        Transform.Position = origin + Offset(angle);
+        angle = (angle + (Direction == OrbitDirection.Reverse ? -Speed : Speed) * (MathF.PI / 180) * deltaSeconds) % MathF.Tau;
+        Transform.Position = origin + OffsetCenter + Offset(angle);
     }
 
     public void DrawGizmos(Gizmos g)
     {
-        if (!g.IsSelected) return;
-        var start = g.IsPlaying ? origin : g.LocalToWorld.Translation;
+        if (!g.IsSelected || !Trace) return;
+        int count = Math.Clamp(Segments, 8, 256);
+        var start = (g.IsPlaying ? origin : g.LocalToWorld.Translation) + OffsetCenter;
         g.Color = 0x66D9FA;
         var last = start;
-        for (int i = 1; i <= 64; i++)
+        for (int i = 1; i <= count; i++)
         {
-            var next = start + Offset(MathF.Tau * i / 64);
+            var next = start + Offset(MathF.Tau * i / count);
             g.WorldLine(last, next);
             last = next;
         }

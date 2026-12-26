@@ -30,7 +30,7 @@ sealed partial class Studio
         }
         var undoBody = Find<Button>("Body.Restore");
         var speed = snapshot.Velocity.X > 0 ? "-2" : "2";
-        Set("Body.1.X", speed);
+        Set("Body.1.X", speed + " * 3/3");
         if (!undoBody.IsEnabled || debug.ReadBody(node.Id, count - 1).Velocity.X != float.Parse(speed) ||
             debug.ReadBody(node.Id, 0) != other) throw new Exception("Single-body adjustment failed");
         await Task.Delay(150);

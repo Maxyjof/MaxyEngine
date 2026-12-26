@@ -74,7 +74,7 @@ namespace Maxy.Cli
                 string value = "true";
                 if (key != "save")
                 {
-                    if (++i == args.Length || args[i].StartsWith("--", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(args[i]))
+                    if (++i == args.Length || args[i].StartsWith("--", StringComparison.Ordinal) || (key != "value" && string.IsNullOrWhiteSpace(args[i])))
                         throw new ArgumentException($"缺少 {token} 的值");
                     value = args[i];
                 }
@@ -91,6 +91,7 @@ namespace Maxy.Cli
                 return new { ok = true, command, saved = true, data = new { manifest } };
             }
 
+            using var project = GameProject.Open(path);
             var input = new Dictionary<string, object>();
             foreach (var (key, value) in options)
             {
@@ -101,12 +102,13 @@ namespace Maxy.Cli
                     "x" or "y" => Number(value),
                     "value" when !options.ContainsKey("component") && options["field"].Equals("Name", StringComparison.OrdinalIgnoreCase) => value,
                     "value" when options["field"] == "enabled" => bool.Parse(value),
+                    "value" when options.TryGetValue("component", out var component) &&
+                        Playback.TypedFields(project.Module, component).ContainsKey(options["field"]) => value,
                     "value" => Number(value),
                     _ => value
                 };
             }
 
-            using var project = GameProject.Open(path);
             bool save = options.ContainsKey("save");
             // The editor holds a shared read handle for the duration of a project session.
             using var lease = save ? File.Open(project.Manifest, FileMode.Open, FileAccess.Read, FileShare.None) : null;

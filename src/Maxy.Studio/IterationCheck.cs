@@ -20,6 +20,7 @@ sealed partial class Studio
             }
         }
         await Wait(() => !compiling && !scriptsPending);
+        await extensionTask;
         int target = Array.FindIndex(view.Scene.Items, node => node.Components.Count > 0);
         if (target < 0 || compiler == null) throw new Exception("Expected a scripted scene");
         dock.SetDual(false);
@@ -37,6 +38,7 @@ sealed partial class Studio
         view.ShowCustomGizmos = true;
         await Task.Delay(350);
         shot("scripted-edit");
+        if (Program.Args.Contains("--verify-extensions")) await VerifyExtensions(shot);
         dock.SetDual(true);
         Toggle();
         await Wait(() => view.Game != null && view.Time > 1);
@@ -168,6 +170,9 @@ sealed partial class Studio
             Restore(undo, redo);
             if (view.Scene.Items.Length != 0) throw new Exception("Undo failed");
             File.AppendAllText(report, "PASS invalid edit, repair, deferred reload, undo\n");
+            await VerifyExtensionReload(dir, Until);
+            await VerifyTypedInspector(dir, Until);
+            File.AppendAllText(report, "PASS typed inspector, copy, reset, paste, multi-edit, undo and live script setter\n");
             Environment.Exit(0);
         }
         catch (Exception ex) { File.AppendAllText(report, ex.ToString()); Environment.Exit(2); }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Automation;
@@ -223,8 +222,8 @@ sealed partial class Studio
                 BorderBrush = Ink("212124"), Background = Ink("252629"), CornerRadius = new(2)
             };
             AutomationProperties.SetName(box, key);
-            ToolTip.SetTip(box, $"{key}    {min} – {max}");
-            void RefreshValue() => box.Text = read().ToString("0.#####", CultureInfo.InvariantCulture);
+            ToolTip.SetTip(box, $"{key}    {min} – {max}\n{NumericExpression.Hint}");
+            void RefreshValue() => box.Text = FormatNumber(read());
             updates.Add(RefreshValue);
             void Set(float value)
             {
@@ -237,8 +236,14 @@ sealed partial class Studio
             void Commit()
             {
                 var text = box.Text?.Trim() ?? "";
-                if (text == read().ToString("0.#####", CultureInfo.InvariantCulture)) return;
-                Set(float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : float.NaN);
+                if (text == FormatNumber(read())) return;
+                if (NumericExpression.TryFloat(text, read(), out var value)) Set(value);
+                else
+                {
+                    feedback.Text = NumericExpression.Error;
+                    feedback.IsVisible = true;
+                    RefreshValue();
+                }
             }
             box.LostFocus += (_, _) => Commit();
             box.KeyDown += (_, e) =>

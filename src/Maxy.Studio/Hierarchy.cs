@@ -113,6 +113,7 @@ sealed partial class Studio
             ObjectMenu(false).Open(scroll);
         };
         Put(panel, scroll, 0, 1);
+        InstallRowDrag(panel, scroll);
         return panel;
     }
 
@@ -225,9 +226,10 @@ sealed partial class Studio
                 }
                 entry.Margin = new Thickness(0, 0, 8, 0);
                 entry.Background = Brushes.Transparent;
-                ToolTip.SetTip(entry, $"{node.Name}  ·  {p.Title}    双击聚焦");
+                ToolTip.SetTip(entry, $"{node.Name}  ·  {p.Title}    双击聚焦 · 拖到对象上设置父级，拖至行间排序");
                 var cell = Box(Columns("Auto,*", prefix, entry), selected ? "2D5E8B" : PanelColor, 0);
                 cell.Height = 21;
+                cell.Tag = node.Id;
                 Avalonia.Automation.AutomationProperties.SetName(cell, $"{node.Name} · {p.Title}");
                 if (!selected)
                 {
@@ -241,24 +243,7 @@ sealed partial class Studio
                     selectionAnchor = node.Id;
                     HierarchyMenu(tree, true);
                 };
-                cell.PointerPressed += (_, e) =>
-                {
-                    if (e.Handled || !e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) return;
-                    int start = selectionAnchor.HasValue ? visibleNodes.FindIndex(i => nodes[i].Id == selectionAnchor.Value) : -1;
-                    if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && start >= 0)
-                    {
-                        int end = visibleNodes.IndexOf(index);
-                        Select(visibleNodes.GetRange(Math.Min(start, end), Math.Abs(start - end) + 1).ToArray(), false);
-                    }
-                    else
-                    {
-                        selectionAnchor = node.Id;
-                        Select([index], e.KeyModifiers.HasFlag(KeyModifiers.Control));
-                    }
-                    if (e.ClickCount == 2) view.FrameSelection();
-                    view.Focus();
-                    e.Handled = true;
-                };
+                cell.PointerPressed += (_, e) => BeginRowPress(index, e);
                 tree.Children.Add(cell);
                 if (hasChildren && !folded) Branch(node.Id, depth + 1);
             }

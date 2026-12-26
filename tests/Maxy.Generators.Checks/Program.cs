@@ -9,7 +9,7 @@ var actual = Playback.Catalog(generated);
 var expected = Playback.Catalog(reflected);
 if (Playback.Icon(generated, "Spin")?.Key != "Rotate" || Playback.Icon(generated, "Pulse")?.Path.Length is not > 0)
     throw new Exception("Missing generated icons");
-if (actual.Count != expected.Count || actual.Count != 5 ||
+if (actual.Count != expected.Count || actual.Count != 6 ||
     Playback.Title(generated, "Spin") != "自转" || Playback.Unit(generated, "Spin", "Speed") != "°/s" ||
     actual["Bob"]["Amplitude"] != .25f || actual["Pulse"]["Amplitude"] != .15f ||
     actual["Probe"].Count != 2 || actual["Probe"]["event"] != 8 || actual["Empty"].Count != 0)
@@ -25,6 +25,14 @@ foreach (var (script, fields) in expected)
             Playback.Unit(generated, script, key) != Playback.Unit(reflected, script, key))
             throw new Exception($"Inspector mismatch for {script}.{key}");
 }
+
+var path = Path.Combine(Path.GetTempPath(), $"typed-{Guid.NewGuid():N}.scene");
+try
+{
+    TypedChecks.Verify(generated, "Point", path);
+    TypedChecks.Verify(reflected, "Point", path);
+}
+finally { File.Delete(path); }
 
 var point = new Node("Target", "Point") { Components = new() { ["Probe"] = new() { ["Rate"] = 6f } } };
 using var session = Playback.Start(generated, new Document([point]));

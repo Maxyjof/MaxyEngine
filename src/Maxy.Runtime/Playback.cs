@@ -5,7 +5,7 @@ using Maxy.Rendering;
 
 namespace Maxy.Runtime;
 
-/// <summary>Project behaviours use local transforms. Public read/write float properties appear in the inspector.</summary>
+/// <summary>Project behaviours use local transforms. Public mutable fields and read/write properties of supported types appear in the inspector.</summary>
 public abstract class Behaviour : Component { }
 
 /// <summary>Built-in icon key or a project key with an optional vector path in a 20×20 box.</summary>
@@ -18,7 +18,7 @@ public sealed class EditorIconAttribute(string key, string path = "") : Attribut
 
 public readonly record struct ComponentIcon(string Key, string Path);
 
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property | AttributeTargets.Field)]
 public sealed class InspectorLabelAttribute(string title, string unit = "") : Attribute
 {
     public string Title { get; } = title;
@@ -34,10 +34,18 @@ public interface IBehaviourProvider
 public sealed record BehaviourField<T>(string Name, string Title, string Unit, float Default, Action<T, float> Set)
     where T : Behaviour;
 
-public sealed class BehaviourRegistry
+public sealed partial class BehaviourRegistry
 {
     internal sealed record Field(string Title, string Unit, float Default, Action<Behaviour, float> Set);
-    internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields, bool DrawsGizmos);
+    internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields, bool DrawsGizmos)
+    {
+        internal readonly Dictionary<string, TypedBinding> Typed = new(StringComparer.Ordinal);
+        internal void ApplyTyped(Behaviour target, Node node, string component)
+        {
+            foreach (var binding in Typed.Values)
+                binding.Set(target, node.TypedValue(component, binding.Info));
+        }
+    }
     internal readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, ComponentIcon> Icons = new(StringComparer.Ordinal);
     public void SetIcon(string component, string key, string path = "")
@@ -92,16 +100,38 @@ public sealed class BehaviourRegistry
                 type.GetConstructor(Type.EmptyTypes) == null) continue;
             Behaviour CreateInstance() => (Behaviour)Activator.CreateInstance(type)!;
             var prototype = CreateInstance();
-            var fields = new Dictionary<string, Field>(StringComparer.Ordinal);
-            foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            var entry = new Entry(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name,
+                CreateInstance, new(StringComparer.Ordinal), prototype is IGizmoDrawer);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var owner = type; owner != typeof(Behaviour) && owner != null; owner = owner.BaseType)
+            foreach (var member in owner.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             {
-                if (p.PropertyType != typeof(float) || p.GetMethod?.IsPublic != true ||
-                    p.SetMethod?.IsPublic != true || p.GetIndexParameters().Length != 0) continue;
-                var meta = p.GetCustomAttribute<InspectorLabelAttribute>();
-                fields.Add(p.Name, new(meta?.Title ?? p.Name, meta?.Unit ?? "", (float)p.GetValue(prototype)!,
-                    (component, value) => p.SetValue(component, value)));
+                Type valueType;
+                Action<Behaviour, object?> set;
+                Func<object?> read;
+                switch (member)
+                {
+                    case PropertyInfo p when p.GetMethod?.IsPublic == true && p.SetMethod?.IsPublic == true &&
+                        p.GetIndexParameters().Length == 0 && !p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)):
+                        valueType = p.PropertyType;
+                        set = p.SetValue;
+                        read = () => p.GetValue(prototype);
+                        break;
+                    case FieldInfo f when !f.IsInitOnly && !f.IsDefined(typeof(NonSerializedAttribute)):
+                        valueType = f.FieldType;
+                        set = f.SetValue;
+                        read = () => f.GetValue(prototype);
+                        break;
+                    default: continue;
+                }
+                if (valueType != typeof(float) && !TypedField.Supported(valueType) || !seen.Add(member.Name)) continue;
+                var meta = member.GetCustomAttribute<InspectorLabelAttribute>();
+                string title = meta?.Title ?? member.Name, unit = meta?.Unit ?? "";
+                if (valueType == typeof(float))
+                    entry.Fields.Add(member.Name, new(title, unit, (float)read()!, (c, v) => set(c, v)));
+                else Bind(entry, member.Name, title, unit, valueType, read(), set);
             }
-            Store(type.Name, new(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name, CreateInstance, fields, prototype is IGizmoDrawer));
+            Store(type.Name, entry);
             if (type.GetCustomAttribute<EditorIconAttribute>() is { } icon)
                 SetIcon(type.Name, icon.Key, icon.Path);
         }
@@ -129,11 +159,14 @@ public static partial class Playback
     {
         if (!Registry(module).Entries.TryGetValue(component, out var entry)) return field ?? component;
         if (field == null) return entry.Title;
-        return entry.Fields.GetValueOrDefault(field)?.Title ?? field;
+        return entry.Fields.GetValueOrDefault(field)?.Title ?? entry.Typed.GetValueOrDefault(field)?.Info.Title ?? field;
     }
 
     public static string Unit(IGameModule module, string component, string field)
-        => Registry(module).Entries.GetValueOrDefault(component)?.Fields.GetValueOrDefault(field)?.Unit ?? "";
+    {
+        if (!Registry(module).Entries.TryGetValue(component, out var entry)) return "";
+        return entry.Fields.GetValueOrDefault(field)?.Unit ?? entry.Typed.GetValueOrDefault(field)?.Info.Unit ?? "";
+    }
 
     public static Dictionary<string, Dictionary<string, float>> Catalog(IGameModule module)
         => Registry(module).Entries.ToDictionary(c => c.Key, c => c.Value.Fields.ToDictionary(p => p.Key, p => p.Value.Default));
@@ -145,6 +178,7 @@ public static partial class Playback
             if (node.Inactive && !module.SupportsActivation) throw new InvalidDataException("此模块不支持停用对象");
             if (node.DisabledComponents == null || !node.DisabledComponents.IsSubsetOf(node.Components.Keys))
                 throw new InvalidDataException($"{node.Name} 有未挂载的禁用组件");
+            if (!node.HasValidTypedStorage()) throw new InvalidDataException($"{node.Name} 含有未挂载组件的字段或空字段");
             if (node.Components.Count == 0) continue;
             if (!module.Prefabs.Any(p => p.Kind == node.Kind && p.Scriptable))
                 throw new InvalidDataException($"{node.Name} 不支持附加组件");
@@ -152,6 +186,10 @@ public static partial class Playback
             {
                 if (!Registry(module).Entries.TryGetValue(name, out var entry) || settings == null)
                     throw new InvalidDataException($"{node.Name} 缺少有效组件 {name}");
+                if (node.TypedComponents.TryGetValue(name, out var typed))
+                    foreach (var (key, value) in typed)
+                        if (!entry.Typed.TryGetValue(key, out var binding) || !binding.Info.IsValid(value))
+                            throw new InvalidDataException($"{node.Name} 无效参数 {name}.{key}");
                 foreach (var (key, value) in settings)
                     if (!entry.Fields.ContainsKey(key) || !float.IsFinite(value))
                         throw new InvalidDataException($"{node.Name} 无效参数 {name}.{key}");
@@ -163,6 +201,7 @@ public static partial class Playback
     {
         Parameters = new(n.Parameters),
         DisabledComponents = new(n.DisabledComponents),
+        TypedComponents = n.CopyTypedComponents(),
         Components = n.Components.ToDictionary(c => c.Key, c => new Dictionary<string, float>(c.Value))
     };
 
@@ -208,6 +247,7 @@ public static partial class Playback
                     behaviour.Enabled = !inactive.Contains(node.Id) && !node.DisabledComponents.Contains(name);
                     foreach (var (key, field) in entry.Fields)
                         field.Set(behaviour, settings.GetValueOrDefault(key, field.Default));
+                    entry.ApplyTyped(behaviour, node, name);
                     entity.AddComponent(behaviour);
                     instances.Add((node.Id, name), behaviour);
                 }
@@ -285,6 +325,14 @@ public static partial class Playback
                         {
                             var oldValue = before.Components[name].GetValueOrDefault(key, field.Default);
                             var value = settings.GetValueOrDefault(key, field.Default);
+                            if (value == oldValue) continue;
+                            rollback.Push(() => field.Set(instance, oldValue));
+                            field.Set(instance, value);
+                        }
+                        foreach (var field in fields[name].Typed.Values)
+                        {
+                            var oldValue = before.TypedValue(name, field.Info);
+                            var value = node.TypedValue(name, field.Info);
                             if (value == oldValue) continue;
                             rollback.Push(() => field.Set(instance, oldValue));
                             field.Set(instance, value);

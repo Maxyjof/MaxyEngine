@@ -57,8 +57,11 @@ sealed partial class Studio
         {
             var exe = preferences.RiderPath.Length == 0 ? FindRider() : preferences.RiderPath;
             if (exe == null) { Log("未找到 Rider。请设置 MAXY_RIDER 为 rider64.exe 的完整路径，或手动打开 " + RiderProject, LogLevel.Warning); return; }
-            var code = Path.GetDirectoryName(RiderProject)!;
-            var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = code, ArgumentList = { RiderProject } };
+            var editorProject = Path.Combine(project.Root, "Editor", "Editor.csproj");
+            var solution = source == editorProject ? editorProject : RiderProject;
+            if (solution == source) source = null;
+            var code = Path.GetDirectoryName(solution)!;
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = code, ArgumentList = { solution } };
             if (source != null)
             {
                 var file = Path.GetFullPath(source, code);

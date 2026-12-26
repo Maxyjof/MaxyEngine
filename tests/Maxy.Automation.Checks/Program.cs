@@ -81,6 +81,40 @@ try
     Ok("set", "--id", guid, "--field", "Name", "--value", "圆环", "--save");
     Fail("get", "--id", "圆环");
     Ok("get", "--id", guid);
+    project = root.CreateSubdirectory("TypedGame").FullName;
+    var plugin = Directory.CreateDirectory(Path.Combine(project, "Bin"));
+    File.Copy(typeof(CliProbeModule).Assembly.Location, Path.Join(plugin.FullName, "TypedGame.dll"));
+    File.WriteAllText(Path.Join(project, "Game.maxy"), """{"Name":"Typed","Module":"TypedGame","Scene":"Main.scene"}""");
+    new Document([new Node("Target", "Point")]).Save(Path.Join(project, "Main.scene"));
+    Ok("add-component", "--id", "Target", "--component", "CliProbe", "--save");
+    foreach (var (key, value) in new[] { ("Count", "2147483647"), ("Label", "抛射体 01"), ("Visible", "false"), ("Offset", "1,0,-2.5") })
+    {
+        Ok("set", "--id", "Target", "--component", "CliProbe", "--field", key, "--value", value, "--save");
+        var edited = Ok("get", "--id", "Target").GetProperty("data").GetProperty("components").GetProperty("CliProbe");
+        Check(edited.GetProperty("typedFields").GetProperty(key).GetString() == value, $"CLI typed field {key}");
+    }
+    Fail("set", "--id", "Target", "--component", "CliProbe", "--field", "Count", "--value", "3.14", "--save");
+    Ok("remove-component", "--id", "Target", "--component", "CliProbe", "--save");
+    Ok("validate");
+    Console.WriteLine("PASS typed CLI, including vector, exact Int32 and removal");
     Console.WriteLine("PASS CLI project, tree, object and component edits, dry run, validation, undo isolation, simulation");
 }
 finally { root.Delete(recursive: true); }
+
+public sealed class CliProbeModule : IGameModule
+{
+    public Prefab[] Prefabs { get; } = [new("Point", "Point", 1, 1)];
+    public string[] Scripts => [];
+    public void Validate(Document scene) => scene.Validate();
+    public IPlaySession Start(Document scene) => throw new NotSupportedException();
+    public List<Maxy.Rendering.Vertex> Build(Document scene, IPlaySession? game, float time, bool preview) => [];
+    public void Dispose() { }
+}
+
+public sealed class CliProbe : Behaviour
+{
+    public int Count;
+    public bool Visible = true;
+    public string Label = "";
+    public System.Numerics.Vector3 Offset;
+}

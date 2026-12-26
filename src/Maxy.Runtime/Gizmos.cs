@@ -148,6 +148,7 @@ public static partial class Playback
                         behaviour = entry.Factory();
                         foreach (var (name, field) in entry.Fields)
                             field.Set(behaviour, values.GetValueOrDefault(name, field.Default));
+                        entry.ApplyTyped(behaviour, node, key);
                     }
                     var matrix = module is IGizmoPose pose ? pose.GizmoMatrix(state, inner, node) : state.Matrix(node);
                     ((IGizmoDrawer)behaviour).DrawGizmos(new Gizmos(lines, matrix, selected.Contains(i), game != null,

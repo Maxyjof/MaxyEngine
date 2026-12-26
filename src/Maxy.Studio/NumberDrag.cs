@@ -126,9 +126,17 @@ sealed partial class Studio
         }, "调整数值");
     }
 
-    static string FormatNumber(float? value) => value?.ToString("0.#####", CultureInfo.InvariantCulture) ?? "";
+    static string FormatNumber(float? value) => value?.ToString("R", CultureInfo.InvariantCulture) ?? "";
 
-    // Mixed selection: typing assigns, dragging offsets each object from its own original value.
+    TextBox NumericInput(Func<float?> read, Action<string> submit, Func<bool> current)
+    {
+        var field = InspectorInput(() => FormatNumber(read()), submit, current);
+        field.PlaceholderText = "—";
+        ToolTip.SetTip(field, NumericExpression.Hint + "  Enter 确认，Esc 取消。");
+        return field;
+    }
+
+    // Evaluate each object against the same snapshot. Publish once, only if all results are valid.
     TextBox SelectionNumber(int[] indices, Func<bool> current, Action sync, Func<Node, float> read,
         Func<Node, float, Node> write, Control label, string hint, float step = .01f, bool enabled = true,
         float min = float.MinValue, float max = float.MaxValue, Action? refresh = null, Control? caption = null)
@@ -140,18 +148,24 @@ sealed partial class Studio
             return indices.All(i => read(items[i]) == v) ? v : null;
         }
         Document? origin = null;
-        void Apply(float v, bool relative)
+        void Apply(string? expression, float delta = 0)
         {
             if (!current()) return;
-            var baseline = relative ? origin! : view.Scene;
+            var baseline = expression == null ? origin! : view.Scene;
             var items = baseline.Items.ToArray();
             try
             {
                 foreach (int i in indices)
                 {
                     var item = items[i];
-                    var value = relative ? Math.Clamp(read(item) + v, min, max) : v;
-                    if (value != read(item)) items[i] = write(item, value);
+                    float prior = read(item);
+                    float value;
+                    if (expression == null) value = Math.Clamp(prior + delta, min, max);
+                    else if (!NumericExpression.TryFloat(expression, prior, out value))
+                        throw new InvalidDataException($"{hint} · {NumericExpression.Error}");
+                    else if (value < min || value > max)
+                        throw new InvalidDataException($"{hint} · 有效范围为 {min}–{max}");
+                    if (value != prior) items[i] = write(item, value);
                 }
                 Edit(baseline with { Items = items });
                 sync();
@@ -159,7 +173,7 @@ sealed partial class Studio
             }
             catch (InvalidDataException ex) { Log(ex.Message, LogLevel.Warning); }
         }
-        var input = InspectorNumber(Read, value => Apply(value, false), current);
+        var input = NumericInput(Read, text => Apply(text), current);
         input.IsEnabled = enabled;
         if (!enabled) return input;
         void Start()
@@ -172,7 +186,7 @@ sealed partial class Studio
         {
             if (origin == null || !current()) return;
             applyingInspectorField = true;
-            try { Apply(delta, true); input.Text = FormatNumber(Read()); }
+            try { Apply(null, delta); input.Text = FormatNumber(Read()); }
             finally { applyingInspectorField = false; }
         }
         void Finish(bool cancel)

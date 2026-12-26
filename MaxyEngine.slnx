@@ -8,6 +8,7 @@
   <Folder Name="/src/">
     <Project Path="src/Maxy.Automation/Maxy.Automation.csproj" />
     <Project Path="src/Maxy.Cli/Maxy.Cli.csproj" />
+    <Project Path="src/Maxy.Editor/Maxy.Editor.csproj" />
     <Project Path="src/Maxy.Core/Maxy.Core.csproj" />
     <Project Path="src/Maxy.Generators/Maxy.Generators.csproj" />
     <Project Path="src/Maxy.Graphics.Vulkan/Maxy.Graphics.Vulkan.csproj" />

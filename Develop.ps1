@@ -36,7 +36,11 @@ try {
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
     Copy-Item 'Templates/Orbit.cs.template' "$template/Code/Orbit.cs"
     Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
-    Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK"
+    Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK" -Exclude 'Maxy.Editor.dll'
+    New-Item "$template/Editor/SDK" -ItemType Directory -Force | Out-Null
+    Copy-Item "$hostRoot/Maxy.Editor.dll" "$template/Editor/SDK"
+    Copy-Item 'Templates/Editor.csproj.template' "$template/Editor/Editor.csproj"
+    Copy-Item 'Templates/OrbitTools.cs.template' "$template/Editor/OrbitTools.cs"
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
     dotnet build "$template/Code/Game.csproj" -c Release -nr:false "-p:BaseIntermediateOutputPath=$hostRoot/TemplateObj/" "-p:OutputPath=$hostRoot/TemplateBin/"
     if ($LASTEXITCODE) {throw 'Template failed'}

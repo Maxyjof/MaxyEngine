@@ -53,7 +53,7 @@ public record Prefab(string Kind, string Title, float Height, float Extent, bool
     public float MinScale { get; init; } = Grounded ? .5f : .05f;
     public float MaxScale { get; init; } = Grounded ? 2f : 10f;
 }
-public record Node(string Name, string Kind, float X = 0, float Z = 0, float Y = 0, float Yaw = 0, float Scale = 1, string Script = "", float Pitch = 0, float Roll = 0, float ScaleY = 1, float ScaleZ = 1)
+public partial record Node(string Name, string Kind, float X = 0, float Z = 0, float Y = 0, float Yaw = 0, float Scale = 1, string Script = "", float Pitch = 0, float Roll = 0, float ScaleY = 1, float ScaleZ = 1)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid? Parent { get; init; }
@@ -100,7 +100,7 @@ public record Document(Node[] Items)
 
     public void Validate()
     {
-        if (Items == null || Items.Length > 2048 || Items.Any(n => n == null || n.Id == Guid.Empty || string.IsNullOrWhiteSpace(n.Kind) || string.IsNullOrWhiteSpace(n.Name) || n.Parameters == null || n.Parameters.Values.Any(v => !float.IsFinite(v)) || n.DisabledComponents == null || n.Components == null || n.DisabledComponents.Any(key => string.IsNullOrEmpty(key) || !n.Components.ContainsKey(key)) || n.Components.Values.Any(fields => fields == null || fields.Values.Any(v => !float.IsFinite(v))) || n.Script == null ||
+        if (Items == null || Items.Length > 2048 || Items.Any(n => n == null || n.Id == Guid.Empty || string.IsNullOrWhiteSpace(n.Kind) || string.IsNullOrWhiteSpace(n.Name) || n.Parameters == null || n.Parameters.Values.Any(v => !float.IsFinite(v)) || n.DisabledComponents == null || n.Components == null || n.DisabledComponents.Any(key => string.IsNullOrEmpty(key) || !n.Components.ContainsKey(key)) || n.Components.Values.Any(fields => fields == null || fields.Values.Any(v => !float.IsFinite(v))) || !n.HasValidTypedStorage() || n.Script == null ||
            !float.IsFinite(n.X + n.Y + n.Z + n.Pitch + n.Yaw + n.Roll + n.Scale + n.ScaleY + n.ScaleZ) || n.Scale <= 0 || n.ScaleY <= 0 || n.ScaleZ <= 0) ||
            Items.Select(a => a.Id).Distinct().Count() != Items.Length) throw new InvalidDataException("无效的场景对象或重复 ID");
         // Visit each parent chain once. A deep hierarchy should not cause a recursive stack overflow.

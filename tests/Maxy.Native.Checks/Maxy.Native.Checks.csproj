@@ -11,6 +11,9 @@
   <ItemGroup>
     <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" Condition="'$(NativeCheck)' == 'true'" />
     <ProjectReference Include="../../samples/Sandbox/Sandbox.csproj" />
+    <Compile Include="../Maxy.Generators.Checks/TypedProbe.cs" Link="TypedProbe.cs" />
+    <ProjectReference Include="../../src/Maxy.Generators/Maxy.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Content Include="../../samples/Sandbox/Main.scene" Link="Main.scene" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../samples/Sandbox/Game.maxy" Link="Game.maxy" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

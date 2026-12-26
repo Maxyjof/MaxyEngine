@@ -74,6 +74,7 @@ sealed partial class Studio
             ("项目", () => { dock.ShowPane(2); showProjectTab?.Invoke(); }),
             ("最大化 / 还原      Shift+Space", () => MaximizePanel(activePanel)),
             ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
+        AddExtensionMenu(menu);
         Group("帮助", ("快速入门      F1", () => Guide(true)));
         return menu;
     }

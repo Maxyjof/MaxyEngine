@@ -107,9 +107,9 @@ sealed partial class Studio
             }
             var input = InspectorInput(() => Number(Read()), value =>
             {
-                if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v))
+                if (NumericExpression.TryFloat(value, Read(), out var v))
                     Apply(row, axis, v);
-                else { error = "请输入有限数值。"; RefreshBody(); }
+                else { error = NumericExpression.Error; RefreshBody(); }
             }, () => row < 2 && Editable());
             input.Tag = $"Body.{row}.{"XYZ"[axis]}";
             input.Padding = new Thickness(3, 0);
@@ -172,7 +172,8 @@ sealed partial class Studio
                     input.IsReadOnly = !canEdit || r > 1;
                     input.Focusable = !input.IsReadOnly;
                     input.Text = Number(values[r][a]);
-                    ToolTip.SetTip(input, $"{names[r]} {"XYZ"[a]}   {values[r][a]:0.######} {units[r]}");
+                    ToolTip.SetTip(input, $"{names[r]} {"XYZ"[a]}   {values[r][a]:0.######} {units[r]}" +
+                        (input.IsReadOnly ? "" : "\n" + NumericExpression.Hint));
                 }
             next = time + .1;
         }

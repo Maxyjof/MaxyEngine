@@ -35,7 +35,7 @@ sealed partial class Studio
             Scale = this.Scale, ScaleY = this.ScaleY, ScaleZ = this.ScaleZ };
     }
     LocalPose? copiedPose;
-    (string Type, Dictionary<string, float> Values)? copiedFields;
+    (string Type, Dictionary<string, float> Values, Dictionary<string, string> Typed)? copiedFields;
 
     static MenuItem NodeCommand(string caption, string icon, Action? execute, bool enabled = true, string? shortcut = null)
     {
@@ -152,6 +152,7 @@ sealed partial class Studio
             var child = NodeCommand("添加子对象", ParentNodeIcon, null, editing && single && kinds.Any(p => !p.RootOnly));
             if (child.IsEnabled) PopulateNodeKinds(child.Items, node.Id);
             menu.Items.Add(child);
+            ParentCommands(menu.Items, nodes, Current);
             var catalog = Playback.Catalog(project.Module);
             var component = NodeCommand("添加组件", CodeIcon, null,
                 editing && single && kinds.Any(p => p.Kind == node.Kind && p.Scriptable));

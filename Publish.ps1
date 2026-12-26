@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = 'artifacts/Maxy-0.3.8',
+    [string]$Destination = 'artifacts/Maxy-0.3.9',
     [switch]$ProjectsOnly
 )
 
@@ -57,6 +57,12 @@ try {
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
     dotnet build "$template/Code/Game.csproj" -c Release -p:BaseIntermediateOutputPath="$scratch/template-obj/" -p:OutputPath="$scratch/template-bin/"
     if ($LASTEXITCODE) { throw "Failed to compile starter code" }
+    dotnet build src/Maxy.Editor -c Release -nr:false
+    if ($LASTEXITCODE) { throw "Failed to build editor SDK" }
+    New-Item "$template/Editor/SDK" -ItemType Directory -Force | Out-Null
+    Copy-Item 'src/Maxy.Editor/bin/Release/net10.0/Maxy.Editor.dll' "$template/Editor/SDK"
+    Copy-Item 'Templates/Editor.csproj.template' "$template/Editor/Editor.csproj"
+    Copy-Item 'Templates/OrbitTools.cs.template' "$template/Editor/OrbitTools.cs"
     if ($ProjectsOnly) {
         Write-Host "Maxy projects: $Destination/Projects"
         return

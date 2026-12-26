@@ -5,11 +5,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.3.8</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.3.9</Version>
     <ApplicationIcon>Maxy.ico</ApplicationIcon>
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Maxy.Editor/Maxy.Editor.csproj" />
     <ProjectReference Include="../Maxy.Automation/Maxy.Automation.csproj" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Generators/Maxy.Generators.csproj" />

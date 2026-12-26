@@ -54,6 +54,7 @@ sealed partial class Studio
     {
         view.VerifyRightClick();
         if (project.ModuleName != "Sandbox" || view.Scene.Items.Length < 2) return;
+        await VerifyHierarchy(screenshot);
         static MenuItem Find(ContextMenu menu, string title) =>
             menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title));
         static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

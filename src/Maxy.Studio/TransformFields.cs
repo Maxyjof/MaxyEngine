@@ -70,7 +70,7 @@ sealed partial class Studio
                 input.PointerEntered += (_, _) =>
                 {
                     var value = input.Text is { Length: > 0 } text ? text : "多值";
-                    ToolTip.SetTip(input, enabled ? $"{hint}    {value}" : reason);
+                    ToolTip.SetTip(input, enabled ? $"{hint}    {value}\n{NumericExpression.Hint}" : reason);
                 };
                 return Columns("16,*", axis, input);
             }

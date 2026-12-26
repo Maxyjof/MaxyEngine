@@ -260,7 +260,7 @@ sealed partial class Studio : Window
         var root = new Grid { RowDefinitions = new("23,32,*,21") };
         transport.HorizontalAlignment = HorizontalAlignment.Center;
         menuHost.Child = MainMenu();
-        Put(root, menuHost, 0);
+        Put(root, Columns("*,Auto", menuHost, extensionBar), 0);
         var bar = Box(Columns("*,Auto,*", brand, transport, actions), "242424", 0); bar.Padding = new Thickness(7, 0);
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
@@ -285,11 +285,11 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.8";
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.9";
         SyncFileState();
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
         back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
-        if (rebuild) { Tree(); Inspect(); }
+        if (rebuild) { Tree(); Inspect(); RefreshExtensionWindows(); }
         view.InvalidateVisual();
     }
     bool Locked()
@@ -368,6 +368,7 @@ sealed partial class Studio : Window
             X = n.Parent is Guid ancestor && ids.ContainsKey(ancestor) ? n.X : n.X + 1,
             Parameters = new(n.Parameters),
             DisabledComponents = new(n.DisabledComponents),
+            TypedComponents = n.CopyTypedComponents(),
             Components = n.Components.ToDictionary(pair => pair.Key, pair => new Dictionary<string, float>(pair.Value)),
             Parent = n.Parent is Guid g && ids.TryGetValue(g, out var parent) ? parent : n.Parent
         });

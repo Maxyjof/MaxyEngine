@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -23,7 +22,7 @@ sealed partial class Studio
     // before TextBox.LostFocus. Commit on the tunnel route while it is still valid.
     void CommitInspectorEdit() => commitInspectorField?.Invoke();
 
-    TextBox InspectorInput(Func<string> read, Action<string> apply, Func<bool> current)
+    TextBox InspectorInput(Func<string> read, Action<string> apply, Func<bool> current, bool preserveSpaces = false)
     {
         var field = new TextBox
         {
@@ -38,7 +37,7 @@ sealed partial class Studio
         void Commit()
         {
             if (applyingInspectorField || !current()) return;
-            var text = field.Text?.Trim() ?? "";
+            var text = (preserveSpaces ? field.Text : field.Text?.Trim()) ?? "";
             if (text == read())
             {
                 if (field.Text != text) field.Text = text;
@@ -81,13 +80,11 @@ sealed partial class Studio
 
     TextBox InspectorNumber(Func<float?> read, Action<float> apply, Func<bool> current)
     {
-        var field = InspectorInput(() => FormatNumber(read()), s =>
+        return NumericInput(read, text =>
         {
-            if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && float.IsFinite(value)) apply(value);
-            else Log("请输入有效数字", LogLevel.Warning);
+            if (NumericExpression.TryFloat(text, read() ?? float.NaN, out var value)) apply(value);
+            else Log(NumericExpression.Error, LogLevel.Warning);
         }, current);
-        field.PlaceholderText = "—";
-        return field;
     }
 
     void Inspect()
@@ -222,15 +219,17 @@ sealed partial class Studio
                         () => { if (Current()) Component(behaviour, new()); }));
                     menu.Items.Add(NodeCommand("复制组件值", CopyNodeIcon, () =>
                     {
-                        if (Current()) copiedFields = (behaviour, new(target.Components[behaviour]));
+                        if (Current()) copiedFields = (behaviour, new(target.Components[behaviour]),
+                            new(target.TypedComponents.GetValueOrDefault(behaviour) ?? []));
                     }));
                     var values = copiedFields;
                     var catalog = Playback.Catalog(project.Module);
                     menu.Items.Add(NodeCommand("粘贴组件值", PasteNodeIcon, () =>
                     {
-                        if (Current() && values is { } source) Component(behaviour, new(source.Values));
+                        if (Current() && values is { } source) Component(behaviour, new(source.Values), new(source.Typed));
                     }, values is { } copy && copy.Type == behaviour &&
-                       catalog.TryGetValue(behaviour, out var fieldsByName) && copy.Values.Keys.All(fieldsByName.ContainsKey)));
+                       catalog.TryGetValue(behaviour, out var fieldsByName) && copy.Values.Keys.All(fieldsByName.ContainsKey) &&
+                       CanPasteTyped(behaviour, copy.Typed)));
                 }
                 else if (icon == axes)
                 {
@@ -305,14 +304,18 @@ sealed partial class Studio
                 node = scene.Items[selected];
             }
         }
-        void Component(string type, Dictionary<string, float>? properties)
+        void Component(string type, Dictionary<string, float>? properties, Dictionary<string, string>? typed = null)
         {
             var entries = new Dictionary<string, Dictionary<string, float>>(node.Components);
             if (properties == null) entries.Remove(type);
             else entries[type] = properties;
             var disabled = new HashSet<string>(node.DisabledComponents);
             if (properties == null) disabled.Remove(type);
-            Change(node with { Components = entries, DisabledComponents = disabled });
+            var values = new Dictionary<string, Dictionary<string, string>>(node.TypedComponents);
+            if (typed is { Count: > 0 }) values[type] = typed;
+            else values.Remove(type);
+            var icon = properties == null && node.EditorIcon == "component:" + type ? null : node.EditorIcon;
+            Change(node with { Components = entries, DisabledComponents = disabled, TypedComponents = values, EditorIcon = icon });
         }
         ComboBox Choices(string[] labels, int index, Action<int> apply)
         {
@@ -389,23 +392,6 @@ sealed partial class Studio
         };
 
 
-        if (!def.RootOnly)
-        {
-            // A node cannot become its own ancestor. Scene validation remains authoritative.
-            var children = scene.Items.ToLookup(n => n.Parent);
-            var blocked = new HashSet<Guid>();
-            var queue = new Queue<Guid>(); queue.Enqueue(node.Id);
-            while (queue.TryDequeue(out var id))
-            {
-                if (!blocked.Add(id)) continue;
-                foreach (var child in children[id]) queue.Enqueue(child.Id);
-            }
-            var parents = scene.Items.Where(a => !blocked.Contains(a.Id)).ToArray();
-            var labels = parents.Select(n => n.Name).Prepend("无（场景根节点）").ToArray();
-            body.Add(Columns("50,*", Label("父级", Gray, 12), Choices(labels, Array.FindIndex(parents, a => a.Id == node.Parent) + 1,
-                i => Change(node with { Parent = i == 0 ? null : parents[i - 1].Id }))));
-        }
-
         Section("变换", axes, "重置变换", () => Change(node with { X = 0, Y = 0, Z = 0, Yaw = 0, Pitch = 0, Roll = 0, Scale = 1, ScaleY = 1, ScaleZ = 1 }));
         int[] indices = [selected];
         void Sync()
@@ -471,8 +457,10 @@ sealed partial class Studio
                 {
                     body.Add(Label("未找到组件类型", Gray, 12)); continue;
                 }
+                if (!DrawExtensionInspector(body, type, node, Current, Sync)) continue;
                 foreach (var (key, initial) in defaults)
                 {
+                    if (DrawExtensionProperty(body, type, key, node, Current, Sync)) continue;
                     var unit = Playback.Unit(project.Module, type, key);
                     var name = Label(Playback.Title(project.Module, type, key), Gray, 12);
                     name.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -492,6 +480,7 @@ sealed partial class Studio
                         body.Add(Columns("84,*,40", name, input, suffix));
                     }
                 }
+                TypedInspectorFields(body, type, indices, Current, Sync);
             }
             var available = catalog.Keys.Except(node.Components.Keys).Order(StringComparer.Ordinal).ToArray();
             if (def.Scriptable && !playing)

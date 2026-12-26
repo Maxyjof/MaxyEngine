@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Avalonia;
@@ -217,6 +216,9 @@ sealed partial class Studio
         Line(tools, "实际使用", detected);
         tools.Children.Add(Info("路径留空时，依次检测 MAXY_RIDER、系统 PATH 和 Windows 安装记录。"));
         var debounceField = Field();
+        var speedDraft = new DraftNumber(fly, false);
+        var lookDraft = new DraftNumber(look, false);
+        var delayDraft = new DraftNumber(debounceField);
         var compilation = Section(scripts, "脚本编译");
         compilation.Children.Add(NumberSetting("合并等待时间", debounceField, "毫秒", 1, 30, 2000));
         compilation.Children.Add(Info("保存脚本后，编辑器会短暂等待，将连续变化合并为一次编译。按 Ctrl + P 或 F5 可直接检查最新代码。"));
@@ -328,12 +330,12 @@ sealed partial class Studio
         var error = preferenceError;
         void Populate(EditorPreferences p)
         {
-            fly.Text = p.FlySpeed.ToString(CultureInfo.InvariantCulture);
-            look.Text = p.LookSensitivity.ToString(CultureInfo.InvariantCulture);
+            speedDraft.Reset(p.FlySpeed);
+            lookDraft.Reset(p.LookSensitivity);
             invert.IsChecked = p.InvertLookY;
             grid.IsChecked = p.ShowGrid;
             rider.Text = p.RiderPath;
-            debounceField.Text = p.DebounceMs.ToString(CultureInfo.InvariantCulture);
+            delayDraft.Reset(p.DebounceMs);
             enabled.IsChecked = p.McpEnabled;
             allow.IsChecked = p.McpAllowEdits;
         }
@@ -357,9 +359,12 @@ sealed partial class Studio
             string path = rider.Text?.Trim().Trim('"') ?? "";
             detected.Text = path.Length > 0 ? path : autoRider ?? "未检测到 Rider，请手动选择。";
             if (error != null) { Warn(error); return null; }
-            float.TryParse(fly.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var speed);
-            float.TryParse(look.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var sensitivity);
-            int.TryParse(debounceField.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms);
+            if (!speedDraft.TryFloat(out var speed) || !lookDraft.TryFloat(out var sensitivity))
+            {
+                Warn("请检查飞行速度和鼠标灵敏度的数值表达式。");
+                return null;
+            }
+            if (!delayDraft.TryInt(out var ms)) { Warn("合并等待时间的计算结果必须是整数。"); return null; }
             var draft = new EditorPreferences(speed, sensitivity, invert.IsChecked == true, grid.IsChecked == true,
                 ms, path, server, writable);
             try { draft.Validate(); }
@@ -422,6 +427,11 @@ sealed partial class Studio
         {
             error = null;
             Populate(new());
+            fly.Text = "*=2";
+            look.Text = "sin(pi/2)";
+            debounceField.Text = "+=30";
+            if (Draft() is not { FlySpeed: 12, LookSensitivity: 1, DebounceMs: 120 } || Draft()?.FlySpeed != 12)
+                throw new Exception("Preference expression drift");
             fly.Text = "NaN";
             if (Draft() != null || save.IsEnabled) throw new InvalidOperationException("飞行速度校验失败");
             Populate(new() { McpEnabled = true, McpAllowEdits = true });

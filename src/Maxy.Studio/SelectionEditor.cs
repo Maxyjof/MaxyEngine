@@ -66,6 +66,7 @@ sealed partial class Studio
                 input.Tag = key + "." + property;
                 body.Children.Add(Columns("84,*", caption, input));
             }
+            TypedInspectorFields(body.Children, key, selected, Current, Sync);
         }
     }
 

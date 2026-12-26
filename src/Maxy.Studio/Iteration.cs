@@ -70,6 +70,7 @@ sealed partial class Studio
     {
         debounce.Stop();
         watcher?.Dispose();
+        StopExtensions();
         scriptLifetime.Cancel();
     }
 
@@ -112,6 +113,7 @@ sealed partial class Studio
                 else if (failed) Log("脚本检查通过");
                 failed = false;
             } while (scriptsPending);
+            if (extensionLoad == null && Directory.Exists(Path.Combine(project.Root, "Editor"))) ReloadExtensions();
             if (playRequested) ToggleSession();
         }
         catch (Exception ex)
@@ -130,12 +132,14 @@ sealed partial class Studio
     {
         var old = project;
         var candidate = GameProject.Open(old.Manifest);
+        var priorExtensions = extensions;
         try
         {
             candidate.Module.Validate(view.Scene);
             Playback.ValidateComponents(candidate.Module, view.Scene);
             _ = Playback.Catalog(candidate.Module);
             _ = candidate.Module.Prefabs.ToDictionary(p => p.Kind);
+            extensions = new();
             project = candidate;
             var menu = MainMenu();
             var changed = assetPreviews.Keys.Where(k => !view.SamePreview(candidate.Module, k)).ToArray();
@@ -150,12 +154,16 @@ sealed partial class Studio
         catch
         {
             project = old;
+            extensions = priorExtensions;
             view.ReplaceModule(old.Module);
             second?.ReplaceModule(old.Module);
             menuHost.Child = MainMenu();
             candidate.Dispose();
             throw;
         }
+        priorExtensions.Dispose();
+        StopExtensions();
+        UpdateExtensions();
         try { old.Dispose(); } catch (Exception ex) { Log("旧模块释放失败  " + ex.Message, LogLevel.Warning, ex.ToString()); }
     }
 }

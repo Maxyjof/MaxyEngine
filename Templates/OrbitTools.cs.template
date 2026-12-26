@@ -1,0 +1,54 @@
+using System.Globalization;
+using Maxy.Editor;
+using Avalonia.Controls;
+using Avalonia.Media;
+
+[CustomEditor(typeof(Orbit))]
+public sealed class OrbitInspector : Editor
+{
+    public override void OnInspectorGUI(InspectorGUI gui)
+    {
+        gui.Button("反转轨道方向", () => gui.Set(nameof(Orbit.Direction),
+            gui.Read(nameof(Orbit.Direction)) == "Forward" ? "Reverse" : "Forward"));
+        gui.DrawDefaultInspector();
+    }
+}
+
+[CustomPropertyDrawer(typeof(Orbit), nameof(Orbit.Speed))]
+public sealed class SpeedDrawer : PropertyDrawer
+{
+    public override void OnGUI(InspectorGUI gui, string field)
+        => gui.FloatField(field, "角速度  °/s");
+}
+
+public sealed class OrbitWindow : EditorWindow
+{
+    [MenuItem("工具/轨道实验室")]
+    [ToolbarItem("轨道实验室")]
+    public static void Open(EditorContext context) => context.ShowWindow<OrbitWindow>();
+
+    public override string Title => "轨道实验室";
+    public override double Height => 340;
+
+    public override void OnGUI(EditorContext context, EditorGUI gui)
+    {
+        var objects = context.Objects.Where(o => o.Components.Contains(nameof(Orbit))).ToArray();
+        gui.Control(new TextBlock { Text = $"轨道对象    {objects.Length}", FontSize = 17,
+            Foreground = Brushes.White, FontWeight = FontWeight.SemiBold });
+        if (objects.Length == 0) gui.Label("在检查器中为一个根对象添加轨道运动组件。");
+        foreach (var obj in objects)
+        {
+            string Read(string field) => context.Read(obj.Id, nameof(Orbit), field);
+            float speed = float.Parse(Read(nameof(Orbit.Speed)), CultureInfo.InvariantCulture);
+            var period = speed == 0 ? "静止" : $"{360 / Math.Abs(speed):0.00} 秒 / 圈";
+            gui.Label($"{Read(nameof(Orbit.RouteName))}    ·    {Read(nameof(Orbit.Radius))} m    ·    {period}");
+            gui.Button("定位    " + obj.Name, () => { context.Select(obj.Id); context.FrameSelection(); });
+        }
+        if (context.Selection is { } selected && selected.Components.Contains(nameof(Orbit)))
+        {
+            gui.Label("选中    " + selected.Name);
+            gui.Button("角速度加倍", () => context.Set(selected.Id, nameof(Orbit), nameof(Orbit.Speed), "*=2"));
+            gui.Button("角速度减半", () => context.Set(selected.Id, nameof(Orbit), nameof(Orbit.Speed), "/=2"));
+        }
+    }
+}

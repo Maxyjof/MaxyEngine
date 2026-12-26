@@ -32,6 +32,7 @@ public sealed class PrefabSnapshot
         SnapshotSource = null,
         Parameters = new(n.Parameters),
         DisabledComponents = new(n.DisabledComponents),
+        TypedComponents = n.CopyTypedComponents(),
         Components = n.Components.ToDictionary(pair => pair.Key, pair => new Dictionary<string, float>(pair.Value))
     };
 

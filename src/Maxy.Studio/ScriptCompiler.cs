@@ -26,12 +26,12 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
         return XElement.Load(stream);
     });
 
-    static readonly CSharpParseOptions Parse = new(LanguageVersion.CSharp14, preprocessorSymbols:
+    internal static readonly CSharpParseOptions Parse = new(LanguageVersion.CSharp14, preprocessorSymbols:
         ["TRACE", "RELEASE", "NET", "NET10_0", "NETCOREAPP", "NET5_0_OR_GREATER", "NET6_0_OR_GREATER",
          "NET7_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER",
          "NETCOREAPP1_0_OR_GREATER", "NETCOREAPP1_1_OR_GREATER", "NETCOREAPP2_0_OR_GREATER",
          "NETCOREAPP2_1_OR_GREATER", "NETCOREAPP2_2_OR_GREATER", "NETCOREAPP3_0_OR_GREATER", "NETCOREAPP3_1_OR_GREATER"]);
-    const string Usings = """
+    internal const string Usings = """
         global using global::System;
         global using global::System.Collections.Generic;
         global using global::System.IO;
@@ -42,7 +42,7 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
         """;
 
     // Match the SDK reference surface, not the editor's runtime implementation assemblies.
-    static readonly Lazy<MetadataReference[]?> Framework = new(() =>
+    internal static readonly Lazy<MetadataReference[]?> Framework = new(() =>
     {
         foreach (var home in new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"),
                      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet") })

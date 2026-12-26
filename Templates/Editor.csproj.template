@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Maxy.Project.Editor</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);MAXY_EDITOR</DefineConstants>
+    <DefaultItemExcludes>$(DefaultItemExcludes);SDK/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Code/Game.csproj" AdditionalProperties="MaxyStagedBuild=true" Private="false" />
+    <Reference Include="Maxy.Editor" HintPath="SDK/Maxy.Editor.dll" Private="false" />
+    <Reference Include="Maxy.Runtime" HintPath="../Code/SDK/Maxy.Runtime.dll" Private="false" />
+    <Reference Include="Maxy.Core" HintPath="../Code/SDK/Maxy.Core.dll" Private="false" />
+    <Reference Include="Maxy.Graphics.Vulkan" HintPath="../Code/SDK/Maxy.Graphics.Vulkan.dll" Private="false" />
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+  </ItemGroup>
+</Project>

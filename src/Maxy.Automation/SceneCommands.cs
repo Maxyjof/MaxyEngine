@@ -34,7 +34,12 @@ public static class SceneCommands
                     name = project.Name, manifest = project.Manifest, module = project.ModuleName,
                     scene = project.ScenePath, count = scene.Items.Length,
                     prefabs = module.Prefabs.Select(p => new { kind = p.Kind, title = p.Title, unique = p.Unique, scriptable = p.Scriptable }).ToArray(),
-                    components = Playback.Catalog(module)
+                    components = Playback.Catalog(module),
+                    typedFields = Playback.Catalog(module).Keys.ToDictionary(key => key, key =>
+                        Playback.TypedFields(module, key).Values.Select(field => new
+                        {
+                            field.Name, field.Title, kind = field.Kind.ToString(), field.Unit, field.Default, field.Choices
+                        }).ToArray())
                 });
             case "tree":
                 return new(new { items = scene.Items.Select(n => new
@@ -102,7 +107,8 @@ public static class SceneCommands
         {
             var fields = catalog.GetValueOrDefault(pair.Key) ?? new();
             foreach (var entry in pair.Value) fields[entry.Key] = entry.Value;
-            return new { enabled = !n.DisabledComponents.Contains(pair.Key), fields };
+            var typedFields = Playback.TypedFields(module, pair.Key).Values.ToDictionary(f => f.Name, f => n.TypedValue(pair.Key, f));
+            return new { enabled = !n.DisabledComponents.Contains(pair.Key), fields, typedFields };
         });
         return new
         {
@@ -128,7 +134,9 @@ public static class SceneCommands
             if (!fields.Remove(key)) throw new ArgumentException($"对象上没有组件 {key}");
             disabled.Remove(key);
         }
-        return node with { Components = fields, DisabledComponents = disabled };
+        var typed = new Dictionary<string, Dictionary<string, string>>(node.TypedComponents);
+        if (!add) typed.Remove(key);
+        return node with { Components = fields, DisabledComponents = disabled, TypedComponents = typed };
     }
 
     static Node Set(IGameModule module, Document scene, Node node, JsonElement args)
@@ -145,6 +153,18 @@ public static class SceneCommands
                 var disabled = new HashSet<string>(node.DisabledComponents);
                 if (value.GetBoolean()) disabled.Remove(key); else disabled.Add(key);
                 return node with { DisabledComponents = disabled };
+            }
+            if (Playback.TypedFields(module, key).TryGetValue(field, out var info))
+            {
+                var text = value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString()!,
+                    JsonValueKind.Number when info.Kind == FieldKind.Int => value.GetRawText(),
+                    JsonValueKind.True or JsonValueKind.False when info.Kind == FieldKind.Bool => value.GetRawText(),
+                    _ => throw new ArgumentException($"{key}.{field} 需要 {info.Kind}")
+                };
+                if (!info.IsValid(text)) throw new ArgumentException($"无效参数 {key}.{field} 需要 {info.Kind}");
+                return node.WithTypedValue(key, field, text);
             }
             if (Playback.Catalog(module).GetValueOrDefault(key)?.ContainsKey(field) != true)
                 throw new ArgumentException($"未知组件字段 {key}.{field}");

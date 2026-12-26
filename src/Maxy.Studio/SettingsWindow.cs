@@ -25,7 +25,7 @@ sealed partial class Studio
         BindNumberDrag(label, input, step, min, max);
         AutomationProperties.SetName(input, caption);
         var range = FormattableString.Invariant($"{min} – {max}");
-        ToolTip.SetTip(input, $"{caption}    {range} {unit}");
+        ToolTip.SetTip(input, $"{caption}    {range} {unit}\n{NumericExpression.Hint}");
         var line = Columns($"{labelWidth},94,12,*", label, input, new Border(), Label($"{unit}      {range}", "AEAEAE", 12));
         line.MinHeight = 24;
         return line;
@@ -182,6 +182,9 @@ sealed partial class Studio
         var showHints = ToggleField("显示底部操作提示");
         var background = ToggleField("失去焦点时继续运行");
         var rate = Field();
+        var widthDraft = new DraftNumber(width);
+        var heightDraft = new DraftNumber(height);
+        var rateDraft = new DraftNumber(rate);
         int[] heights = [540, 720, 900, 1080, 1440, 2160];
         var limits = Options(heights.Select(h => $"{h * 16 / 9} × {h}").ToArray());
         var executable = Field(project.ModuleName);
@@ -272,8 +275,8 @@ sealed partial class Studio
         string? loadError = null;
         void Populate(BuildSettings settings)
         {
-            width.Text = settings.Width.ToString();
-            height.Text = settings.Height.ToString();
+            widthDraft.Reset(settings.Width);
+            heightDraft.Reset(settings.Height);
             title.Text = settings.WindowTitle;
             executable.Text = settings.ExecutableName;
             fullscreen.IsChecked = settings.Fullscreen;
@@ -282,7 +285,7 @@ sealed partial class Studio
             hudEnabled.IsChecked = settings.ShowHud;
             showHints.IsChecked = settings.ShowHints;
             background.IsChecked = settings.RunInBackground;
-            rate.Text = settings.TargetFrameRate.ToString();
+            rateDraft.Reset(settings.TargetFrameRate);
             limits.SelectedIndex = Array.IndexOf(heights, settings.MaxRenderHeight);
             backend.SelectedIndex = settings.Backend == BuildBackend.Managed ? 0 : 1;
         }
@@ -318,12 +321,12 @@ sealed partial class Studio
             ToolTip.SetTip(summary, summary.Text);
             if (loadError != null) { Warn(loadError); return null; }
             if (backend.SelectedIndex < 0) { Warn("请选择脚本后端。"); return null; }
-            if (!int.TryParse(rate.Text, out int fps) || limits.SelectedIndex < 0)
+            if (!rateDraft.TryInt(out int fps) || limits.SelectedIndex < 0)
             {
                 Warn("请在质量与运行中选择渲染上限并填写整数帧率。");
                 return null;
             }
-            if (!int.TryParse(width.Text, out int w) || !int.TryParse(height.Text, out int h))
+            if (!widthDraft.TryInt(out int w) || !heightDraft.TryInt(out int h))
             {
                 Warn("项目设置中的窗口宽度和高度必须是整数。");
                 return null;
@@ -401,6 +404,14 @@ sealed partial class Studio
         if (verify)
         {
             var original = Check() ?? throw new InvalidDataException(message.Text);
+            width.Text = "1920/2";
+            height.Text = "sqrt(810000)";
+            rate.Text = "360/6";
+            if (Check() is not { Width: 960, Height: 900, TargetFrameRate: 60 })
+                throw new Exception("Project settings expression failed");
+            width.Text = "1921/2";
+            if (Check() != null) throw new Exception("Fractional resolution accepted");
+            Populate(original);
             width.Text = "639";
             if (Check() != null || save.IsEnabled || export.IsEnabled)
                 throw new InvalidOperationException("窗口尺寸校验未生效");

@@ -168,6 +168,6 @@ sealed partial class Studio
         }
         counts.Children.Add(Divider());
         stats.Margin = new(4, 0, 9, 0);
-        return Box(Columns("*,Auto,Auto,Auto", message, counts, stats, Label("Vulkan   ·   Maxy 0.3.8   ", Mint, 11)), "242628", 0);
+        return Box(Columns("*,Auto,Auto,Auto", message, counts, stats, Label("Vulkan   ·   Maxy 0.3.9   ", Mint, 11)), "242628", 0);
     }
 }

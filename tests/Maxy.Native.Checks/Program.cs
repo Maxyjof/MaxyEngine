@@ -10,6 +10,7 @@ var dir = Directory.CreateTempSubdirectory("MaxyChecks-");
 var path = Path.Combine(dir.FullName, "copy.scene");
 try
 {
+    using (var typed = new NativeProbeModule()) TypedChecks.Verify(typed, "Point", path);
     var gallery = game.Scene;
     if (gallery.Items.Any(n => n.Components.Count != 0)) throw new Exception("Unwanted sample behaviour");
     var index = Array.FindIndex(gallery.Items, n => n.Kind == "Torus");
@@ -52,4 +53,18 @@ finally
     File.Delete(path);
     File.Delete(Path.Combine(dir.FullName, "ProjectSettings.json"));
     dir.Delete();
+}
+
+public sealed partial class NativeProbeModule : IGameModule, IPlaySession
+{
+    public Prefab[] Prefabs { get; } = [new("Point", "Point", 1, 1)];
+    public string[] Scripts => [];
+    public void Validate(Document scene) => scene.Validate();
+    public IPlaySession Start(Document scene) => this;
+    public List<Maxy.Rendering.Vertex> Build(Document scene, IPlaySession? game, float time, bool preview) => [];
+    public string Hint => "";
+    public string Hud => "";
+    public string? Result => null;
+    public void Step(Vector2 input) { }
+    public void Dispose() { }
 }

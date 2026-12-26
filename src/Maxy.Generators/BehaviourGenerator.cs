@@ -44,25 +44,44 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
             return null;
 
         var fields = new StringBuilder();
+        var typed = new StringBuilder();
+        // Studio can compile projects that still reference the older, float-only SDK.
+        bool supportsTyped = syntax.SemanticModel.Compilation.GetTypeByMetadataName("Maxy.Runtime.TypedField") != null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var owner in Bases(type))
-        foreach (var p in owner.GetMembers().OfType<IPropertySymbol>())
+        foreach (var owner in Bases(type).TakeWhile(t => t.ToDisplayString() != "Maxy.Runtime.Behaviour"))
+        foreach (var member in owner.GetMembers())
         {
-            if (p.IsStatic || p.IsIndexer || p.Type.SpecialType != SpecialType.System_Single ||
-                p.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
-                p.SetMethod?.DeclaredAccessibility != Accessibility.Public || p.SetMethod.IsInitOnly ||
-                !seen.Add(p.Name)) continue;
-            var (title, unit) = Label(p);
+            if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public) continue;
+            var valueType = member switch
+            {
+                IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                    SetMethod: { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } } p => p.Type,
+                IFieldSymbol { IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } f when supportsTyped &&
+                    !f.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.NonSerializedAttribute") => f.Type,
+                _ => null
+            };
+            if (valueType == null) continue;
+            bool scalar = valueType.SpecialType == SpecialType.System_Single;
+            if (!scalar && (!supportsTyped ||
+                !(valueType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Boolean or SpecialType.System_String ||
+                  valueType.TypeKind == TypeKind.Enum ||
+                  valueType.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4"))) continue;
+            if (!seen.Add(member.Name)) continue;
+            var (title, unit) = Label(member);
             var declaring = owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            fields.AppendLine(",").Append($"            new global::Maxy.Runtime.BehaviourField<{name}>(")
-                .Append($"{Quote(p.Name)}, {title}, {unit}, (({declaring})prototype).@{p.Name}, ")
-                .Append($"static (c, v) => (({declaring})c).@{p.Name} = v)");
+            var arguments = $"{Quote(member.Name)}, {title}, {unit}, (({declaring})prototype).@{member.Name}, " +
+                $"static (c, v) => (({declaring})c).@{member.Name} = v)";
+            if (scalar)
+                fields.AppendLine(",").Append($"            new global::Maxy.Runtime.BehaviourField<{name}>(").Append(arguments);
+            else
+                typed.Append($"        registry.AddTyped<{name}, {valueType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>({Quote(type.Name)}, ")
+                    .Append(arguments).AppendLine(";");
         }
         var code = new StringBuilder().AppendLine("    {");
         // Read actual defaults once, including property initializers and constructor assignments.
-        if (fields.Length != 0) code.AppendLine($"        var prototype = new {name}();");
+        if (fields.Length != 0 || typed.Length != 0) code.AppendLine($"        var prototype = new {name}();");
         code.Append($"        registry.Add({Quote(type.Name)}, {Label(type).Title}, static () => new {name}()")
-            .Append(fields).AppendLine(");");
+            .Append(fields).AppendLine(");").Append(typed);
         var icon = Bases(type).SelectMany(t => t.GetAttributes()).FirstOrDefault(a =>
             a.AttributeClass?.ToDisplayString() == "Maxy.Runtime.EditorIconAttribute");
         if (icon?.ConstructorArguments is [{ Value: string key }, var path])

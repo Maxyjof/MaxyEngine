@@ -52,7 +52,14 @@ sealed partial class Studio
         try
         {
             await Open(SceneSheet.Camera);
-            Set("垂直视野", "55");
+            var formula = Find<TextBox>("垂直视野");
+            formula.Focus();
+            formula.Text = "360 / 6";
+            await Task.Delay(120);
+            screenshot("expression-camera");
+            formula.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            if (view.VerticalFov != 60 || formula.Text != "60") throw new Exception("Camera expression failed");
+            Set("垂直视野", "-=5");
             Drag("垂直视野");
             Set("近裁剪面", "4");
             Set("远裁剪面", "2");
@@ -85,9 +92,9 @@ sealed partial class Studio
             Set("移动.X", ".5");
             if (view.MoveSnap != new Vector3(.5f)) throw new Exception("Snap linked axes failed");
             Click(Find<Button>("link"));
-            Set("移动.Y", ".25");
+            Set("移动.Y", "/=2");
             Set("移动.Z", "1");
-            Set("旋转", "30");
+            Set("旋转", "360/12");
             Set("缩放", ".2");
             if (view.MoveSnap != new Vector3(.5f, .25f, 1) || view.RotateSnap != 30 || view.ScaleSnap != .2f || !view.SnapEnabled)
                 throw new Exception("Snap independent axes failed");

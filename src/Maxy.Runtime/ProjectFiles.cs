@@ -72,6 +72,8 @@ public static class ProjectFiles
         folder.Create();
         settings.Save(folder.FullName);
         if (Directory.Exists(code)) CopyTree(code, Path.Combine(folder.FullName, "Code"));
+        var editor = Path.Combine(template, "Editor");
+        if (Directory.Exists(editor)) CopyTree(editor, Path.Combine(folder.FullName, "Editor"));
         return WriteProject(folder.FullName, template, folder.Name, "Sandbox", scene);
     }
 
