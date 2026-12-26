@@ -156,7 +156,14 @@ sealed partial class Studio
         tools.Children.Add(freeze);
         tools.Children.Add(prev);
         tools.Children.Add(next);
-        tools.Children.Add(Btn("清空", () => { history.Clear(); heldAfterStop = false; priorTick = null; refreshProfile?.Invoke(); }));
+        var clear = Btn("清空", () => { history.Clear(); heldAfterStop = false; priorTick = null; refreshProfile?.Invoke(); });
+        Help(clear, "清空采样", "移除当前历史记录。需要保留数据时请先导出 CSV。");
+        Help(state, "采样状态", "最多保留最近 300 次更新。停止试玩后保留历史，方便回看。");
+        Help(summary, "采样统计", "FPS 按各视图重绘次数计算。更新 P95 表示至少 95% 的采样间隔不超过这个值。");
+        Help(cursor, "当前采样", "井号后是采样编号，右侧是它在历史记录中的位置。按 Home 或 End 跳到最早或最新的采样。");
+        Help(freeze, "冻结或继续采样", "按空格切换。冻结后可以拖动曲线逐项查看，游戏仍会运行。");
+        Help(export, "导出 CSV", "保存点击时保留的全部采样，包括未选中的记录。");
+        tools.Children.Add(clear);
         tools.Children.Add(export);
         tools.Children.Add(Divider());
         tools.Children.Add(state);
@@ -191,11 +198,13 @@ sealed partial class Studio
         }
 
         var values = new List<TextBlock>();
-        void Field(string key, string color = White)
+        void Field(string key, string explanation, string color = White)
         {
             var value = Label("—", color, 12);
             values.Add(value);
-            var pair = Columns("*,Auto", Label(key, Gray, 12), value);
+            var name = Label(key, Gray, 12);
+            Help(name, key, explanation);
+            var pair = Columns("*,Auto", name, value);
             pair.Height = 21;
             detail.Children.Add(pair);
         }
@@ -206,22 +215,22 @@ sealed partial class Studio
             detail.Children.Add(section);
         }
         Section("时间分解");
-        Field("更新间隔", ProfilePlot.Interval);
-        Field("模拟 / 步数", ProfilePlot.Simulation);
-        Field("构建网格", ProfilePlot.Mesh);
-        Field("提交与回读", ProfilePlot.Driver);
-        Field("GPU 绘制", ProfilePlot.Gpu);
+        Field("更新间隔", "相邻两次编辑器更新之间的时间，包含等待时间。间隔突然变长时可检查同一采样的模拟和绘制耗时。", ProfilePlot.Interval);
+        Field("模拟 / 步数", "本次更新执行模拟的 CPU 耗时和固定时间步数。更新较慢时可能需要连续执行多步。", ProfilePlot.Simulation);
+        Field("构建网格", "CPU 为场景和游戏视图准备绘制网格的耗时。未重绘时显示横线。", ProfilePlot.Mesh);
+        Field("提交与回读", "提交绘制命令、等待 GPU 和读回图像的耗时。与 GPU 绘制时间有重叠，请勿相加。", ProfilePlot.Driver);
+        Field("GPU 绘制", "GPU 执行绘制的耗时。设备不支持计时时仍可查看提交与回读。", ProfilePlot.Gpu);
         foreach (string title in new[] { "场景视图", "游戏视图" })
         {
             Section(title);
-            Field("分辨率 / 绘制");
-            Field("三角形 / 顶点");
-            Field("提交 / GPU   ms");
+            Field("分辨率 / 绘制", "该视图渲染图像的像素宽高，以及此次更新期间的重绘次数。");
+            Field("三角形 / 顶点", "该视图最近一次绘制的三角形数量。顶点数按每个三角形三个顶点计算，包含重复顶点。");
+            Field("提交 / GPU   ms", "该视图最近一次绘制的提交与回读耗时、GPU 绘制耗时。两项可能重叠。");
         }
         Section("托管内存");
-        Field("堆大小");
-        Field("分配估计", ProfilePlot.Allocation);
-        Field("GC   0 / 1 / 2");
+        Field("堆大小", "整个编辑器进程的托管内存估计值，不包含显存和原生分配。");
+        Field("分配估计", "整个进程自上次更新以来分配的托管内存，期间已被回收的分配也计入。", ProfilePlot.Allocation);
+        Field("GC   0 / 1 / 2", "自上次更新以来各代垃圾回收的次数。回收高代时也会回收低代，因此三项不能直接相加。");
         void Refresh()
         {
             graph.InvalidateVisual();

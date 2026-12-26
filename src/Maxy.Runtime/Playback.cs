@@ -25,6 +25,13 @@ public sealed class InspectorLabelAttribute(string title, string unit = "") : At
     public string Unit { get; } = unit;
 }
 
+/// <summary>Plain-text help displayed when hovering a component or a serialized member.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Field | AttributeTargets.Property)]
+public sealed class TooltipAttribute(string text) : Attribute
+{
+    public string Text { get; } = text;
+}
+
 /// <summary>Opt in to explicit registration to avoid scanning an assembly or invoking reflected setters.</summary>
 public interface IBehaviourProvider
 {
@@ -48,6 +55,17 @@ public sealed partial class BehaviourRegistry
     }
     internal readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, ComponentIcon> Icons = new(StringComparer.Ordinal);
+    internal readonly Dictionary<(string Component, string? Member), string> Tips = new();
+
+    public void SetTooltip(string component, string? field, string text)
+    {
+        if (sealedRegistry) throw new InvalidOperationException("组件注册已结束");
+        if (!Entries.TryGetValue(component, out var entry) ||
+            field != null && !entry.Fields.ContainsKey(field) && !entry.Typed.ContainsKey(field))
+            throw new ArgumentException($"未注册的组件或字段 {component}.{field}");
+        if (!string.IsNullOrWhiteSpace(text)) Tips[(component, field)] = text.Trim();
+    }
+
     public void SetIcon(string component, string key, string path = "")
     {
         if (sealedRegistry) throw new InvalidOperationException("组件注册已结束");
@@ -125,6 +143,8 @@ public sealed partial class BehaviourRegistry
                     default: continue;
                 }
                 if (valueType != typeof(float) && !TypedField.Supported(valueType) || !seen.Add(member.Name)) continue;
+                if (member.GetCustomAttribute<TooltipAttribute>()?.Text is { } help && !string.IsNullOrWhiteSpace(help))
+                    Tips[(type.Name, member.Name)] = help.Trim();
                 var meta = member.GetCustomAttribute<InspectorLabelAttribute>();
                 string title = meta?.Title ?? member.Name, unit = meta?.Unit ?? "";
                 if (valueType == typeof(float))
@@ -132,6 +152,7 @@ public sealed partial class BehaviourRegistry
                 else Bind(entry, member.Name, title, unit, valueType, read(), set);
             }
             Store(type.Name, entry);
+            if (type.GetCustomAttribute<TooltipAttribute>() is { } tip) SetTooltip(type.Name, null, tip.Text);
             if (type.GetCustomAttribute<EditorIconAttribute>() is { } icon)
                 SetIcon(type.Name, icon.Key, icon.Path);
         }
@@ -154,6 +175,9 @@ public static partial class Playback
 
     public static ComponentIcon? Icon(IGameModule module, string component)
         => Registry(module).Icons.TryGetValue(component, out var icon) ? icon : null;
+
+    public static string Tooltip(IGameModule module, string component, string? field = null)
+        => Registry(module).Tips.GetValueOrDefault((component, field)) ?? "";
 
     public static string Title(IGameModule module, string component, string? field = null)
     {

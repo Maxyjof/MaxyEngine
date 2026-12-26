@@ -32,6 +32,7 @@ public interface IPlaySession : IDisposable
 /// <summary>Project-owned scalar controls. Only the module defines their target and meaning.</summary>
 public sealed record ObjectField(string Group, string Key, string Label, float Default, float Min, float Max, string Unit = "", string? LegacyKey = null)
 {
+    public string Tooltip { get; init; } = "";
     public float Read(Node node)
     {
         var value = node.Parameters.GetValueOrDefault(Key, Default);

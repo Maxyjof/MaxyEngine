@@ -3,12 +3,15 @@ using Maxy.Runtime;
 
 public enum ProbeStyle { Idle, Active }
 
+[Tooltip("测试组件")]
 public sealed class TypedProbe : Behaviour, IGizmoDrawer
 {
     [InspectorLabel("距离", "m")]
+    [Tooltip("距离以米计。")]
     public float Distance = .5f;
     public bool Visible = true;
     [InspectorLabel("数量", "个")]
+    [Tooltip("数量 \"N\"\n决定线段长度。")]
     public int Count { get; set; } = 2;
     public string Label { get; set; } = "开始";
     public ProbeStyle Style = ProbeStyle.Idle;
@@ -27,6 +30,11 @@ internal static class TypedChecks
 {
     internal static void Verify(IGameModule module, string kind, string path)
     {
+        if (Playback.Tooltip(module, "TypedProbe") != "测试组件" ||
+            Playback.Tooltip(module, "TypedProbe", "Distance") != "距离以米计。" ||
+            Playback.Tooltip(module, "TypedProbe", "Count") != "数量 \"N\"\n决定线段长度。" ||
+            Playback.Tooltip(module, "TypedProbe", "Label") != "")
+            throw new Exception("Tooltip attribute metadata");
         var fields = Playback.TypedFields(module, "TypedProbe");
         if (fields.Count != 7 || fields["Count"] is not { Kind: FieldKind.Int, Unit: "个", Title: "数量", Default: "2" } ||
             fields["Visible"].Default != "true" || fields["Label"].Default != "开始" ||

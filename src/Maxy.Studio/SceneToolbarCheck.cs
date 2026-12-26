@@ -48,10 +48,15 @@ sealed partial class Studio
             Click(sheetButtons[sheet]);
             await Task.Delay(130);
             if (openSheet != sheet || scenePopup.Bounds.Height < 100) throw new Exception($"Scene toolbar failed to open {sheet}");
+            foreach (var label in scenePopup.GetVisualDescendants().OfType<TextBlock>())
+                if (label.Tag is string key && key.EndsWith(".Label", StringComparison.Ordinal) && !HasHelp(label))
+                    throw new Exception($"Missing {sheet} help on {key}");
         }
         try
         {
             await Open(SceneSheet.Camera);
+            if (project.ModuleName == "Sandbox")
+                await VerifyHelpPopup(Find<TextBlock>("近裁剪面.Label"), "远裁剪面", screenshot, "help-camera");
             var formula = Find<TextBox>("垂直视野");
             formula.Focus();
             formula.Text = "360 / 6";
@@ -92,6 +97,7 @@ sealed partial class Studio
             Set("移动.X", ".5");
             if (view.MoveSnap != new Vector3(.5f)) throw new Exception("Snap linked axes failed");
             Click(Find<Button>("link"));
+            if (!HasHelp(Find<Button>("link"))) throw new Exception("Missing snap link help after toggle");
             Set("移动.Y", "/=2");
             Set("移动.Z", "1");
             Set("旋转", "360/12");

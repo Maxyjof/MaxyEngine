@@ -226,6 +226,7 @@ sealed partial class Studio
             menu.Open(types);
         }
 
+        int describedCategory = -1;
         async void Search()
         {
             if (disposed) return;
@@ -235,7 +236,11 @@ sealed partial class Studio
             int index = category;
             types.IsVisible = Folder != null;
             types.Background = index == 0 ? Brushes.Transparent : Ink(Blue);
-            Describe(types, "筛选类型   ·   " + Categories[index]);
+            if (describedCategory != index)
+            {
+                describedCategory = index;
+                Help(types, "筛选类型   ·   " + Categories[index], "选择类型后也会搜索子文件夹。清空关键词仍保留类型筛选，选择“" + Categories[0] + "”可取消。");
+            }
             scroller.Offset = default;
             limit = 192;
             scroller.IsHitTestVisible = true;

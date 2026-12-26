@@ -40,6 +40,7 @@ sealed partial class Program : Application
     public override void Initialize()
     {
         EditorTheme.Install(this);
+        Studio.InstallHelp(this);
         RequestedThemeVariant = ThemeVariant.Dark;
     }
     public override void OnFrameworkInitializationCompleted()

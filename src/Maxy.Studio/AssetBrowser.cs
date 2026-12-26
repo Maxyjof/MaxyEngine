@@ -72,6 +72,8 @@ sealed partial class Studio
             foreach (var b in new[] { create, previous, next, up, source, refresh }) commands.Children.Add(b);
             types = Flat("", TypeMenu, "按类型筛选", FilterIcon);
             var field = SearchField(filter, "搜索资源");
+            Help(filter, "搜索资源", "在当前文件夹和子文件夹中按文件名搜索，或按名称和类型搜索预制体。Ctrl+F 聚焦，Enter 选中首项，Esc 清空关键词。");
+            Help(refresh, "刷新资源", "按 Ctrl+R 重新读取当前目录，查看在外部工具中新增或修改的文件。");
             var strip = Columns("Auto,*,Auto", commands, field, types);
             var stripBox = Box(strip, "404040", 0);
             stripBox.Padding = new(3, 0);
@@ -93,7 +95,7 @@ sealed partial class Studio
             Put(browser, scroller, 0, 1);
             Put(this, Columns("Auto,*", sidebar, browser), 0, 1);
             mode = Flat("", () => { list = !list; Populate(); }, "列表视图", ListIcon);
-            ToolTip.SetTip(zoom, "缩略图大小");
+            Help(zoom, "缩略图大小", "拖动调节资源预览大小。在列表模式下拖动会切换到缩略图模式。");
             count.Margin = new(7, 0);
             count.TextTrimming = TextTrimming.CharacterEllipsis;
             var slider = new Viewbox { Child = zoom, Height = 19, Width = 83, Margin = new(0, 0, 6, 0) };

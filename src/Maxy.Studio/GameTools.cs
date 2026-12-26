@@ -99,7 +99,12 @@ sealed partial class Studio
             draft.Reset(value);
             ToolTip.SetTip(input, NumericExpression.Hint);
             BindNumberDrag(label, input, 1, 64, maximum);
-            body.Children.Add(Columns("91,*,30", label, input, Label("  px", Gray, 12)));
+            var unit = Label("  px", Gray, 12);
+            var explanation = $"固定游戏视图的渲染{name}，不修改播放器窗口。请输入 64–{maximum} 的整数，长边不能超过短边的 10 倍，总像素不能超过 3840 × 2160。";
+            Help(label, name, explanation, "px");
+            Help(input, name, explanation, "px");
+            Help(unit, name, explanation, "px");
+            body.Children.Add(Columns("91,*,30", label, input, unit));
             return draft;
         }
         body.Children.Add(Label("固定渲染像素", White, 13, true));
@@ -176,19 +181,21 @@ sealed partial class Studio
             left.Children.Add(label);
         }
         var format = Small(left, "", "游戏宽高比或固定渲染像素", () => { });
+        Help(format, "游戏分辨率", "选择比例时，渲染尺寸随视图变化。选择固定像素可在不同窗口大小下检查同一分辨率。");
         format.Click += (_, _) => FormatMenu(format);
         var resolution = Label("", "C4C9CE", 11);
         resolution.Margin = new(4, 0);
-        ToolTip.SetTip(resolution, "按比例预览时显示实际像素，固定分辨率时显示实际宽高比");
+        Help(resolution, "当前渲染尺寸", "按比例预览时显示实际像素，固定分辨率时显示实际宽高比。");
         left.Children.Add(resolution);
         bool changing = false;
         var scale = new Slider { Minimum = Math.Log(.05), Maximum = Math.Log(10), Width = 284, Height = 40 };
         var track = new Viewbox { Width = 142, Height = 20, Child = scale, VerticalAlignment = VerticalAlignment.Center };
         scale.ValueChanged += (_, _) => { if (!changing) SetGameOutput(outputFormat, Math.Exp(scale.Value)); };
         scale.Focusable = false;
-        ToolTip.SetTip(scale, "缩放游戏画面 · 滚轮缩放，中键拖动画面");
+        Help(scale, "画面缩放", "仅改变预览大小，保留渲染分辨率。滚轮缩放，中键拖动画面。");
         left.Children.Add(track);
         var zoom = Small(left, "", "实际像素倍率 · 滚轮缩放，中键拖动", () => { });
+        Help(zoom, "预览倍率", "选择 1× 检查原始像素，或选适配窗口查看完整画面。");
         zoom.Click += (_, _) =>
         {
             var menu = new ContextMenu();
@@ -206,6 +213,10 @@ sealed partial class Studio
 
         var heading = Label("游戏视图统计", White, 12, true);
         var profilerButton = Small(right, "分析", "打开性能分析器，查看历史采样与 GPU 时间", ShowProfiler);
+        Help(fit, "适配窗口", "恢复自动缩放，保持宽高比并显示完整画面。");
+        Help(hudToggle, "游戏叠加信息", "只控制编辑器中的预览。独立播放器请在项目设置中调整游戏界面。");
+        Help(statsToggle, "性能统计", "查看渲染耗时、几何数量和托管内存。托管堆和垃圾回收次数统计整个编辑器进程。");
+        Help(profilerButton, "性能分析器", "对照连续多帧的耗时，定位偶发卡顿。GPU 数据取决于设备支持。");
         var rate = Label("", "A4D9FB", 12, true);
         rate.HorizontalAlignment = HorizontalAlignment.Right;
         var keys = Label("", "B4BFCE", 12);

@@ -38,7 +38,12 @@ sealed partial class Studio
         };
         var state = Label("", Mint, 11);
         state.HorizontalAlignment = HorizontalAlignment.Right;
-        fields.Add(Columns("56,*,68", Label("目标", Gray, 12), pick, state));
+        var targetLabel = Label("目标", Gray, 12);
+        const string targetHint = "选择要观察的物理刚体。切换后下方数据随之更新，上一个刚体的调参还原记录会清除。";
+        Help(targetLabel, "目标", targetHint);
+        Help(pick, "目标", targetHint);
+        Help(state, "刚体状态", "实时显示模拟结果。暂停后可调整允许编辑的刚体位置和线速度。");
+        fields.Add(Columns("56,*,68", targetLabel, pick, state));
         var note = Label("", Gray, 11);
         note.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         var cells = new TextBox[5, 3];
@@ -46,6 +51,14 @@ sealed partial class Studio
         var scrubbing = new Cursor(StandardCursorType.SizeWestEast);
         string[] names = ["位置", "线速度", "旋转", "角速度", "尺寸"];
         string[] units = ["m", "m/s", "°", "rad/s", "m"];
+        string[] explanations =
+        [
+            "刚体在世界空间中的坐标。暂停调节时只移动这个刚体，整组移动请使用上方变换。",
+            "刚体每秒沿世界各轴移动的距离。负值表示沿该轴反向运动。暂停时可调整可编辑刚体的速度。",
+            "刚体当前的世界姿态，按 X 轴俯仰、Y 轴偏航和 Z 轴翻滚显示。此处只读。",
+            "绕各轴旋转的速度，以弧度计。单轴 2π rad/s 表示每秒转一圈。此处只读。",
+            "碰撞盒沿自身三轴的完整边长。旋转刚体不会改变这些长度。此处只读。"
+        ];
         BodySnapshot? prior = null;
         var doc = view.Scene;
         double time = view.Time, next = 0;
@@ -130,12 +143,16 @@ sealed partial class Studio
                 Drag(label);
                 if (title != null) { dragLabels.Add(title); Drag(title); }
             }
+            Help(label, names[row] + " " + label.Text, explanations[row], units[row]);
             return Columns("14,*", label, input);
         }
         for (int row = 0; row < names.Length; row++)
         {
             var title = Label(names[row], Gray, 12);
-            fields.Add(Columns("48,*,*,*,31", title, Cell(row, 0, title), Cell(row, 1), Cell(row, 2), Label(" " + units[row], Gray, 11)));
+            var suffix = Label(" " + units[row], Gray, 11);
+            fields.Add(Columns("48,*,*,*,31", title, Cell(row, 0, title), Cell(row, 1), Cell(row, 2), suffix));
+            Help(title, names[row], explanations[row], units[row]);
+            Help(suffix, names[row], explanations[row], units[row]);
         }
         fields.Add(restore);
         fields.Add(note);

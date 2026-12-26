@@ -209,7 +209,28 @@ sealed partial class Studio
                 write(check.IsChecked == true);
                 Update();
             };
-            body.Children.Add(Columns("112,*", Label(title, White, 12), check));
+            var label = Label(title, White, 12);
+            label.Tag = title + ".Label";
+            var explanation = title switch
+            {
+                "垂直视角" => "反转自由飞行时鼠标上下移动对应的俯仰方向。水平转向保持不变。",
+                "地面网格" => "在场景的 XZ 平面上显示参考线，方便估算距离。参考线不会阻挡物体，也不会出现在游戏画面里。",
+                "自动密度" => "缩远时扩大每格的距离，靠近时显示更细的网格。关闭后保留当前间距，移动吸附步长不受影响。",
+                "手柄吸附" => "拖动变换手柄时，以本次拖动的起点为基准按指定步长改变数值。按住 Ctrl 可临时切换吸附状态。",
+                "顶点吸附" => "使用移动工具把一个网格顶点拖到另一个顶点，便于拼接边角。勾选后持续启用，也可临时按住 V。与表面吸附互斥。",
+                "表面吸附" => "使用移动工具让对象贴到目标表面，适合摆放桌面道具。勾选后持续启用，也可临时按住 Ctrl + Shift。与顶点吸附互斥。",
+                "变换手柄" => "在选中对象上显示可拖动的轴和旋转环。隐藏后仍可在检查器修改变换。",
+                "选中描边" => "勾勒选中对象的轮廓，方便在密集场景中确认选区。只影响场景视图。",
+                "对象中心" => "标记选中对象的网格包围盒中心。这个点可能偏离变换原点。",
+                "方向罗盘" => "显示场景坐标轴在当前视角下的方向。移动相机时可用它辨认朝向。",
+                "碰撞体" => "用线框显示游戏模块提供的碰撞形状。可用来排查模型还未接触却已发生碰撞的情况。",
+                "相机视锥" => "在场景中画出游戏相机的可视范围，帮助判断哪些物体可能出现在游戏画面内。",
+                "自定义 Gizmos" => "显示脚本通过 IGizmoDrawer 绘制的轨迹、范围等辅助图形。有些脚本只在选中对象时绘制。",
+                _ => info
+            };
+            Help(label, title, explanation);
+            Help(check, title, explanation);
+            body.Children.Add(Columns("112,*", label, check));
         }
 
         TextBox Number(TextBlock label, string key, Func<float> read, Action<float> write,
@@ -262,11 +283,31 @@ sealed partial class Studio
         {
             var label = Label(title, White, 12);
             var input = Number(label, title, read, write, min, max, step, valid);
-            body.Children.Add(Columns("112,*,36", label, input, Label("  " + unit, Gray, 11)));
+            var explanation = title switch
+            {
+                "垂直视野" => "场景相机在垂直方向能看到的角度。值越大，画面容纳的范围越广，边缘的透视感越强。仅影响透视模式。",
+                "近裁剪面" => "比这个距离更靠近场景相机的部分会被裁掉。靠近模型时若表面消失，可适当调小。必须小于远裁剪面。",
+                "远裁剪面" => "场景相机看不到超出此深度的部分。远处模型消失时可尝试调大。必须大于近裁剪面。",
+                "飞行速度" => "按住右键并用 WASD 或 QE 导航时的基础速度。滚轮调速，按住 Shift 临时加速。不会改变玩家速度。",
+                "鼠标灵敏度" => "自由飞行时鼠标移动量与相机转角的比例。设为 0.5 后，同样的鼠标位移只转动默认角度的一半。",
+                "固定间距" => "相邻网格细线之间的距离。输入后自动显示网格并关闭自动密度，吸附步长保持原值。",
+                "旋转" => "开启吸附后，每一步旋转的角度。输入 360/8 可让手柄每次转过八分之一圈。",
+                "缩放" => "开启吸附后，手柄每一步增加或减少的缩放值。步长为 0.1 时，缩放可从 2 增至 2.1。",
+                _ => title
+            };
+            Help(label, title, explanation, unit);
+            Help(input, title, explanation, unit);
+            var suffix = Label("  " + unit, Gray, 11);
+            Help(suffix, title, explanation, unit);
+            body.Children.Add(Columns("112,*,36", label, input, suffix));
         }
         void Triple(string name, Func<Vector3> read, Action<Vector3> write, bool steps)
         {
             var title = Label(name, White, 12);
+            title.Tag = name + ".Label";
+            var explanation = steps
+                ? "移动手柄每一步的距离。锁定时三个轴使用相同步长，解锁后可分别设置。网格的显示间距不会随之变化。"
+                : "场景相机环绕时对准的世界坐标。修改它会平移观察范围，场景对象保持原位。";
             var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
             header.Children.Add(title);
             if (steps)
@@ -278,6 +319,9 @@ sealed partial class Studio
                     Update();
                 }, "联动 XYZ 步长");
                 chain.Tag = "link";
+                void ExplainLink() => Help(chain, "联动移动步长", "开启时先将 X 的步长复制到 Y 和 Z。之后编辑任意一个轴，三个轴都会更新。");
+                chain.Click += (_, _) => ExplainLink();
+                ExplainLink();
                 header.Children.Add(chain);
             }
             var triple = new Grid { ColumnDefinitions = new("*,*,*") };
@@ -294,8 +338,11 @@ sealed partial class Studio
                 var box = Number(label, name + "." + label.Text, () => read()[axis], Write,
                     steps ? .001f : -10000, steps ? 1000 : 10000, .01f);
                 if (axis == 0) BindNumberDrag(title, box, .01f, steps ? .001f : -10000, steps ? 1000 : 10000, value => { Write(value); Update(); });
+                Help(label, name + " " + label.Text, explanation, "m");
+                Help(box, name + " " + label.Text, explanation, "m");
                 Put(triple, Columns("16,*", label, box), axis);
             }
+            Help(title, name, explanation + " 拖动此标题调整 X 轴。", "m");
             body.Children.Add(Columns("86,*", header, triple));
         }
 
@@ -337,7 +384,11 @@ sealed partial class Studio
                 }, .001f, 1000, .01f);
                 var spacing = Label("", Mint, 12, true);
                 updates.Add(() => spacing.Text = $"每格 {view.GridSpacing:0.###} m   ·   主线 {view.GridSpacing * 10:0.###} m");
-                body.Children.Add(Columns("112,*", Label("当前间距", White, 12), spacing));
+                var spacingLabel = Label("当前间距", White, 12);
+                const string spacingHelp = "显示参考网格每格的实际距离。每十格有一条主线，便于估算较大的距离。";
+                Help(spacingLabel, "当前间距", spacingHelp, "m");
+                Help(spacing, "当前间距", spacingHelp, "m");
+                body.Children.Add(Columns("112,*", spacingLabel, spacing));
                 var match = Btn("将当前间距用作 XYZ 移动步长", () =>
                 {
                     view.MoveSnap = new(view.GridSpacing);
@@ -345,6 +396,7 @@ sealed partial class Studio
                     Update();
                     Log($"移动吸附已开启   ·   XYZ 每步 {view.GridSpacing:0.###} m");
                 });
+                Help(match, "同步吸附步长", "将当前每格的距离复制到三个轴，开启吸附与步长联动。之后网格密度变化不会再次同步。");
                 match.HorizontalAlignment = HorizontalAlignment.Stretch;
                 body.Children.Add(match);
                 note = "改变显示密度不会自动改变吸附步长";
@@ -385,6 +437,13 @@ sealed partial class Studio
         body.Children.Add(feedback);
         var defaults = Btn("恢复默认", () => { reset(); feedback.IsVisible = false; Update(); });
         defaults.Height = 23; defaults.Padding = new(9, 0);
+        Help(defaults, "恢复默认", sheet switch
+        {
+            SceneSheet.Camera => "重置场景视角、观察中心、视野和裁剪距离。飞行速度、灵敏度及反转设置取自偏好设置。",
+            SceneSheet.Grid => "恢复自动密度并按偏好设置决定是否显示地面网格，吸附步长保持不变。",
+            SceneSheet.Snap => "关闭吸附并恢复联动，移动步长为 1 米，旋转为 15 度，缩放为 0.1。",
+            _ => "恢复场景辅助显示，关闭碰撞体、视锥与对象中心标记。地面网格按偏好设置显示。"
+        });
         var footer = Box(Columns("*,Auto", Label(note, "C1C3C7", 11), defaults), "2B2C2E", 0);
         footer.Padding = new(12, 6);
         root.Children.Add(footer);

@@ -108,6 +108,8 @@ sealed partial class Studio
             controls.Add(button);
         }
         public override void Control(Control control) => controls.Add(control);
+        public override void SetTooltip(Control control, string title, string explanation, string unit = "")
+            => Help(control, title, explanation, unit);
         public override void FloatField(string field, string title)
         {
             var initial = Playback.Catalog(host.project.Module)[component][field];
@@ -118,7 +120,7 @@ sealed partial class Studio
                 (n, value) => n with { Components = new(n.Components)
                     { [component] = new(n.Components[component]) { [field] = value } } }, name, title);
             input.Tag = component + "." + field;
-            controls.Add(Columns("84,*", name, input));
+            host.ScriptRow(controls, component, field, name, input, initial);
         }
     }
 

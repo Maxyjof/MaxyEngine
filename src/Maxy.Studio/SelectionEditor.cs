@@ -44,7 +44,7 @@ sealed partial class Studio
             var input = SelectionNumber(selected, Current, Sync, field.Read, field.Write, label, field.Label,
                 min: field.Min, max: field.Max);
             input.Tag = field.Key;
-            body.Children.Add(Columns("84,*,40", label, input, Label("  " + field.Unit, Gray, 11)));
+            ModuleRow(body.Children, field, label, input);
         }
         var catalog = Playback.Catalog(project.Module);
         foreach (var key in nodes[0].Components.Keys.Where(k => nodes.All(n => n.Components.ContainsKey(k))))
@@ -52,6 +52,7 @@ sealed partial class Studio
             var states = nodes.Select(n => !n.DisabledComponents.Contains(key)).Distinct().ToArray();
             var toggle = new CheckBox { Content = Playback.Title(project.Module, key), IsChecked = states.Length == 1 ? states[0] : null };
             toggle.Click += (_, _) => { if (Current()) SetEnabled(key, toggle.IsChecked == true); };
+            Help(toggle, Playback.Title(project.Module, key), Playback.Tooltip(project.Module, key) + " 同时启用或禁用所选对象的此组件。");
             body.Children.Add(toggle);
             if (!catalog.TryGetValue(key, out var fields)) continue;
             foreach (var (property, initial) in fields)
@@ -64,7 +65,7 @@ sealed partial class Studio
                     return n with { Components = new(n.Components) { [key] = copy } };
                 }, caption, property);
                 input.Tag = key + "." + property;
-                body.Children.Add(Columns("84,*", caption, input));
+                ScriptRow(body.Children, key, property, caption, input, initial);
             }
             TypedInspectorFields(body.Children, key, selected, Current, Sync);
         }

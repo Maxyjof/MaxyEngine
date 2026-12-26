@@ -18,7 +18,18 @@ sealed partial class Studio
         _ = SettingsWindow(build).ShowDialog(this);
     }
 
-    static Grid NumberSetting(string caption, TextBox input, string unit, float step, float min, float max, int labelWidth = 134)
+    sealed record SettingTarget(Control Input);
+
+    static Grid SettingRow(string columns, string caption, string explanation, Control input)
+    {
+        var label = Label(caption, Gray, 12);
+        label.Tag = new SettingTarget(input);
+        Help(label, caption, explanation);
+        Help(input, caption, explanation);
+        return Columns(columns, label, input);
+    }
+
+    static Grid NumberSetting(string caption, string explanation, TextBox input, string unit, float step, float min, float max, int labelWidth = 134)
     {
         var label = Label(caption, Gray, 12);
         label.Tag = input;
@@ -26,7 +37,11 @@ sealed partial class Studio
         AutomationProperties.SetName(input, caption);
         var range = FormattableString.Invariant($"{min} – {max}");
         ToolTip.SetTip(input, $"{caption}    {range} {unit}\n{NumericExpression.Hint}");
-        var line = Columns($"{labelWidth},94,12,*", label, input, new Border(), Label($"{unit}      {range}", "AEAEAE", 12));
+        var suffix = Label($"{unit}      {range}", "AEAEAE", 12);
+        Help(label, caption, $"{explanation}  范围 {range}。", unit);
+        Help(input, caption, explanation, unit);
+        Help(suffix, caption, explanation, unit);
+        var line = Columns($"{labelWidth},94,12,*", label, input, new Border(), suffix);
         line.MinHeight = 24;
         return line;
     }
@@ -36,11 +51,15 @@ sealed partial class Studio
     {
         var labels = window.GetVisualDescendants().OfType<TextBlock>().Where(l => l.Tag is TextBox).ToArray();
         if (labels.Length != expected) throw new InvalidOperationException("数值标签数量不正确");
+        foreach (var caption in window.GetVisualDescendants().OfType<TextBlock>().Where(l => l.Tag is SettingTarget))
+            if (!HasHelp(caption) || !HasHelp(((SettingTarget)caption.Tag!).Input))
+                throw new InvalidOperationException($"设置项 {caption.Text} 缺少提示");
         using var pointer = new Pointer(54, PointerType.Mouse, true);
         var left = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
         foreach (var label in labels)
         {
             var input = (TextBox)label.Tag!;
+            if (!HasHelp(label) || !HasHelp(input)) throw new InvalidOperationException($"数值项 {label.Text} 缺少提示");
             var original = input.Text!;
             var start = label.TranslatePoint(new Point(8, 6), window)!.Value;
             var before = float.Parse(original, CultureInfo.InvariantCulture);
@@ -142,7 +161,7 @@ sealed partial class Studio
             ToolTip.SetTip(label, value);
             return label;
         }
-        static Grid Setting(string caption, Control input) => Columns("150,*", Label(caption, Gray, 12), input);
+        static Grid Setting(string caption, string explanation, Control input) => SettingRow("150,*", caption, explanation, input);
         static void Section(StackPanel panel, string name, params Grid[] fields)
         {
             var title = Box(Label(name, White, 12, true), "454545", 0);
@@ -189,32 +208,55 @@ sealed partial class Studio
         var limits = Options(heights.Select(h => $"{h * 16 / 9} × {h}").ToArray());
         var executable = Field(project.ModuleName);
         var backend = Options("托管  (.NET JIT)", "Microsoft Native AOT  (暂不支持导出)");
+        const string backendHelp = "编辑器试玩使用 .NET JIT。Microsoft Native AOT 目前只可保存配置，暂不支持导出。";
+        const string nameHelp = "只填写文件名，系统会添加 .exe 后缀。留空时使用游戏模块名。";
+        const string previewHelp = "根据当前设置预览启动模式、渲染上限和目标帧率。";
+        const string pathHelp = "相对于构建目录的输出路径。实际构建时会填入时间戳。";
+        Help(backend, "脚本后端", backendHelp);
+        Help(executable, "可执行文件名", nameHelp);
         var projectSlot = new Border();
         var buildSlot = new Border();
         var projectPage = new StackPanel();
         var qualityPage = new StackPanel();
         var buildPage = new StackPanel();
-        Section(projectPage, "项目信息", Setting("项目目录", Value(project.Root)),
-            Setting("游戏模块", Value(project.ModuleName + ".dll")), Setting("启动场景", Value(Path.GetFileName(project.ScenePath))));
-        Section(projectPage, "独立播放器", Setting("脚本后端", projectSlot), Setting("窗口标题", title),
-            NumberSetting("窗口宽度", width, "逻辑像素", 1, 640, 3840, 150),
-            NumberSetting("窗口高度", height, "逻辑像素", 1, 480, 2160, 150),
-            Setting("显示模式", fullscreen), Setting("窗口缩放", resizable), Setting("全屏快捷键", switchFullscreen));
+        Section(projectPage, "项目信息",
+            Setting("项目目录", "当前项目的根目录，项目设置保存在其中的 ProjectSettings.json。", Value(project.Root)),
+            Setting("游戏模块", "加载项目脚本所用的 .NET 程序集。修改脚本后需要重新编译。", Value(project.ModuleName + ".dll")),
+            Setting("启动场景", "独立播放器启动时首先加载的场景。", Value(Path.GetFileName(project.ScenePath))));
+        Section(projectPage, "独立播放器",
+            Setting("脚本后端", backendHelp, projectSlot),
+            Setting("窗口标题", "独立播放器标题栏显示的文字，与可执行文件名分开设置。", title),
+            NumberSetting("窗口宽度", "独立播放器以窗口模式启动时的宽度。系统显示缩放会影响实际像素数。", width, "逻辑像素", 1, 640, 3840, 150),
+            NumberSetting("窗口高度", "独立播放器以窗口模式启动时的高度。系统显示缩放会影响实际像素数。", height, "逻辑像素", 1, 480, 2160, 150),
+            Setting("显示模式", "勾选后播放器以全屏启动。窗口宽高用于窗口模式。", fullscreen),
+            Setting("窗口缩放", "允许玩家拖动窗口边框调整大小。渲染像素数仍受分辨率上限限制。", resizable),
+            Setting("全屏快捷键", "允许玩家按 F11 在窗口和全屏之间切换。", switchFullscreen));
         projectPage.Children.Add(Note("左右拖动宽度或高度标签可调整数值。全屏启动时，此尺寸用于返回窗口模式。"));
-        Section(qualityPage, "渲染与刷新", Setting("图形接口", Value("Vulkan 1.3")), Setting("渲染分辨率上限", limits),
-            NumberSetting("目标帧率", rate, "FPS", 1, 24, 240, 150), Setting("逻辑更新", Value("固定 60 Hz")));
+        Section(qualityPage, "渲染与刷新",
+            Setting("图形接口", "独立播放器使用的渲染接口。运行设备及驱动需支持该版本。", Value("Vulkan 1.3")),
+            Setting("渲染分辨率上限", "窗口超过上限时按比例降低内部渲染分辨率。较低的上限能减轻 GPU 负担，但画面可能变模糊。", limits),
+            NumberSetting("目标帧率", "独立播放器每秒计划绘制的帧数。降低它可以减轻渲染负担，逻辑仍按 60 Hz 更新。", rate, "FPS", 1, 24, 240, 150),
+            Setting("逻辑更新", "每秒执行 60 次固定步长更新，与画面刷新频率分开。", Value("固定 60 Hz")));
         qualityPage.Children.Add(Note("独立播放器保持窗口宽高比，按需降低内部分辨率。实际帧率取决于设备和负载。"));
-        Section(qualityPage, "运行行为", Setting("后台运行", background), Setting("游戏界面", hudEnabled), Setting("操作提示", showHints));
+        Section(qualityPage, "运行行为",
+            Setting("后台运行", "切换到其他窗口后仍继续运行游戏，可能增加后台功耗。", background),
+            Setting("游戏界面", "控制独立播放器的游戏信息和操作提示。关闭后仍可看到暂停和结果界面。", hudEnabled),
+            Setting("操作提示", "在游戏画面底部显示按键说明。需要先启用游戏界面。", showHints));
         qualityPage.Children.Add(Note("关闭后台运行时，切走窗口会暂停游戏，按空格继续。隐藏 HUD 后仍会显示暂停和游戏结果。"));
 
         var suffix = Label(" .exe", Gray, 12);
         var output = Value("");
         var backendNote = Note("");
         var summary = Value("");
-        Section(buildPage, "目标平台", Setting("平台", Value("Windows   /   x64")), Setting("脚本后端", buildSlot),
-            Setting("启动场景", Value(Path.GetFileName(project.ScenePath))), Setting("播放器预览", summary));
-        Section(buildPage, "输出", Setting("可执行文件名", Columns("*,32", executable, suffix)),
-            Setting("构建目录", Value(Path.Combine(Program.Root, "Builds"))), Setting("相对路径预览", output));
+        Section(buildPage, "目标平台",
+            Setting("平台", "生成的独立播放器面向此操作系统和处理器架构。", Value("Windows   /   x64")),
+            Setting("脚本后端", backendHelp, buildSlot),
+            Setting("启动场景", "独立播放器启动时首先加载的场景。", Value(Path.GetFileName(project.ScenePath))),
+            Setting("播放器预览", previewHelp, summary));
+        Section(buildPage, "输出",
+            Setting("可执行文件名", nameHelp, Columns("*,32", executable, suffix)),
+            Setting("构建目录", "每次构建在此目录下创建单独的子目录。分发时保留完整子目录。", Value(Path.Combine(Program.Root, "Builds"))),
+            Setting("相对路径预览", pathHelp, output));
         buildPage.Children.Add(backendNote);
 
         var message = Label("", Gray, 12);
@@ -311,6 +353,7 @@ sealed partial class Studio
             if (name.Length == 0) name = project.ModuleName;
             output.Text = project.ModuleName + "-[时间戳]" + Path.DirectorySeparatorChar + name + ".exe";
             ToolTip.SetTip(output, output.Text);
+            Help(output, "相对路径预览", pathHelp);
             backendNote.Foreground = Ink(native ? "F5C47C" : Gray);
             backendNote.Text = native
                 ? "Native AOT 需要在编译时注册游戏模块。当前仅验证了内核，尚未接入独立播放器。编辑器试玩仍使用 .NET JIT。"
@@ -319,6 +362,7 @@ sealed partial class Studio
             showHints.IsEnabled = hudEnabled.IsChecked == true;
             summary.Text = "请检查项目设置";
             ToolTip.SetTip(summary, summary.Text);
+            Help(summary, "播放器预览", previewHelp);
             if (loadError != null) { Warn(loadError); return null; }
             if (backend.SelectedIndex < 0) { Warn("请选择脚本后端。"); return null; }
             if (!rateDraft.TryInt(out int fps) || limits.SelectedIndex < 0)
@@ -352,6 +396,7 @@ sealed partial class Studio
             var mode = draft.Fullscreen ? "全屏" : $"窗口 {w} × {h}";
             summary.Text = $"{mode}   ·   最高 {draft.MaxRenderHeight}p   ·   {fps} FPS";
             ToolTip.SetTip(summary, summary.Text);
+            Help(summary, "播放器预览", previewHelp);
             save.IsEnabled = true;
             export.IsEnabled = !native && hasPlayer;
             if (native) Warn("Native AOT 暂仅支持保存。试玩使用 .NET JIT。");

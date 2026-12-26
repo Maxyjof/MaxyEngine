@@ -45,6 +45,24 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
 
         var fields = new StringBuilder();
         var typed = new StringBuilder();
+        var tips = new StringBuilder();
+        void AddTip(ISymbol symbol, string field)
+        {
+            for (ISymbol? current = symbol; current != null; current = current switch
+            {
+                IPropertySymbol p => p.OverriddenProperty,
+                INamedTypeSymbol t => t.BaseType,
+                _ => null
+            })
+            {
+                var attr = current.GetAttributes().FirstOrDefault(a =>
+                    a.AttributeClass?.ToDisplayString() == "Maxy.Runtime.TooltipAttribute");
+                if (attr?.ConstructorArguments is not [{ Value: string text }]) continue;
+                tips.AppendLine($"        registry.SetTooltip({Quote(type.Name)}, {field}, {Quote(text)});");
+                break;
+            }
+        }
+        AddTip(type, "null");
         // Studio can compile projects that still reference the older, float-only SDK.
         bool supportsTyped = syntax.SemanticModel.Compilation.GetTypeByMetadataName("Maxy.Runtime.TypedField") != null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -67,6 +85,7 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
                   valueType.TypeKind == TypeKind.Enum ||
                   valueType.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4"))) continue;
             if (!seen.Add(member.Name)) continue;
+            AddTip(member, Quote(member.Name));
             var (title, unit) = Label(member);
             var declaring = owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var arguments = $"{Quote(member.Name)}, {title}, {unit}, (({declaring})prototype).@{member.Name}, " +
@@ -81,7 +100,7 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
         // Read actual defaults once, including property initializers and constructor assignments.
         if (fields.Length != 0 || typed.Length != 0) code.AppendLine($"        var prototype = new {name}();");
         code.Append($"        registry.Add({Quote(type.Name)}, {Label(type).Title}, static () => new {name}()")
-            .Append(fields).AppendLine(");").Append(typed);
+            .Append(fields).AppendLine(");").Append(typed).Append(tips);
         var icon = Bases(type).SelectMany(t => t.GetAttributes()).FirstOrDefault(a =>
             a.AttributeClass?.ToDisplayString() == "Maxy.Runtime.EditorIconAttribute");
         if (icon?.ConstructorArguments is [{ Value: string key }, var path])

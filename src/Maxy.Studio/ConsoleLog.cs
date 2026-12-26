@@ -163,10 +163,11 @@ sealed partial class Studio
             button.MinHeight = 0; button.Height = 20;
             button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5,
                 Children = { SeverityIcon(i, 12), totals[i] } };
-            Describe(button, "只查看" + levelNames[i] + "消息");
+            Help(button, levelNames[i] + "消息总数", "点击清空搜索条件并打开控制台，仅显示该级别的消息。");
             counts.Children.Add(button);
         }
         counts.Children.Add(Divider());
+        Help(stats, "主视图绘制统计", "依次显示渲染分辨率、三角形数和绘制耗时。显示“缓存”时复用上次绘制的图像。");
         stats.Margin = new(4, 0, 9, 0);
         return Box(Columns("*,Auto,Auto,Auto", message, counts, stats, Label("Vulkan   ·   Maxy 0.3.9   ", Mint, 11)), "242628", 0);
     }

@@ -158,13 +158,14 @@ sealed partial class Studio
             body.Children.Add(content);
             return content;
         }
-        static void Line(StackPanel stack, string name, Control input)
+        static void Line(StackPanel stack, string name, string explanation, Control input)
         {
-            var line = Columns("134,*", Label(name, Gray, 12), input);
+            var line = SettingRow("134,*", name, explanation, input);
             line.MinHeight = 24;
             stack.Children.Add(line);
         }
         var filter = Field("搜索设置    Ctrl + F");
+        Help(filter, "搜索设置", "按 Ctrl + F 聚焦搜索框。清空关键词可恢复全部分类。");
         filter.Margin = new(10, 11);
         filter.Background = Ink("222222");
         var nav = new StackPanel { Spacing = 1 };
@@ -196,31 +197,34 @@ sealed partial class Studio
         var invert = Check("反转鼠标 Y 轴");
         var grid = Check("默认显示地面网格");
         var camera = Section(scene, "场景视图默认值");
-        camera.Children.Add(NumberSetting("飞行速度", fly, "m/s", .05f, .1f, 100));
-        camera.Children.Add(NumberSetting("鼠标灵敏度", look, "倍", .01f, .1f, 5));
-        Line(camera, "垂直视角", invert);
-        Line(camera, "网格", grid);
+        camera.Children.Add(NumberSetting("飞行速度", "场景相机的默认移动速度。按住右键滚动滚轮可临时调整当前视图。", fly, "m/s", .05f, .1f, 100));
+        camera.Children.Add(NumberSetting("鼠标灵敏度", "控制鼠标移动相同距离时场景相机转过的角度。数值越大，转向越快。", look, "倍", .01f, .1f, 5));
+        Line(camera, "垂直视角", "反转场景相机上下观察的方向，不影响游戏内相机。", invert);
+        Line(camera, "网格", "决定场景视图默认是否显示地面参考线。隐藏网格不会关闭吸附。", grid);
         camera.Children.Add(Info("左右拖动参数名可微调数值。场景工具栏中的相机调整只影响当前视图。"));
         var keys = Section(scene, "常用导航");
-        Line(keys, "自由飞行", Info("透视模式下按住右键，W A S D 移动，Q 下降，E 上升"));
-        Line(keys, "调整速度", Info("Shift 加速，按住右键滚动滚轮调速"));
-        Line(keys, "环绕 / 平移", Info("Alt + 左键拖动环绕，中键拖动平移"));
-        Line(keys, "聚焦选中对象", Info("F"));
+        Line(keys, "自由飞行", "在透视视图按住右键转向，用 WASD 移动，Q 和 E 控制升降。", Info("透视模式下按住右键，W A S D 移动，Q 下降，E 上升"));
+        Line(keys, "调整速度", "按住 Shift 临时加速。按住右键滚动滚轮调整当前视图的飞行速度。", Info("Shift 加速，按住右键滚动滚轮调速"));
+        Line(keys, "环绕 / 平移", "按住 Alt 拖动左键围绕焦点旋转。拖动中键可保持观察方向移动视野。", Info("Alt + 左键拖动环绕，中键拖动平移"));
+        Line(keys, "聚焦选中对象", "选中对象后在场景视图按 F，将视野移到对象附近。", Info("F"));
 
         var scripts = new StackPanel();
         var rider = Field("自动检测 JetBrains Rider");
         var browse = ActionButton("浏览…", () => { });
         var tools = Section(scripts, "外部工具");
-        Line(tools, "Rider 路径", Columns("*,7,Auto", rider, new Border(), browse));
+        const string riderHelp = "选择 Rider 可执行文件。留空时依次检查 MAXY_RIDER、系统 PATH 和 Windows 安装记录。";
+        Help(rider, "Rider 路径", riderHelp);
+        Help(browse, "浏览", "从本机选择 Rider 可执行文件。");
+        Line(tools, "Rider 路径", riderHelp, Columns("*,7,Auto", rider, new Border(), browse));
         var detected = Info("", "A9BDD4");
-        Line(tools, "实际使用", detected);
+        Line(tools, "实际使用", "编辑器打开脚本时使用的 Rider 程序位置。未手动指定时显示自动检测结果。", detected);
         tools.Children.Add(Info("路径留空时，依次检测 MAXY_RIDER、系统 PATH 和 Windows 安装记录。"));
         var debounceField = Field();
         var speedDraft = new DraftNumber(fly, false);
         var lookDraft = new DraftNumber(look, false);
         var delayDraft = new DraftNumber(debounceField);
         var compilation = Section(scripts, "脚本编译");
-        compilation.Children.Add(NumberSetting("合并等待时间", debounceField, "毫秒", 1, 30, 2000));
+        compilation.Children.Add(NumberSetting("合并等待时间", "最后一次脚本变化后等待多久再编译。连续保存多个文件时可适当增大。按 F5 可直接检查最新代码。", debounceField, "毫秒", 1, 30, 2000));
         compilation.Children.Add(Info("保存脚本后，编辑器会短暂等待，将连续变化合并为一次编译。按 Ctrl + P 或 F5 可直接检查最新代码。"));
         compilation.Children.Add(Info("试玩期间的修改会在停止后加载。"));
 
@@ -228,16 +232,16 @@ sealed partial class Studio
         var enabled = Check("允许本机 MCP 客户端连接");
         var allow = Check("允许客户端修改编辑器内容");
         var access = Section(automation, "本地访问");
-        Line(access, "MCP 服务", enabled);
-        Line(access, "编辑权限", allow);
+        Line(access, "MCP 服务", "允许本机 MCP 客户端连接打开的编辑器。关闭后仍可使用独立命令行工具。", enabled);
+        Line(access, "编辑权限", "开启后，已连接的客户端可以修改编辑器内容。此偏好适用于本机的所有项目，请仅允许可信客户端访问。", allow);
         var notice = Info("");
         access.Children.Add(notice);
         var session = Section(automation, "当前会话");
         var connection = Info(McpStatus, "B6CEE9");
-        Line(session, "服务状态", connection);
-        Line(session, "指定此窗口", Info($"Maxy.Mcp --pid {Environment.ProcessId}"));
-        Line(session, "当前项目", Info(project.Name));
-        Line(session, "自定义技能", Info("启动工具时添加 --skills <目录>，每个技能子目录包含 SKILL.md。"));
+        Line(session, "服务状态", "显示本窗口 MCP 服务的实时状态。修改访问设置后需保存才能生效。", connection);
+        Line(session, "指定此窗口", "同时打开多个编辑器时，用此命令指定当前进程。重启编辑器后进程编号可能变化。", Info($"Maxy.Mcp --pid {Environment.ProcessId}"));
+        Line(session, "当前项目", "连接此编辑器窗口的客户端将访问这里显示的项目。", Info(project.Name));
+        Line(session, "自定义技能", "用 --skills 指向技能根目录。每个子目录放一份 SKILL.md，供客户端读取操作说明。", Info("启动工具时添加 --skills <目录>，每个技能子目录包含 SKILL.md。"));
         var mcpDirectory = Path.Combine(Program.Root, "Tools", "Mcp");
         var skills = Path.Combine(mcpDirectory, "Skills");
         var clients = Row(6);
@@ -267,7 +271,9 @@ sealed partial class Studio
             }
             catch (Exception ex) { notice.Text = ex.Message; }
         }));
-        Line(session, "客户端", clients);
+        Help(clients.Children[0], "复制 MCP 配置", "按当前访问选项生成客户端配置并复制到剪贴板。关闭服务或编辑权限时生成只读配置。");
+        Help(clients.Children[1], "打开技能目录", "在文件管理器中查看随编辑器安装的 MCP 技能。");
+        Line(session, "客户端", "将配置复制到 MCP 客户端，或打开存放技能说明的目录。", clients);
         session.Children.Add(Info("保存后生效。请只允许可信的本机客户端访问。", "ADBACB"));
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => connection.Text = McpStatus;

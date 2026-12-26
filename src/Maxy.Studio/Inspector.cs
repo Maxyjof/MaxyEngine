@@ -134,7 +134,9 @@ sealed partial class Studio
             };
             var title = Label(name, White, 12, true);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTip.SetTip(title, name);
+            if (behaviour != null && Playback.Tooltip(project.Module, behaviour) is { Length: > 0 } help)
+                Help(title, name, help);
+            else ToolTip.SetTip(title, name);
             var arrow = new Avalonia.Controls.Shapes.Path
             {
                 Fill = Ink(Gray),
@@ -420,8 +422,7 @@ sealed partial class Studio
                 var input = SelectionNumber(indices, Current, Sync, field.Read, field.Write, label, field.Label,
                     min: field.Min, max: field.Max);
                 input.Tag = field.Key;
-                ToolTip.SetTip(input, $"{field.Min} – {field.Max} {field.Unit}，Enter 或失焦确认");
-                body.Add(Columns("84,*,40", label, input, Label("  " + field.Unit, Gray, 11)));
+                ModuleRow(body, field, label, input);
             }
         }
         if (def.Scriptable && node.Script.Length > 0)
@@ -461,7 +462,6 @@ sealed partial class Studio
                 foreach (var (key, initial) in defaults)
                 {
                     if (DrawExtensionProperty(body, type, key, node, Current, Sync)) continue;
-                    var unit = Playback.Unit(project.Module, type, key);
                     var name = Label(Playback.Title(project.Module, type, key), Gray, 12);
                     name.TextTrimming = TextTrimming.CharacterEllipsis;
                     var input = SelectionNumber(indices, Current, Sync,
@@ -471,14 +471,7 @@ sealed partial class Studio
                             return n with { Components = new(n.Components) { [type] = copy } };
                         }, name, key);
                     input.Tag = type + "." + key;
-                    if (unit.Length == 0) body.Add(Columns("84,*", name, input));
-                    else
-                    {
-                        var suffix = Label("  " + unit, Gray, 11);
-                        suffix.TextTrimming = TextTrimming.CharacterEllipsis;
-                        ToolTip.SetTip(suffix, unit);
-                        body.Add(Columns("84,*,40", name, input, suffix));
-                    }
+                    ScriptRow(body, type, key, name, input, initial);
                 }
                 TypedInspectorFields(body, type, indices, Current, Sync);
             }

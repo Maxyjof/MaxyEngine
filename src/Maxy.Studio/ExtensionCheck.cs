@@ -31,8 +31,11 @@ sealed partial class Studio
         Restore(undo, redo);
         Check(Read("Direction") == prior, "undo");
         await Task.Delay(160);
-        Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "角速度  °/s"), "property drawer");
+        Check(inspector.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "角速度" && HasHelp(t)), "property drawer");
         shot("extension-inspector");
+        var fields = inspector.GetVisualDescendants().OfType<TextBlock>().ToArray();
+        await VerifyHelpPopup(fields.Single(t => t.Text == "角速度"), "6 秒", shot, "help-orbit");
+        await VerifyHelpPopup(fields.Single(t => t.Text == "轨迹分段"), "256", shot, "help-segments");
         var tools = ((Menu)menuHost.Child!).Items.OfType<MenuItem>().Single(item => Equals(item.Header, "工具"));
         var menu = tools.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "轨道实验室"));
         menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -47,6 +50,7 @@ sealed partial class Studio
             image.Render(window);
             image.Save(Path.Combine(Program.Root, "Verification", name + ".png"), new PngBitmapEncoderOptions());
         }
+        Check(window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.StartsWith("轨道对象") == true && HasHelp(t)), "custom control tooltip");
         Capture("extension-window");
         var speed = float.Parse(Read("Speed"), System.Globalization.CultureInfo.InvariantCulture);
         Click(window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, "Extension.角速度加倍")));

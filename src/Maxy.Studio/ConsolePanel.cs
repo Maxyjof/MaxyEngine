@@ -45,6 +45,7 @@ sealed partial class Studio
         var filters = Row(1);
         var search = new TextBox { FontSize = 12, MinWidth = 0, Foreground = Ink(White), Tag = "Log.Search" };
         var field = SearchField(search, "搜索日志");
+        Help(search, "搜索日志", "在消息、详情和来源文件中搜索。在日志列表按 Ctrl+F 开始搜索，按 Esc 清空关键词。");
         field.Margin = new(4, 2);
         var toolbar = Columns("Auto,*,Auto", actions, field, filters);
         toolbar.Margin = new(3, 0);
@@ -102,6 +103,13 @@ sealed partial class Studio
         var onPlay = Tool(actions, "Play", "运行时清空", "进入试玩前清空控制台", () => Change(() => clearOnPlay = !clearOnPlay));
         var onError = Tool(actions, "Pause", "错误暂停", "脚本报告错误时暂停试玩", () => Change(() => pauseOnError = !pauseOnError));
         var more = Tool(actions, "Options", "", "控制台选项", () => { });
+        const string collapseHelp = "合并级别、正文、详情、来源位置和关联对象均相同的记录。关闭后可再次看到每条记录。";
+        const string playHelp = "每次开始试玩时清空所有级别的日志，包括筛选隐藏的记录。";
+        const string errorHelp = "试玩脚本报告错误时，在当前模拟步结束后暂停，便于检查对象状态。";
+        Help(collapse, "折叠重复日志", collapseHelp);
+        Help(onPlay, "运行时清空", playHelp);
+        Help(onError, "错误暂停", errorHelp);
+        Help(more, "控制台选项", "设置时间显示、自动跟随和错误暂停，也可重置筛选或复制筛选结果。");
         more.Content = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
@@ -115,21 +123,24 @@ sealed partial class Studio
         more.Click += (_, _) =>
         {
             var menu = new ContextMenu();
-            void Option(string title, bool enabled, Action action)
+            void Option(string title, string explanation, bool enabled, Action action)
             {
                 var item = new MenuItem { Header = (enabled ? "✓  " : "    ") + title };
+                Help(item, title, explanation);
                 item.Click += (_, _) => Change(action);
                 menu.Items.Add(item);
             }
-            Option("折叠重复日志", collapseLogs, () => collapseLogs = !collapseLogs);
-            Option("运行时清空", clearOnPlay, () => clearOnPlay = !clearOnPlay);
-            Option("错误暂停", pauseOnError, () => pauseOnError = !pauseOnError);
-            Option("显示时间", showTime, () => showTime = !showTime);
-            Option("跟随最新消息", followLog, () => followLog = !followLog);
+            Option("折叠重复日志", collapseHelp, collapseLogs, () => collapseLogs = !collapseLogs);
+            Option("运行时清空", playHelp, clearOnPlay, () => clearOnPlay = !clearOnPlay);
+            Option("错误暂停", errorHelp, pauseOnError, () => pauseOnError = !pauseOnError);
+            Option("显示时间", "在日志列表中显示每条消息的记录时间。", showTime, () => showTime = !showTime);
+            Option("跟随最新消息", "新消息出现时自动滚动到列表末尾。查看较早的日志时可关闭。", followLog, () => followLog = !followLog);
             var reset = new MenuItem { Header = "重置筛选" };
+            Help(reset, "重置筛选", "清空搜索关键词并显示所有级别，保留折叠设置。");
             reset.Click += (_, _) => Change(() => { Array.Fill(levelEnabled, true); consoleQuery = ""; });
             menu.Items.Add(reset);
             var copyVisible = new MenuItem { Header = "复制筛选结果", IsEnabled = list.ItemCount != 0 };
+            Help(copyVisible, "复制筛选结果", "将当前筛选出的日志复制到剪贴板。");
             copyVisible.Click += (_, _) => Copy(true);
             menu.Items.Add(copyVisible);
             menu.Open(more);
@@ -146,6 +157,7 @@ sealed partial class Studio
             toggles[i] = button;
         }
         var expand = Tool(filters, "Expand", "", "独立控制台   Ctrl+Shift+C", OpenConsole);
+        Help(expand, "独立控制台", "按 Ctrl+Shift+C 打开独立窗口，与停靠面板共享日志和筛选条件。");
         expand.Content = VectorIcon(ExpandConsoleIcon, White, 13);
         void LayoutDetail(bool visible)
         {
@@ -298,7 +310,7 @@ sealed partial class Studio
                     toggles[i].Opacity = levelEnabled[i] ? 1 : .48;
                     toggles[i].Background = Ink(levelEnabled[i] ? "303338" : "454648");
                     countLabels[i].Text = narrow && counts[i] > 99 ? "99+" : counts[i].ToString();
-                    Describe(toggles[i], $"{levelNames[i]}  {counts[i]} 条   ·   点击{(levelEnabled[i] ? "隐藏" : "显示")}");
+                    Describe(toggles[i], $"{levelNames[i]}  {counts[i]} 条   ·   点击{(levelEnabled[i] ? "隐藏" : "显示")}。计数包含匹配搜索条件的所有重复记录。");
                 }
                 collapse.Background = collapseLogs ? Ink(Blue) : Brushes.Transparent;
                 onPlay.Background = clearOnPlay ? Ink(Blue) : Brushes.Transparent;

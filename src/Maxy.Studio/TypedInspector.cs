@@ -25,7 +25,7 @@ sealed partial class Studio
             var tag = type + "." + field.Name;
             var label = Label(field.Title, Gray, 12);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTip.SetTip(label, $"{field.Title}   ·   {field.Kind}   {field.Unit}".Trim());
+            Help(label, field.Title, $"类型 {field.Kind}，默认值 {field.Default}", field.Unit);
             string Read(Node n) => n.TypedValue(type, field);
             string? Common()
             {
@@ -97,14 +97,7 @@ sealed partial class Studio
             }
             input.Tag = tag;
             AutomationProperties.SetName(input, field.Title);
-            if (field.Unit.Length == 0 || input is Grid) body.Add(Columns("84,*", label, input));
-            else
-            {
-                var suffix = Label("  " + field.Unit, Gray, 11);
-                suffix.TextTrimming = TextTrimming.CharacterEllipsis;
-                ToolTip.SetTip(suffix, field.Unit);
-                body.Add(Columns("84,*,40", label, input, suffix));
-            }
+            ScriptRow(body, type, field.Name, label, input, field.Default);
         }
     }
 

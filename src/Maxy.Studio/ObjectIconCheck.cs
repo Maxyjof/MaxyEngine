@@ -9,6 +9,30 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    async Task VerifyHelpPopup(TextBlock label, string expected, Action<string> shot, string name)
+    {
+        if (ToolTip.GetTip(label) is not ParameterTip tip || !tip.Explanation.Contains(expected) ||
+            !tip.Hint.Contains("左右拖动")) throw new Exception("Missing field help on " + label.Text);
+        // Capture the actual tooltip in the same render target as the editor.
+        ToolTip.SetShouldUseOverlayLayer(label, true);
+        ToolTip.SetPlacement(label, PlacementMode.Bottom);
+        try
+        {
+            ToolTip.SetIsOpen(label, true);
+            await Task.Delay(180);
+            if (!ToolTip.GetIsOpen(label) || !this.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text == tip.Explanation && t.Bounds.Height > 0))
+                throw new Exception("Tooltip did not render: " + name);
+            shot(name);
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(label, false);
+            label.ClearValue(ToolTip.PlacementProperty);
+            label.ClearValue(ToolTip.ShouldUseOverlayLayerProperty);
+        }
+    }
+
     async Task VerifyObjectIcons(Action<string> shot)
     {
         if (project.ModuleName != "Sandbox") return;
@@ -51,6 +75,13 @@ sealed partial class Studio
             Replace(ring with { EditorIcon = "component:Pulse", Components = new() { ["Pulse"] = new(), ["Spin"] = new() } });
             await Task.Delay(160);
             shot("icons-component");
+            foreach (var (key, expected) in new[] { ("Pulse.Speed", "3.14"), ("Pulse.Amplitude", "85%"), ("Spin.Speed", "反向") })
+            {
+                var input = inspector.GetVisualDescendants().OfType<TextBox>().Single(c => Equals(c.Tag, key));
+                var row = (Grid)input.Parent!;
+                if (!row.Children.All(HasHelp)) throw new Exception("Incomplete field help: " + key);
+                await VerifyHelpPopup((TextBlock)row.Children[0], expected, shot, "help-" + key);
+            }
             var toggle = inspector.GetVisualDescendants().OfType<CheckBox>().First(c => c.Tag == null);
             toggle.IsChecked = false;
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

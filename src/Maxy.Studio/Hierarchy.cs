@@ -82,7 +82,7 @@ sealed partial class Studio
             if (e.Key == Key.Escape) { search.Text = ""; view.Focus(); e.Handled = true; }
             if (e.Key == Key.Enter && visibleNodes.Count > 0) { Select([visibleNodes[0]], false); view.Focus(); e.Handled = true; }
         };
-        ToolTip.SetTip(search, "按名称、类型或组件搜索。输入 t:Sway 仅查找类型或组件。\nis:inactive 停用　is:prefab 快照　is:missing 来源缺失　is:script 脚本");
+        Help(search, "搜索层级", "按名称、类型或组件搜索。用 t:Sway 限定类型或组件。\nis:inactive 停用　is:prefab 快照　is:missing 来源缺失　is:script 脚本\n可在状态后加关键词，例如 is:script 星。按 Esc 清空搜索。");
         var create = Btn("", () => { });
         var icons = Row(5);
         icons.Children.Add(VectorIcon("M1 8 H15 M8 1 V15", White, 13));
@@ -174,8 +174,9 @@ sealed partial class Studio
         var counter = Label(filter ? $"{matches.Count}/{nodes.Length}" : nodes.Length.ToString(), "A9A9A9", 11);
         var toggleScene = Twist(sceneFolded && !filter, () => { sceneFolded = !sceneFolded; Tree(); });
         toggleScene.IsEnabled = !filter;
-        ToolTip.SetTip(counter, filter ? "匹配数 / 场景对象总数" : "场景对象总数");
+        Help(counter, "对象数量", filter ? "匹配数量 / 场景对象总数。为保留层级关系而显示的未匹配父对象不计入匹配数量。" : "场景中的全部对象，包含停用和折叠隐藏的对象。");
         var mode = Label("试玩", "A6D3FF", 11);
+        Help(mode, "试玩中", "这里显示正在运行的场景。停止试玩时，运行期间对场景对象的临时修改会还原。");
         mode.IsVisible = view.Game != null;
         mode.Margin = new Thickness(6, 0, 8, 0);
         var heading = Columns("16,22,*,Auto,Auto", toggleScene, VectorIcon(SceneIcon, White, 14), root, mode, counter);

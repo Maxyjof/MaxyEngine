@@ -61,6 +61,7 @@ sealed partial class Studio
         }
         label.PointerPressed += (_, e) =>
         {
+            ToolTip.SetIsOpen(label, false);
             if (pointer != null || !input.IsEffectivelyEnabled || !e.GetCurrentPoint(label).Properties.IsLeftButtonPressed) return;
             label.Focus();
             previous = e.GetPosition(null).X;

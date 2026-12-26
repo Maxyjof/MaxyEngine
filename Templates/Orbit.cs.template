@@ -6,24 +6,33 @@ public enum OrbitDirection { Forward, Reverse }
 // Attach to a root object. Its authored position is the start of the orbit.
 [EditorIcon("Orbit", "M1 10A9 5 0 1 0 19 10A9 5 0 1 0 1 10 M8 10A2 2 0 1 0 12 10A2 2 0 1 0 8 10")]
 [InspectorLabel("轨道运动")]
+[Tooltip("让根对象沿倾斜的圆形轨道运动。")]
 public sealed class Orbit : Behaviour, IGizmoDrawer
 {
     [InspectorLabel("半径", "m")]
+    [Tooltip("轨道半径。取绝对值，设为 0 时停在偏移后的起点。")]
     public float Radius { get; set; } = 3;
     [InspectorLabel("角速度", "°/s")]
+    [Tooltip("每秒扫过的角度。设为 60 时，6 秒绕行一圈。")]
     public float Speed { get; set; } = 60;
     [InspectorLabel("倾角", "°")]
+    [Tooltip("轨道平面相对水平面的角度。设为 90 时沿竖直圆周运动。")]
     public float Tilt { get; set; } = 12;
 
     [InspectorLabel("轨道名称")]
+    [Tooltip("用于区分轨道的名称，不影响运动。")]
     public string RouteName { get; set; } = "主轨道";
     [InspectorLabel("绘制轨迹")]
+    [Tooltip("选中对象时在场景视图显示轨道预览。")]
     public bool Trace = true;
     [InspectorLabel("方向")]
+    [Tooltip("反向时取角速度的相反数。")]
     public OrbitDirection Direction = OrbitDirection.Forward;
     [InspectorLabel("轨迹分段")]
+    [Tooltip("绘制圆形预览的直线段数，绘制时限制在 8 到 256 段。只影响预览精度。")]
     public int Segments = 64;
     [InspectorLabel("中心偏移", "m")]
+    [Tooltip("沿 X、Y、Z 轴移动整条轨道，起点也会随之移动。")]
     public Vector3 OffsetCenter = Vector3.Zero;
 
     private Vector3 origin;

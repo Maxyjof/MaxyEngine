@@ -27,12 +27,22 @@ sealed partial class Studio
             int mask, float step, bool scale = false)
         {
             var titleLabel = Label(title, Gray, 12);
+            var (explanation, unit) = key switch
+            {
+                "Position" => ("根对象使用世界坐标，子对象的位置相对于父对象。移动父对象时子对象会跟随。", "m"),
+                "Rotation" => ("绕 X 轴俯仰、Y 轴偏航、Z 轴翻滚。子对象的旋转相对于父对象。", "°"),
+                _ => ("各轴相对于原始尺寸的倍数。1 表示原尺寸，0.5 表示缩小到一半。父对象的缩放也会影响最终尺寸。", "×")
+            };
             Control heading = titleLabel;
             if (scale)
             {
                 var toggle = ProportionButton(() => view.LinkScale, v => view.LinkScale = v);
                 toggle.Tag = "Scale.Lock";
                 toggle.IsEnabled = !fixedSize;
+                void ExplainLock() => Help(toggle, "等比缩放", fixedSize ? FixedSizeReason :
+                    "锁定后修改任意轴，其他两轴按相同比例变化。解锁后可独立调整各轴。");
+                toggle.Click += (_, _) => ExplainLock();
+                ExplainLock();
                 heading = Columns("*,22", titleLabel, toggle);
             }
             int first = mask == 2 ? 1 : 0;
@@ -67,15 +77,19 @@ sealed partial class Studio
                 Avalonia.Automation.AutomationProperties.SetName(input, hint);
                 var reason = fixedSize && scale ? FixedSizeReason : PlanarReason;
                 if (!enabled) ToolTip.SetTip(axis, reason);
+                Help(axis, title + " " + axis.Text, explanation, unit);
+                Help(input, title + " " + axis.Text, enabled ? explanation : reason, unit);
                 input.PointerEntered += (_, _) =>
                 {
                     var value = input.Text is { Length: > 0 } text ? text : "多值";
                     ToolTip.SetTip(input, enabled ? $"{hint}    {value}\n{NumericExpression.Hint}" : reason);
+                    Help(input, title + " " + axis.Text, enabled ? explanation : reason, unit);
                 };
                 return Columns("16,*", axis, input);
             }
             // The first input aligns with the single-value fields (68 + 16).
             var row = Columns("68,*,*,*", heading, Axis(0), Axis(1), Axis(2));
+            Help(titleLabel, title, explanation, unit);
             row.SizeChanged += (_, _) =>
             {
                 var width = new GridLength(row.Bounds.Width < 275 ? 52 : 68);

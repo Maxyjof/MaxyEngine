@@ -50,6 +50,9 @@ public abstract class EditorGUI
     public abstract void Label(string text);
     public abstract void Button(string caption, Action clicked);
     public abstract void Control(Control control);
+    /// <summary>Attach the editor's parameter help to a custom Avalonia control.</summary>
+    public virtual void SetTooltip(Control control, string title, string explanation, string unit = "")
+        => ToolTip.SetTip(control, $"{title} {unit}\n{explanation}");
 }
 
 public abstract class Editor

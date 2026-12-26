@@ -18,7 +18,7 @@ public sealed class OrbitInspector : Editor
 public sealed class SpeedDrawer : PropertyDrawer
 {
     public override void OnGUI(InspectorGUI gui, string field)
-        => gui.FloatField(field, "角速度  °/s");
+        => gui.FloatField(field, "角速度");
 }
 
 public sealed class OrbitWindow : EditorWindow
@@ -33,8 +33,10 @@ public sealed class OrbitWindow : EditorWindow
     public override void OnGUI(EditorContext context, EditorGUI gui)
     {
         var objects = context.Objects.Where(o => o.Components.Contains(nameof(Orbit))).ToArray();
-        gui.Control(new TextBlock { Text = $"轨道对象    {objects.Length}", FontSize = 17,
-            Foreground = Brushes.White, FontWeight = FontWeight.SemiBold });
+        var count = new TextBlock { Text = $"轨道对象    {objects.Length}", FontSize = 17,
+            Foreground = Brushes.White, FontWeight = FontWeight.SemiBold };
+        gui.SetTooltip(count, "轨道对象", "统计挂载 Orbit 的对象。每圈耗时按角速度的绝对值计算，停转时显示静止。");
+        gui.Control(count);
         if (objects.Length == 0) gui.Label("在检查器中为一个根对象添加轨道运动组件。");
         foreach (var obj in objects)
         {
