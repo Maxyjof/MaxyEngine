@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishAot Condition="'$(NativeCheck)' == 'true'">true</PublishAot>
+    <RuntimeFrameworkVersion Condition="'$(PublishAot)' == 'true'">10.0.16</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+    <DefineConstants>$(DefineConstants);PROJECT_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' != 'true'">
+    <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" Condition="'$(PublishAot)' == 'true'" />
+    <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
+  </ItemGroup>
+</Project>

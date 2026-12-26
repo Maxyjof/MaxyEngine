@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Analyzer Include="SDK/Maxy.Generators.dll" />
+    <Reference Include="Maxy.Networking" HintPath="SDK/Maxy.Networking.dll" Private="false" />
+    <Reference Include="LiteNetLib" HintPath="SDK/LiteNetLib.dll" Private="false" />
     <Reference Include="Maxy.Runtime" HintPath="SDK/Maxy.Runtime.dll" Private="false" />
     <Reference Include="Maxy.Core" HintPath="SDK/Maxy.Core.dll" Private="false" />
     <Reference Include="Maxy.Graphics.Vulkan" HintPath="SDK/Maxy.Graphics.Vulkan.dll" Private="false" />

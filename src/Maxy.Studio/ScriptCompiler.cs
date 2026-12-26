@@ -142,7 +142,7 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
             compilation = CSharpCompilation.Create(moduleName, [CSharpSyntaxTree.ParseText(Usings, Parse, encoding: Encoding.UTF8)],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
                     optimizationLevel: OptimizationLevel.Release, nullableContextOptions: NullableContextOptions.Enable));
-            driver = CSharpGeneratorDriver.Create([new BehaviourGenerator().AsSourceGenerator()], parseOptions: Parse);
+            driver = CSharpGeneratorDriver.Create([new BehaviourGenerator().AsSourceGenerator(), new ReplicationGenerator().AsSourceGenerator()], parseOptions: Parse);
             sdk = refs;
             cached = null;
         }

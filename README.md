@@ -4,6 +4,10 @@
 
 [渲染路线与验收](Docs/25-Rendering-Roadmap.md) · [环境与实时光照](Docs/22-Lighting.md) · [参数单位与悬停帮助](Docs/21-ParameterHelp.md) · [0.3.9 表达式、层级与编辑器扩展](Docs/20-Studio-0.3.9.md) · [0.3.8 对象图标、启用状态与 OrbitLab](Docs/19-Studio-0.3.8.md) · [0.3.7 面板停靠与项目浏览](Docs/18-Studio-0.3.7.md) · [0.3.6 控制台与编辑器布局](Docs/17-Studio-0.3.6.md) · [0.3.5 刚体监视、性能分析与场景工具](Docs/16-Studio-0.3.5.md) · [0.3.4 双视图调试与数值编辑](Docs/15-Studio-0.3.4.md) · [0.3.3 编辑器和快捷键](Docs/12-Studio-0.3.3.md) · [MCP 连接和自定义技能](Docs/13-MCP.md) · [无窗口 CLI](Docs/14-CLI.md)
 
+## 多人试玩
+
+打开 Sandbox 或新建可编程项目，点击顶栏「联机」，选择 2 人并启动。用 WASD 移动，靠近金币按 E。新建项目可在 `Code/NetworkArena.cs` 中编辑复制字段和服务器 RPC。详见[联机模块与多人试玩](Docs/28-Networking.md)。
+
 ## 第一次运行
 
 运行开发版或双击完整发布包的 Maxy.exe。在欢迎页新建可编程项目，参照 [Rider 和快速试玩指南](Docs/11-Iteration.md)。也可选择内置 Sandbox 展厅。选中珊瑚色圆环，在检查器中添加「自转」组件，把转速改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。

@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
     <ProjectReference Include="../Maxy.Core/Maxy.Core.csproj" />
     <ProjectReference Include="../Maxy.Graphics.Vulkan/Maxy.Graphics.Vulkan.csproj" />
   </ItemGroup>

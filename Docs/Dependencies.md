@@ -9,7 +9,8 @@
 | Maxy.Core、FirstGame | .NET 10 基础类库 | 组件、生命周期和 System.Numerics。无额外 NuGet 图形或物理依赖 |
 | Maxy.Graphics.Vulkan | [Silk.NET.Vulkan、Silk.NET.Core 2.23.0](https://github.com/dotnet/Silk.NET) | MIT。调用 Vulkan，Maxy 自有渲染代码与 GLSL 保留在本仓库 |
 | Silk.NET.Core 的间接引用 | Microsoft.DotNet.PlatformAbstractions 3.1.6、Microsoft.Extensions.DependencyModel 9.0.9 | MIT。保留各包附带的第三方声明 |
-| Maxy.Runtime | Maxy.Core、Maxy.Graphics.Vulkan | 工程、场景和模块接口。当前接口使用渲染顶点类型 |
+| Maxy.Networking | [LiteNetLib 2.1.6](https://github.com/RevenantX/LiteNetLib) | MIT。UDP 传输、可靠有序事件和移动快照 |
+| Maxy.Runtime | Maxy.Core、Maxy.Graphics.Vulkan、Maxy.Networking | 工程、场景和模块接口。当前接口使用渲染顶点类型 |
 | Maxy.Studio 与 Maxy.Player | [Avalonia.Desktop 12.2.2](https://github.com/AvaloniaUI/Avalonia)，编辑器另引 Avalonia.Themes.Fluent 12.2.2 | MIT。窗口、控件、输入与画面显示。编辑器和独立游戏宿主分开发布 |
 | Avalonia 间接引用 | Avalonia 系列组件 12.2.2、Avalonia.BuildServices 12.0.0、MicroCom.Runtime 0.11.7、Tmds.DBus.Protocol 0.94.1 | MIT。包含构建期与非 Windows 平台引用 |
 | Windows UI 原生组件 | Avalonia.Angle.Windows.Natives 2.1.27548.20260419 | ANGLE 的 BSD 类许可。Avalonia 界面合成与 Maxy 三维渲染是两条独立路径，仍可能在界面层看见 ANGLE |

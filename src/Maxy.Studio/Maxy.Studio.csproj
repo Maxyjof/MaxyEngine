@@ -11,6 +11,7 @@
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
     <ProjectReference Include="../Maxy.Editor/Maxy.Editor.csproj" />
     <ProjectReference Include="../Maxy.Automation/Maxy.Automation.csproj" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />

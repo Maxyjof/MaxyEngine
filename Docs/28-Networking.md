@@ -1,63 +1,74 @@
-# 联机系统设计与回环验证
+# Maxy 联机模块与多人试玩
 
-## 目标体验
+## 从双人试玩开始
 
-建议将联机功能作为引擎随附的可选模块。单机项目默认离线，开发者随时可选择主机或独立服务器。启用后由编辑器配置玩家预制体、生成位置和自动同步范围。新手用内置移动控制器，两名玩家即可在同一个场景里移动。自定义玩法仍需明确规则。
+在 Windows x64 使用 .NET 10 和 PowerShell 7，在仓库根目录运行 `pwsh -File Develop.ps1 -BuildOnly`。打开 `src/Maxy.Studio/bin/Release/net10.0/win-x64/Maxy.exe`，新建可编程项目或选择 Sandbox。
 
-例如两人抢一枚金币。两端都能播放靠近提示，按键只发送拾取意图。服务器检查角色归属、距离、冷却和金币是否存在，只允许一人得分。分数和金币是否存在属于需要保存的状态，晚加入的玩家也能看到。音效属于一次事件，晚加入时无需补播。
+1. 点击顶栏「联机」。F5 仍用于单机。先选 2 人、直连、本机房间，点「启动试玩」或「保存并启动」。编辑器会启动一个独立服务器和两个 Player。
+2. 点击各个窗口，用 WASD 或方向键移动。靠近金币按 E。两边应看到同一位玩家加一分。窗口顺序与服务器分配的编号可能不同。新项目还显示自己的互动次数，离金币较远按 E 也会增加次数。
+3. 按 R 尝试重连。Esc 退出当前玩家。「停止试玩」结束整组进程。重开房间可重新生成金币。测试中继时勾选本机 UDP 中继。
+4. 尝试单程 40 ms、丢包 5%。延迟按 60 Hz 取整，40 ms 约为两步，往返约 67 ms。丢包模拟针对移动与快照。HUD 的模拟延迟、累计流量与校正次数用于调试，不能据此推断公网质量。
 
-## 实测与边界
+当前玩法使用已保存场景作为静态布景，优先使用 Visitor 作为玩家模型。场地边界参与运动约束，布景没有自动生成碰撞。CubeRun、PhysicsPlayground 和自定义单机逻辑需要单独设计同步规则。
 
-仓库中的 tests/Maxy.Networking.Checks 是独立验证项目。仅引用 Maxy.Core 和 MIT 许可的 LiteNetLib 2.1.6，使用 IPv4 回环地址与系统分配的端口。单进程内一个服务端世界、两个客户端世界经真实 UDP 传输。无需启动 Vulkan 或编辑器。没有接入正式播放器、编辑器菜单和脚本生成器。
+## 六阶段实现和边界
 
-服务端为每条连接建立角色。客户端只传方向和拾取意图，服务端按连接查找角色并将输入限制在有效范围。模拟固定步长 1/60 秒，每三步下发位置 X 和分数。服务端推进 30 步后第二个客户端加入，再推进 30 步，两个角色分别移动 3 米和 −1.5 米。两个副本均核对实体标识、分数、位置与总数。两个角色在范围外同时请求拾取，随后向 X = 0.75 米的金币靠近 45 步。验证越界请求在当前步消费，走近后不会自动得分。两人抵达后在同一模拟步再次申请。服务器在移动后检查 0.5 米半径，优先选择距离更近的玩家，同距按实体 ID 决定。金币只计分一次，两端再次请求后分数保持不变。快照同步金币是否存在。
+|阶段|可复现能力|后续工作|
+|---|---|---|
+|1 通信|LiteNetLib UDP，服务端与各客户端隔离 World，60 Hz 模拟，20 Hz 快照|跨平台和长时间弱网测试|
+|2 对象|服务端生成与销毁，所有者、晚加入、可见性过滤、变更才发送|空间索引、优先级和带宽预算|
+|3 C#|增量生成复制代码、只给所有者的字段、客户端到服务器 RPC、协议指纹|更多数据类型、服务端到客户端事件|
+|4 Studio|1–16 个玩家进程、直连与中继、模拟延迟和丢包、窗口内统计|分消息流量时间线、录制与回放|
+|5 预测与物理|本地移动预测和权威校正，256 步历史，远端延后 4 步插值，Jolt 单项测试|任意刚体与场景碰撞同步、复杂交互的回滚|
+|6 托管|每个专服进程一个房间、固定上游 UDP 中继、短时重连|房间调度、账号认证、加密、NAT 穿透和更大规模验证|
 
-第二个客户端断开后核对服务器和剩余客户端的对象清理。新连接获得新角色，首次快照确认金币已消失。这里未实现旧身份恢复。
+## 给项目添加网络逻辑
 
-这里的 60 Hz 和 20 Hz 是逻辑步长和快照比例，测试进程按批次推进。验证版为便于逐帧断言使用可靠有序的完整快照，字段手写。连接识别字符串仅区分测试协议。没有验证公网安全、网络中继、匹配、断线重连、带宽、大规模并发或跨平台表现。
+新项目的 `Code/NetworkArena.cs` 来自仓库 `Templates/NetworkArena.cs.template`。用 Rider 打开 Code/Game.csproj。GameModule 的 partial 定义实现 INetworkGame，每个进程各有自己的实例。
 
-在仓库根目录执行：
-
-```powershell
-dotnet run -c Release --project tests/Maxy.Networking.Checks
-dotnet publish tests/Maxy.Networking.Checks -c Release -r win-x64 -p:NativeCheck=true
-& ./tests/Maxy.Networking.Checks/bin/Release/net10.0/win-x64/publish/Maxy.Networking.Checks.exe
-```
-
-普通 .NET 10 与微软 Native AOT win-x64 已通过，原生编译器与运行时包固定为 10.0.16。测试只证明此调用路径可原生编译，动态游戏模块的完整导出仍需单独处理。
-
-## 推荐的引擎接口（设计草案）
-
-- Maxy.Core 继续提供 World、Entity 和 Component。每个世界独立持有会话上下文，避免全局静态网络单例。在 Tick 前消费输入，Tick 后采集状态，网络回调不跨线程写入世界。World.Tick 的调用者负责固定步长。
-- Maxy.Networking 负责连接与玩家归属、网络对象、快照、兴趣区域和时间同步。传输层通过小接口接入 LiteNetLib，后续可接平台或中继服务。场景 GUID 对应静态对象，运行时分配带世代号的短标识，避免对象回收后旧包写到新角色。
-- 当前 IPlaySession.Step(Vector2) 只有一份输入，Sandbox 也只控制首个 Visitor。联机模式需要每玩家输入帧，携带序号和模拟步。项目中的单机玩法不会自动变成多人玩法。无组件时 Playback.Start 会直接返回模块会话，联机初始化应在这一分支之前明确选择运行模式。
-- Maxy.Generators 生成标记字段的二进制读写、字段编号、变化比较与客户端回调。加入时校验协议版本和组件结构。检查器可编辑和允许联网必须分开。联网标记不应授予客户端任意写权限。
-- Studio 从运行按钮选择单机、主机加客户端、专服加客户端。填写总玩家数，主机也算一名玩家。每个窗口标明世界角色、玩家编号和所属对象，控制台按世界筛选。初期按进程隔离项目静态状态，后续支持进程内多世界快速测试。
-
-示意代码仅表示拟议开发体验，特性尚未实现。
+- 在 Register 用 `types.Add<InteractionCounter>()` 显式登记。服务端和客户端需要相同的类型与协议。Studio 的脚本编译器和 Rider 项目都使用 Maxy.Generators。修改协议后停止并重启整组进程。
+- ServerStep 检查每个玩家已有的组件，用 `server.Objects.Spawn<InteractionCounter>(player.Id)` 创建归该玩家所有的对象。服务端可调用组件的 `Entity.Destroy()`，并通过 `server.Objects.VisibleTo` 控制观察者。对象离开可见范围时移除副本，再次进入时补全状态。
+- ClientStep 收到互动输入时查找本机拥有的计数器，调用 `client.SendRpc(counter.Entity.Id, InteractionCounter.WriteInteractRpc)`。Status 返回显示在本机 HUD 的文本。
 
 ```csharp
-[Networked]
-public sealed class PlayerStats : Behaviour
-{
-    [Replicated]
-    public int Score { get; private set; }
+using Maxy.Networking;
 
-    [Replicated(Audience = Audience.Owner)]
-    public int Ammo { get; private set; }
+public sealed partial class InteractionCounter : Maxy.Component
+{
+    [Replicated(OwnerOnly = true)] public int Count { get; private set; }
+
+    [ServerRpc(1)]
+    private void Interact()
+    {
+        if (Count < int.MaxValue) Count++;
+    }
 }
 ```
 
-| 数据 | 默认策略 |
-| --- | --- |
-| 网络预制体的生成、销毁与归属 | 服务器确认，按可靠有序事件通知，加入时发完整状态 |
-| 玩家位置、旋转、速度 | 按频率发送最新快照，丢弃过期数据。远端插值，本地预测后按已确认输入重放 |
-| 血量、分数、机关状态 | 按变更复制，客户端按回调更新界面，提供初始值和丢包恢复 |
-| 背包、私有任务 | 仅发给允许查看的玩家，先过滤再序列化 |
-| 开火、拾取、交互 | 客户端提交请求，服务器检查身份、输入范围、冷却和玩法条件 |
-| 摄像机、UI、渲染 GI、粒子 | 本地表现。只在需要时传触发事件或环境参数 |
+`[Replicated]` 默认向观察者复制，OwnerOnly 控制字段分发。使用定宽基础值、支持的向量、四元数和 Guid。生成器输出读写、RPC 分派和协议标识，检查 MAXY101–105 诊断。网络对象以可靠有序方式发送变化后的状态，玩家移动使用独立的可替代快照。计数器示范的是输入请求，得分由服务器另行判断距离和金币归属。引擎检查 RPC 目标的归属和可见性，项目仍须验证玩法权限、参数、频率和资源消耗。
 
-回环测试尚无画面。首个可玩验收应覆盖两人移动、同时拾取、晚加入、断开重连、服务器拒绝不合法输入。再加入模拟高延迟、抖动与丢包，对比插值、预测校正、每玩家带宽和服务端耗时。Jolt 刚体优先服务端模拟，客户端只同步必要的姿态，避免假定不同机器的物理计算完全一致。
+## 运行边界
+
+默认仅回环。Server 的 `--lan` 仅建议在可信内网使用。房间名不是凭据。断线后保留角色 300 个服务器步，约 5 秒。重连票据保存在进程内，成功后轮换，过期重新分配身份。关闭进程会丢失票据。请勿将这版直接暴露到公网。
+
+托管 Server 可通过 `--project` 加载可信项目 DLL。微软 Native AOT 专服支持内置玩法，定制代码需要静态链接并在宿主注册，不能运行时加载项目 DLL。Studio 多人试玩使用托管工具。Player 命令行见仓库 src/Maxy.Player/README.md。
+
+## 回归与读数
+
+在构建完成后从仓库根目录执行。截图生成期间保持桌面可用。
+
+```powershell
+foreach ($suite in 'Checks','GeneratorChecks','MotionChecks','PhysicsChecks') {
+    dotnet run -c Release --project "tests/Maxy.Networking.$suite"
+}
+pwsh -File tests/Verify-NetworkServer.ps1
+pwsh -File tests/Verify-Relay.ps1
+pwsh -File tests/Verify-Multiplayer.ps1 -OutputDirectory work/Network
+```
+
+最后一项依次运行直连、中继和 CLI 新建项目。第三组使用 Sandbox 布景，检查本机互动计数。每组输出设置、试玩窗口截图与双端 JSON。验收要求两个独立身份、双向流量、一枚金币只计一分且赢家一致。
+
+本机 16 个回环客户端、300 加速步，服务端 Step 耗时 P95 一次测得托管 0.016 ms、Native AOT 0.035 ms。该数字只覆盖小型场地的服务端步进，不含显示、端到端延迟和公网负载。运动测试 1500 步、88 次校正后收敛。独立 Jolt 障碍测试在 X 约 -0.91 处阻挡，退回到 -2.91。以上均为单次实测，不能作为容量承诺。
 
 ## 参考与复用
 

@@ -6,7 +6,10 @@ try {
     dotnet build MaxyEngine.slnx -c Release -m:3 -nr:false
     if ($LASTEXITCODE) {throw 'Build failed'}
     $hostRoot=Join-Path $PSScriptRoot 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
-    foreach ($tool in 'Cli','Mcp') {
+    $playerDir = Join-Path $hostRoot 'Tools/Player'
+    New-Item $playerDir -ItemType Directory -Force | Out-Null
+    Copy-Item "src/Maxy.Player/bin/Release/net10.0/win-x64/*" $playerDir -Recurse -Force -Exclude Verification
+    foreach ($tool in 'Cli','Mcp','Server','Relay') {
         $dst=Join-Path $hostRoot "Tools/$tool"
         New-Item $dst -ItemType Directory -Force | Out-Null
         Copy-Item "src/Maxy.$tool/bin/Release/net10.0/*" $dst -Recurse -Force
@@ -35,8 +38,10 @@ try {
     Copy-Item 'samples/Sandbox/GameModule.cs' "$template/Code"
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
     Copy-Item 'Templates/Orbit.cs.template' "$template/Code/Orbit.cs"
+    Copy-Item 'Templates/NetworkArena.cs.template' "$template/Code/NetworkArena.cs"
     Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
     Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK" -Exclude 'Maxy.Editor.dll'
+    Copy-Item "$hostRoot/LiteNetLib.dll" "$template/Code/SDK"
     New-Item "$template/Editor/SDK" -ItemType Directory -Force | Out-Null
     Copy-Item "$hostRoot/Maxy.Editor.dll" "$template/Editor/SDK"
     Copy-Item 'Templates/Editor.csproj.template' "$template/Editor/Editor.csproj"

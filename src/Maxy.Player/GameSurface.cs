@@ -14,6 +14,11 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
+    private NetworkSession? network;
+    private Matrix4x4 camera;
+    private static readonly Typeface TagFont = new("Microsoft YaHei UI", FontStyle.Normal, FontWeight.Bold);
+    private static readonly IBrush LocalTag = Brush.Parse("#F0156580");
+    private static readonly IBrush RemoteTag = Brush.Parse("#E61B253A");
     public string Adapter => renderer.Adapter;
     public int ScreenHistoryLength => renderer.ScreenHistoryLength;
     public bool SupportsRayQuery => renderer.SupportsRayQuery;
@@ -52,7 +57,9 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
         renderer.GiFocus = focus;
         var matrix = Matrix4x4.CreateLookAt(eye, focus, Vector3.UnitY)
             * Matrix4x4.CreatePerspectiveFieldOfView(.77f, aspect, .08f, 300);
-        var mesh = Playback.Build(project.Module, project.Scene, play, seconds);
+        network = play as NetworkSession;
+        camera = matrix;
+        var mesh = network?.Build() ?? Playback.Build(project.Module, project.Scene, play, seconds);
         using (var frame = bitmap!.Lock())
             renderer.Draw(CollectionsMarshal.AsSpan(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
         SourceTriangles = mesh.Count / 3;
@@ -68,6 +75,21 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public override void Render(DrawingContext context)
     {
         if (bitmap != null) context.DrawImage(bitmap, new Rect(Bounds.Size));
+        if (network == null) return;
+        foreach (var player in network.Players)
+        {
+            var clip = Vector4.Transform(new Vector4(player.Position.X, 1.25f, player.Position.Y, 1), camera);
+            if (clip.W <= 0) continue;
+            bool owner = network.IsOwner(player.Id);
+            string value = $"{(owner ? "我 " : "")}P{player.Number}  ·  {player.Score}";
+            var label = new FormattedText(value, System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, TagFont, 12, Brushes.White);
+            double x = (1 + clip.X / clip.W) * Bounds.Width * .5 - label.Width * .5;
+            double y = (1 - clip.Y / clip.W) * Bounds.Height * .5 - label.Height;
+            context.DrawRectangle(owner ? LocalTag : RemoteTag, null,
+                new Rect(x - 5, y - 2, label.Width + 10, label.Height + 4), 4, 4);
+            context.DrawText(label, new Point(x,y));
+        }
     }
 
     public void Dispose()

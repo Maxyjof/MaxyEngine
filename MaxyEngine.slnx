@@ -16,6 +16,9 @@
     <Project Path="src/Maxy.Mcp/Maxy.Mcp.csproj" />
     <Project Path="src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
     <Project Path="src/Maxy.Player/Maxy.Player.csproj" />
+    <Project Path="src/Maxy.Networking/Maxy.Networking.csproj" />
+    <Project Path="src/Maxy.Relay/Maxy.Relay.csproj" />
+    <Project Path="src/Maxy.Server/Maxy.Server.csproj" />
     <Project Path="src/Maxy.Runtime/Maxy.Runtime.csproj" />
     <Project Path="src/Maxy.Studio/Maxy.Studio.csproj" />
   </Folder>
@@ -28,6 +31,9 @@
     <Project Path="tests/Maxy.Mcp.Checks/Maxy.Mcp.Checks.csproj" />
     <Project Path="tests/Maxy.Native.Checks/Maxy.Native.Checks.csproj" />
     <Project Path="tests/Maxy.Navigation.Checks/Maxy.Navigation.Checks.csproj" />
+    <Project Path="tests/Maxy.Networking.GeneratorChecks/Maxy.Networking.GeneratorChecks.csproj" />
+    <Project Path="tests/Maxy.Networking.MotionChecks/Maxy.Networking.MotionChecks.csproj" />
+    <Project Path="tests/Maxy.Networking.PhysicsChecks/Maxy.Networking.PhysicsChecks.csproj" />
     <Project Path="tests/Maxy.Networking.Checks/Maxy.Networking.Checks.csproj" />
     <Project Path="tests/Maxy.Playback.Checks/Maxy.Playback.Checks.csproj" />
     <Project Path="tests/Maxy.Prefab.Checks/Maxy.Prefab.Checks.csproj" />

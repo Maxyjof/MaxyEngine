@@ -52,7 +52,11 @@ try {
     Copy-Item -LiteralPath 'samples/Sandbox/GameModule.cs' -Destination "$template/Code"
     Copy-Item -LiteralPath 'Templates/Game.csproj.template' -Destination "$template/Code/Game.csproj"
     Copy-Item -Path "$scratch/Sandbox/Maxy.*.dll" -Destination "$template/Code/SDK"
+    dotnet build src/Maxy.Server -c Release -nr:false
+    if ($LASTEXITCODE) { throw "Failed to build networking SDK" }
+    Copy-Item 'src/Maxy.Server/bin/Release/net10.0/Maxy.Networking.dll','src/Maxy.Server/bin/Release/net10.0/LiteNetLib.dll' "$template/Code/SDK"
     Copy-Item -LiteralPath 'Templates/Orbit.cs.template' -Destination "$template/Code/Orbit.cs"
+    Copy-Item -LiteralPath 'Templates/NetworkArena.cs.template' -Destination "$template/Code/NetworkArena.cs"
     Copy-Item -LiteralPath 'Templates/Sway.cs.template' -Destination "$template/Code/Sway.cs"
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
     dotnet build "$template/Code/Game.csproj" -c Release -p:BaseIntermediateOutputPath="$scratch/template-obj/" -p:OutputPath="$scratch/template-bin/"
@@ -68,7 +72,7 @@ try {
         return
     }
 
-    foreach ($tool in 'Cli','Mcp') {
+    foreach ($tool in 'Cli','Mcp','Server','Relay') {
         dotnet publish "src/Maxy.$tool/Maxy.$tool.csproj" -c Release -r win-x64 --self-contained false -o "$Destination/Tools/$tool"
         if ($LASTEXITCODE) {throw "Failed to publish Maxy.$tool"}
     }

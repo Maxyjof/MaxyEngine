@@ -36,14 +36,19 @@ sealed class GameWindow : Window
     private double lastTick, accumulator;
     private int steps, rendered, inputSteps;
     private bool paused;
+    private readonly NetworkSession? network;
+    private double nextParentCheck;
+    private double? verificationFinished;
     private Size drawnSize;
 
-    public GameWindow(GameProject game, string? verifyDirectory)
+    public GameWindow(GameProject game, string? verifyDirectory, NetworkOptions? options)
     {
         project = game;
         this.verifyDirectory = verifyDirectory;
         settings = BuildSettings.Load(game.Root);
         settings.EnsureSupported();
+        if (options != null)
+            settings = settings with { RunInBackground = true, Fullscreen = false, ShowHud = true, ShowHints = true };
         surface = new(settings);
         CanResize = settings.Resizable;
         Title = string.IsNullOrWhiteSpace(settings.WindowTitle) ? game.Name : settings.WindowTitle;
@@ -54,7 +59,18 @@ sealed class GameWindow : Window
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brush.Parse("#131B2B");
-        play = Playback.Start(game.Module, game.Scene);
+        if (options == null)
+            play = Playback.Start(game.Module, game.Scene);
+        else
+        {
+            options.Arrange(this);
+            Title = $"{Title}    /    {options.Room}    ·    客户端 {options.Index}";
+            network = new NetworkSession(game, options);
+            play = network;
+            hud.FontSize = 14;
+            hint.FontSize = 12;
+            message.FontSize = 16;
+        }
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
         var layout = new Grid { Children = { surface } };
@@ -67,7 +83,9 @@ sealed class GameWindow : Window
             if (!keys.Add(e.Key)) return;
             switch (e.Key)
             {
-                case Key.Space when play.Result == null: SetPaused(!paused); break;
+                case Key.E: network?.Pickup(); break;
+                case Key.R when network != null: network.Reconnect(); break;
+                case Key.Space when network == null && play.Result == null: SetPaused(!paused); break;
                 case Key.Escape: Close(); break;
                 case Key.R: Restart(); break;
                 case Key.F11 when settings.AllowFullscreenSwitch:
@@ -148,6 +166,13 @@ sealed class GameWindow : Window
     private void UpdateLabels()
     {
         hud.Text = play.Hud;
+        if (network != null)
+        {
+            hint.Text = network.Hint;
+            message.Text = network.ConnectionMessage;
+            popup.IsVisible = message.Text != null;
+            return;
+        }
         var fullscreenHint = settings.AllowFullscreenSwitch ? "     F11 全屏" : "";
         hint.Text = $"{play.Hint}     空格 暂停     R 重开{fullscreenHint}     Esc 退出";
         popup.IsVisible = paused || play.Result != null;
@@ -156,6 +181,7 @@ sealed class GameWindow : Window
 
     private Vector2 Input()
     {
+        if (verifyDirectory != null && network != null) return network.VerificationInput();
         if (verifyDirectory != null) return steps < 72 ? -Vector2.UnitY : Vector2.UnitY;
         int Down(Key a, Key b) => keys.Contains(a) || keys.Contains(b) ? 1 : 0;
         return new(Down(Key.D, Key.Right) - Down(Key.A, Key.Left), Down(Key.S, Key.Down) - Down(Key.W, Key.Up));
@@ -164,6 +190,19 @@ sealed class GameWindow : Window
     private void Tick()
     {
         var now = clock.Elapsed.TotalSeconds;
+        if (network != null && now >= nextParentCheck)
+        {
+            nextParentCheck = now + .5;
+            if (network.ParentExited) { Close(); return; }
+            if (verifyDirectory != null && now > 30 && !network.ReadyToVerify)
+                throw new TimeoutException("未收到预期人数的服务器快照。");
+        }
+        // Let slower test clients capture their screenshots before the first client disconnects.
+        if (verificationFinished is double end)
+        {
+            if (now >= end) Close();
+            return;
+        }
         var interval = now - lastTick;
         lastTick = now;
         bool active = !paused && play.Result == null;
@@ -184,10 +223,19 @@ sealed class GameWindow : Window
         var start = Stopwatch.GetTimestamp();
         if (!surface.Present(project, play, (float)(steps * FixedStep))) return;
         drawnSize = surface.Bounds.Size;
-        if (verifyDirectory == null || ++rendered <= WarmupFrames) return;
-        rendering.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-        intervals.Add(interval * 1000);
-        if (rendering.Count == SampleFrames) FinishVerification(verifyDirectory);
+        network?.NotifyReady();
+        if (network is { ReadyToVerify: false }) return;
+        if (verifyDirectory == null) return;
+        if (++rendered == 2 && network != null)
+            Capture(verifyDirectory, $"network-{network.Options.Index}-start.png");
+        if (rendered <= WarmupFrames) return;
+        if (rendering.Count < SampleFrames)
+        {
+            rendering.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            intervals.Add(interval * 1000);
+        }
+        if (rendering.Count == SampleFrames && (network == null || network.VerificationComplete))
+            FinishVerification(verifyDirectory);
     }
 
     private static object Stats(List<double> samples)
@@ -200,15 +248,23 @@ sealed class GameWindow : Window
         };
     }
 
+    private void Capture(string directory, string file)
+    {
+        Directory.CreateDirectory(directory);
+        using var screenshot = new RenderTargetBitmap(new((int)Bounds.Width, (int)Bounds.Height));
+        screenshot.Render(this);
+        screenshot.Save(Path.Combine(directory, file), new PngBitmapEncoderOptions());
+    }
+
     private void FinishVerification(string directory)
     {
         if (inputSteps == 0) throw new InvalidOperationException("No player input reached the simulation.");
-        using var screenshot = new RenderTargetBitmap(new((int)Bounds.Width, (int)Bounds.Height));
-        screenshot.Render(this);
-        screenshot.Save(Path.Combine(directory, "game.png"), new PngBitmapEncoderOptions());
+        string? name = network == null ? null : $"network-{network.Options.Index}";
+        Capture(directory, name == null ? "game.png" : name + ".png");
         var report = new
         {
             project.Name,
+            network = network?.Report(),
             Title,
             fullscreen = WindowState == WindowState.FullScreen,
             showHud = hud.Parent != null,
@@ -247,8 +303,9 @@ sealed class GameWindow : Window
             timerInterval = Stats(intervals),
             sampling = "Wall clock on UI thread. Render includes mesh generation, Vulkan draw and bitmap readback. Timer cadence reflects requested scheduling and workload. Neither number measures monitor FPS."
         };
-        File.WriteAllText(Path.Combine(directory, "performance.json"),
+        File.WriteAllText(Path.Combine(directory, name == null ? "performance.json" : name + ".json"),
             JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-        Close();
+        if (network == null) Close();
+        else verificationFinished = clock.Elapsed.TotalSeconds + 1;
     }
 }

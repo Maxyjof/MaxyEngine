@@ -1,0 +1,18 @@
+using Maxy;
+using Maxy.Networking;
+
+public class NoPartial : Component
+{
+    [Replicated] public int Count;
+}
+
+public partial class BadDeclaration : Component
+{
+    [Replicated] public string Name { get; set; } = "";
+    [Replicated] public int Id { get; init; }
+    [ServerRpc(0)] private void InvalidId() { }
+    [ServerRpc(1)] private void Pickup() { }
+    [ServerRpc(1)] private void Fire() { }
+    [ServerRpc(2)] private int BadResult() => 0;
+    public void WriteSnapshot() { }
+}

@@ -15,7 +15,7 @@ sealed partial class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
-        Args = args;
+        Args = args.Contains("--verify-network") ? [..args, "--verify"] : args;
         try
         {
             if (args is ["--new", var folder])

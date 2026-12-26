@@ -16,7 +16,7 @@ public sealed class GameProject : IDisposable
         protected override Assembly? Load(AssemblyName assembly)
         {
             string name = assembly.Name!;
-            if (name is "Maxy.Runtime" or "Maxy.Core" or "Maxy.Graphics.Vulkan" || name.StartsWith("Silk.NET.")) return null;
+            if (name is "Maxy.Runtime" or "Maxy.Core" or "Maxy.Graphics.Vulkan" or "Maxy.Networking" or "LiteNetLib" || name.StartsWith("Silk.NET.")) return null;
             string path = Path.Combine(folder, name + ".dll");
             if (!File.Exists(path)) return null;
             if (bindings?.Contains(name) == true)

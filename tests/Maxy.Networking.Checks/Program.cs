@@ -1,229 +1,112 @@
-using System.Diagnostics;
-using System.Net;
+using Maxy.Networking;
 using System.Numerics;
-using LiteNetLib;
-using LiteNetLib.Utils;
-using Maxy;
+using System.Diagnostics;
 
-// A loopback-only experiment. Each peer has its own World. No editor, renderer or graphics device.
-using var serverWorld = new World();
-var serverEvents = new EventBasedNetListener();
-var server = Local.Start(serverEvents);
-var players = new Dictionary<int, Pawn>();
-var clients = new List<Client>();
-int tick = 0;
-const float CoinX = .75f, PickupRadius = .5f;
-bool coinAvailable = true;
-serverEvents.ConnectionRequestEvent += request =>
-{
-    if (players.Count < 2) request.AcceptIfKey(Local.Protocol);
-    else request.Reject();
-};
-serverEvents.PeerConnectedEvent += peer =>
-{
-    var pawn = serverWorld.CreateEntity("Player").AddComponent<Pawn>();
-    players.Add(peer.Id, pawn);
-    var welcome = new NetDataWriter();
-    welcome.Put(pawn.Entity.Id);
-    peer.Send(welcome, DeliveryMethod.ReliableOrdered);
-};
-serverEvents.PeerDisconnectedEvent += (peer, _) =>
-{
-    if (players.Remove(peer.Id, out var pawn)) pawn.Entity.Destroy();
-};
-serverEvents.NetworkReceiveEvent += (peer, data, _, _) =>
-{
-    // The sender never supplies an entity ID or a position.
-    if (data.AvailableBytes == 5 && players.TryGetValue(peer.Id, out var pawn))
-    {
-        float axis = data.GetFloat();
-        if (!float.IsFinite(axis)) return;
-        pawn.Axis = Math.Clamp(axis, -1, 1);
-        pawn.WantsPickup |= data.GetBool();
-    }
-};
+var types = new NetworkTypes().Add<Inventory>();
+using var room = new GameServer(room:"花园", maxPlayers:3, reconnectTicks:100, types:types);
+using var first = new GameClient("127.0.0.1", room.Port, "花园", types:types);
+using var second = new GameClient("127.0.0.1", room.Port, "花园", types:types);
+using var other = new GameClient("127.0.0.1", room.Port, "错误房间", types:types);
+var clients = new List<GameClient> { first, second, other };
 
-void Until(string step, Func<bool> condition)
+void Frame(Vector2 a = default, Vector2 b = default, bool pickup = false)
 {
-    var start = Stopwatch.StartNew();
-    while (!condition())
-    {
-        if (start.Elapsed.TotalSeconds > 5) throw new Exception("Timeout: " + step);
-        server.PollEvents();
-        foreach (var client in clients) client.Net.PollEvents();
-        Thread.Sleep(1);
-    }
-    Console.WriteLine("PASS " + step);
+    foreach (var c in clients)
+        c.Step(c == first ? a : c == second ? b : default, pickup);
+    room.Step();
+    Thread.Sleep(3);
 }
-Client Join()
+void Wait(string name, Func<bool> test)
 {
-    var client = new Client(server.LocalPort);
-    clients.Add(client);
-    Until("assigned player " + clients.Count, () => client.Owner != Guid.Empty && players.Count == clients.Count);
-    return client;
+    for (int i=0; i<400 && !test(); i++) Frame();
+    if (!test()) throw new Exception("Timeout: " + name);
+    Console.WriteLine("PASS " + name);
 }
-void Advance(int steps)
-{
-    for (int i = 0; i < steps; i++)
-    {
-        serverWorld.Tick(1f/60);
-        // Resolve once per simulation tick, after movement. Closest wins, stable ID breaks ties.
-        Pawn? winner = null;
-        float best = PickupRadius;
-        foreach (var player in players.Values)
-        {
-            if (!player.WantsPickup) continue;
-            player.WantsPickup = false;
-            float distance = Math.Abs(player.Transform.Position.X - CoinX);
-            if (!coinAvailable || distance > best) continue;
-            if (distance == best && winner != null && player.Entity.Id.CompareTo(winner.Entity.Id) >= 0) continue;
-            winner = player;
-            best = distance;
-        }
-        if (winner != null)
-        {
-            coinAvailable = false;
-            winner.Score++;
-        }
-        if (++tick % 3 != 0) continue;
-        var snapshot = new NetDataWriter();
-        snapshot.Put(tick);
-        snapshot.Put(coinAvailable);
-        snapshot.Put((byte)players.Count);
-        foreach (var player in players.Values)
-        {
-            snapshot.Put(player.Entity.Id);
-            snapshot.Put(player.Transform.Position.X);
-            snapshot.Put(player.Score);
-        }
-        server.SendToAll(snapshot, DeliveryMethod.ReliableOrdered);
-    }
-    Until($"snapshot {tick}", () => clients.All(c => c.Tick == tick));
-    foreach (var client in clients)
-    {
-        if (client.CoinAvailable != coinAvailable) throw new Exception("Divergent coin state");
-        if (client.Scene.Entities.Count != players.Count) throw new Exception("Stale replica");
-        foreach (var player in players.Values)
-        {
-            var replica = client.Scene.Find(player.Entity.Id)?.GetComponent<Pawn>();
-            if (replica == null || replica.Score != player.Score || replica.Transform.Position != player.Transform.Position)
-                throw new Exception("Divergent replica");
-        }
-    }
-}
+Wait("two isolated worlds", () => first.Players.Count == 2 && second.Players.Count == 2);
+if (first.Owner == second.Owner || other.Connected || room.PlayerCount != 2) throw new Exception("Room/identity mismatch");
+var bag = room.Objects.Spawn<Inventory>(first.Owner);
+var id = bag.Entity.Id;
+Wait("spawn and owner-only field", () => first.Objects.Find<Inventory>(id)?.Ammo == 10 &&
+    second.Objects.Find<Inventory>(id) is { Ammo:0, Shots:0 });
+if (second.SendRpc(id, Inventory.WriteFireRpc) || !first.SendRpc(id, Inventory.WriteFireRpc))
+    throw new Exception("RPC ownership failed");
+Wait("reliable custom RPC and changed state", () => bag.Shots==1 &&
+    first.Objects.Find<Inventory>(id) is { Ammo:9, Shots:1 } &&
+    second.Objects.Find<Inventory>(id) is { Ammo:0, Shots:1 });
+room.Objects.VisibleTo = (viewer, _) => viewer == first.Owner;
+Wait("interest exit", () => second.Objects.Find<Inventory>(id)==null);
+room.Objects.VisibleTo = null;
+Wait("interest return without mutation", () => second.Objects.Find<Inventory>(id) is { Ammo:0, Shots:1 });
+var left = first.Players.Single(p => p.Id == first.Owner).Number == 1 ? first : second;
+for (int i=0; i<10; ++i) Frame(pickup:true);
+if (!room.CoinAvailable) throw new Exception("Accepted distant request");
+int sign = left == first ? 1 : -1;
+for (int i=0; i<20; ++i) Frame(new(sign*100,0), new(-sign*100,0));
+for (int i=0; i<9; ++i) Frame();
+if (room.Players.Any(p => Math.Abs(p.Position.X) > .65f) || !room.CoinAvailable)
+    throw new Exception("Invalid motion or stale request");
+for (int i=0; i<12; ++i) Frame(pickup:true);
+Wait("contested pickup and single award", () => !first.CoinAvailable && !second.CoinAvailable &&
+    first.Players.Sum(p=>p.Score)==1 && second.Players.Sum(p=>p.Score)==1 && room.Players.Sum(p=>p.Score)==1);
+using var late = new GameClient("127.0.0.1", room.Port, "花园", latency:50, loss:20, types:types);
+clients.Add(late);
+Wait("late join with loss and delay", () => late.Players.Count == 3 && late.Players.Sum(p=>p.Score)==1 && !late.CoinAvailable);
+Wait("late object replay", () => late.Objects.Find<Inventory>(id) is { Ammo:0, Shots:1 });
+bag.Entity.Destroy();
+Wait("reliable object removal", () => clients.All(c=>c.Objects.Find<Inventory>(id)==null));
+using var full = new GameClient("127.0.0.1", room.Port, "花园", types:types);
+clients.Add(full);
+var winner = first.Players.Single(p=>p.Score==1);
+var resume = winner.Id == first.Owner ? first : second;
+var stay = resume == first ? second : first;
+resume.Disconnect();
+Wait("despawn", () => stay.Players.Count == 2 && room.PlayerCount == 2 && stay.Players.All(p=>p.Id!=winner.Id));
+for (int i=0; i<6; i++) Frame();
+resume.Reconnect();
+Wait("resume same owner, score and position", () => resume.Owner == winner.Id &&
+    resume.Players.Any(p=>p.Id==winner.Id && p.Score==1 && Vector2.Distance(p.Position,winner.Position)<.01f));
+if (full.Connected || other.Connected || room.PlayerCount != 3) throw new Exception("Capacity or room bypass");
+for (int i=0; i<140; ++i) Frame();
+if (late.SimulatedDrops == 0 || late.ReceivedBytes == 0 || late.SentBytes == 0) throw new Exception("Missing network stats");
+Console.WriteLine($"PASS stats, {late.SimulatedDrops} simulated drops, {late.SentBytes}/{late.ReceivedBytes} bytes");
+var liveOwner = first.Owner;
+first.Reconnect();
+Wait("manual reconnect while active", () => first.Connected && first.Owner == liveOwner);
+var expired = late.Owner;
+late.Disconnect();
+for (int i=0; i<120; ++i) Frame();
+late.Reconnect();
+Wait("expired seat reclaimed with fresh identity", () => late.Connected && late.Owner != expired && stay.Players.Count == 3);
 
+using var load = new GameServer(maxPlayers:16);
+var crowd = new List<GameClient>();
 try
 {
-    var first = Join();
-    var p1 = serverWorld.Find(first.Owner)!.GetComponent<Pawn>()!;
-    p1.Score = 7;
-    first.Input(10);
-    Until("bounded authoritative input", () => p1.Axis == 1);
-    Advance(30);
-    var second = Join();
-    var p2 = serverWorld.Find(second.Owner)!.GetComponent<Pawn>()!;
-    if (first.Owner == second.Owner) throw new Exception("Duplicate owner");
-    second.Input(-1);
-    Until("independent controls", () => p2.Axis == -1 && p1.Axis == 1);
-    Advance(30);
-    if (Math.Abs(p1.Transform.Position.X-3) > .001f || Math.Abs(p2.Transform.Position.X+1.5f) > .001f)
-        throw new Exception("Unexpected displacement");
-    Console.WriteLine("PASS late join, position and score, two clients");
-    first.Input(-1, pickup: true);
-    second.Input(1, pickup: true);
-    Until("out-of-range requests received", () => p1.WantsPickup && p2.WantsPickup);
-    Advance(45);
-    if (!coinAvailable || p1.Score != 7 || p2.Score != 0) throw new Exception("Invalid pickup queued");
-    void Contest()
+    for (int i=0; i<16; i++) crowd.Add(new("127.0.0.1",load.Port));
+    var times = new List<double>();
+    for (int i=0; i<300; ++i)
     {
-        first.Input(0, pickup: true);
-        second.Input(0, pickup: true);
-        Until("same tick pickup requests", () => p1.WantsPickup && p2.WantsPickup);
-        Advance(3);
-        if (coinAvailable || p1.Score + p2.Score != 8) throw new Exception("Invalid award count");
+        foreach (var c in crowd) c.Step(i%40 < 20 ? Vector2.UnitX : -Vector2.UnitX);
+        long start = Stopwatch.GetTimestamp();
+        load.Step();
+        if (i>=60) times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        Thread.Sleep(3);
     }
-    Contest();
-    int awarded = p1.Score;
-    Contest();
-    if (p1.Score != awarded) throw new Exception("Award moved to another player");
-    Console.WriteLine("PASS single award, stale and repeated pickup rejected");
-    clients.Remove(second);
-    second.Dispose();
-    Until("owner cleanup", () => players.Count == 1);
-    Advance(3);
-    if (first.Scene.Find(second.Owner) != null) throw new Exception("Replica was not removed");
-    Console.WriteLine("PASS despawn on remaining client");
-    var newcomer = Join();
-    Advance(3);
-    if (newcomer.CoinAvailable || newcomer.Owner == second.Owner) throw new Exception("Stale join state");
-    Console.WriteLine("PASS late join after pickup");
+    if (crowd.Any(c=>c.Players.Count!=16 || c.Tick < load.Tick-15) || crowd.Select(c=>c.Owner).Distinct().Count()!=16)
+        throw new Exception("Crowd failed to converge");
+    times.Sort();
+    Console.WriteLine($"PASS 16 clients, 300 accelerated steps, server P95 {times[227]:F3} ms, sent {load.SentBytes}, received {load.ReceivedBytes}");
 }
-finally
-{
-    foreach (var client in clients) client.Dispose();
-    server.Stop();
-}
+finally { foreach (var c in crowd) c.Dispose(); }
 
-sealed class Pawn : Component
+public sealed partial class Inventory : Maxy.Component
 {
-    public float Axis;
-    public int Score;
-    public bool WantsPickup;
-    public override void Update(float dt) => Transform.Position += Vector3.UnitX * (Axis * 3 * dt);
-}
-
-static class Local
-{
-    public const string Protocol = "Maxy.Loopback.1";
-    public static NetManager Start(EventBasedNetListener events)
+    [Replicated(OwnerOnly=true)] public int Ammo { get; private set; } = 10;
+    [Replicated] public int Shots { get; private set; }
+    [ServerRpc(1)] void Fire()
     {
-        var net = new NetManager(events) { AutoRecycle = true, IPv6Enabled = false };
-        if (!net.Start(IPAddress.Loopback, IPAddress.IPv6Loopback, 0))
-            throw new Exception("Loopback unavailable");
-        return net;
+        if (Ammo == 0) return;
+        Ammo--;
+        Shots++;
     }
-}
-
-sealed class Client : IDisposable
-{
-    public readonly NetManager Net;
-    public readonly World Scene = new();
-    public Guid Owner { get; private set; }
-    public bool CoinAvailable { get; private set; } = true;
-    public int Tick { get; private set; }
-
-    public Client(int port)
-    {
-        var events = new EventBasedNetListener();
-        events.NetworkReceiveEvent += (_, data, _, _) =>
-        {
-            // Welcome and full snapshots share one ordered channel in this test.
-            if (Owner == Guid.Empty) { Owner = data.GetGuid(); return; }
-            Tick = data.GetInt();
-            CoinAvailable = data.GetBool();
-            int count = data.GetByte();
-            var alive = new HashSet<Guid>();
-            for (int i = 0; i < count; i++)
-            {
-                var id = data.GetGuid();
-                alive.Add(id);
-                var pawn = Scene.Find(id)?.GetComponent<Pawn>() ?? Scene.CreateEntity("Replica",id).AddComponent<Pawn>();
-                pawn.Transform.Position = new(data.GetFloat(),0,0);
-                pawn.Score = data.GetInt();
-            }
-            foreach (var e in Scene.Entities.ToArray()) if (!alive.Contains(e.Id)) e.Destroy();
-        };
-        Net = Local.Start(events);
-        Net.Connect(new IPEndPoint(IPAddress.Loopback,port),Local.Protocol);
-    }
-
-    public void Input(float axis, bool pickup = false)
-    {
-        var packet = new NetDataWriter();
-        packet.Put(axis);
-        packet.Put(pickup);
-        Net.SendToAll(packet, DeliveryMethod.ReliableOrdered);
-    }
-
-    public void Dispose() { Net.Stop(); Scene.Dispose(); }
 }

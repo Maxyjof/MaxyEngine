@@ -185,6 +185,10 @@ sealed partial class Studio : Window
         advance.CornerRadius = new(0, 3, 3, 0);
         Transport();
         transport.Children.Add(play); transport.Children.Add(pause); transport.Children.Add(advance);
+        var multiplayer = Command(PlayersIcon, "联机", "多人试玩   ·   本机服务器、玩家窗口与网络模拟", Multiplayer);
+        multiplayer.Margin = new(5, 0, 0, 0);
+        multiplayer.Height = 23;
+        transport.Children.Add(multiplayer);
         var actions = Row(2); actions.HorizontalAlignment = HorizontalAlignment.Right;
         back = Command("M7 3 L1 9 7 15 M1 9 H12 Q19 9 19 18", "", "撤销   Ctrl + Z", () => Restore(undo, redo));
         forward = Command("M13 3 L19 9 13 15 M19 9 H8 Q1 9 1 18", "", "重做   Ctrl + Y", () => Restore(redo, undo));
@@ -623,6 +627,16 @@ sealed partial class Studio : Window
                 using var bmp = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
                 CheckAlignment(this, name);
                 bmp.Render(this); bmp.Save(Path.Combine(dir, name + ".png"), new PngBitmapEncoderOptions());
+            }
+            if (Program.Args.Contains("--verify-network"))
+            {
+                await Task.Delay(300);
+                Shot("network-toolbar");
+                await MultiplayerDialog(dir);
+                File.WriteAllText(Path.Combine(dir, "network-verified.txt"), "PASS multiplayer dialog, connected peers, client reports and cleanup");
+                closing = true;
+                Close();
+                return;
             }
             if (Program.Args.Contains("--verify-scripted"))
             {

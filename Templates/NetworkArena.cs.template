@@ -1,0 +1,40 @@
+using Maxy.Networking;
+
+namespace Sandbox;
+
+// This partial class augments the Sandbox module. Each process has its own instance.
+public sealed partial class GameModule : INetworkGame
+{
+    public void Register(NetworkTypes types) => types.Add<InteractionCounter>();
+
+    public void ServerStep(GameServer server)
+    {
+        foreach (var player in server.Players)
+            if (!server.Objects.Entities.Any(e => e.GetComponent<InteractionCounter>() != null &&
+                                                  server.Objects.OwnerOf(e.Id) == player.Id))
+                server.Objects.Spawn<InteractionCounter>(player.Id);
+    }
+
+    static InteractionCounter? Local(GameClient client) => client.Objects.Entities
+        .FirstOrDefault(e => client.Objects.OwnerOf(e.Id) == client.Owner)?.GetComponent<InteractionCounter>();
+
+    public void ClientStep(GameClient client, bool interact)
+    {
+        if (interact && Local(client) is { } counter)
+            client.SendRpc(counter.Entity.Id, InteractionCounter.WriteInteractRpc);
+    }
+
+    public string? Status(GameClient client) =>
+        Local(client) is { } counter ? $"互动 {counter.Count}" : null;
+}
+
+public sealed partial class InteractionCounter : Maxy.Component
+{
+    [Replicated(OwnerOnly = true)] public int Count { get; private set; }
+
+    [ServerRpc(1)]
+    private void Interact()
+    {
+        if (Count < int.MaxValue) Count++;
+    }
+}
