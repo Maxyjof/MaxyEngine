@@ -21,6 +21,12 @@ sealed partial class Studio
 
     sealed record SettingTarget(Control Input);
 
+    static void InstallNetworkExample(string template, string target)
+    {
+        if (!File.Exists(template)) throw new FileNotFoundException("缺少联机示例模板，请重新构建编辑器。");
+        File.Copy(template, target, overwrite: false);
+    }
+
     static Grid SettingRow(string columns, string caption, string explanation, Control input)
     {
         var label = Label(caption, Gray, 12);
@@ -217,7 +223,7 @@ sealed partial class Studio
         var fullscreen = ToggleField("全屏启动");
         var resizable = ToggleField("允许调整窗口大小");
         var switchFullscreen = ToggleField("允许按 F11 切换全屏");
-        var hudEnabled = ToggleField("显示游戏 HUD");
+        var hudEnabled = ToggleField("显示开发诊断文字");
         var showHints = ToggleField("显示底部操作提示");
         var background = ToggleField("失去焦点时继续运行");
         var rate = Field();
@@ -275,9 +281,9 @@ sealed partial class Studio
         qualityPage.Children.Add(Note("在游戏视图打开「统计」，可查看提交的三角形数量、可见簇与驻留页。"));
         Section(qualityPage, "运行行为",
             Setting("后台运行", "切换到其他窗口后仍继续运行游戏，可能增加后台功耗。", background),
-            Setting("游戏界面", "控制独立播放器的游戏信息和操作提示。关闭后仍可看到暂停和结果界面。", hudEnabled),
-            Setting("操作提示", "在游戏画面底部显示按键说明。需要先启用游戏界面。", showHints));
-        qualityPage.Children.Add(Note("关闭后台运行时，切走窗口会暂停游戏，按空格继续。隐藏 HUD 后仍会显示暂停和游戏结果。"));
+            Setting("开发诊断", "仅在独立播放器中叠加项目报告的状态，默认关闭。游戏自己创建的 UI 不受影响。", hudEnabled),
+            Setting("操作提示", "在游戏画面底部显示按键说明。需要先启用开发诊断。", showHints));
+        qualityPage.Children.Add(Note("关闭后台运行时，切走窗口会暂停游戏，按空格继续。隐藏诊断后仍会显示暂停和游戏结果。"));
 
         var lightingPage = new StackPanel();
         var giMode = Options("轻量    /    关闭实时 GI", "高画质    /    开启实时 GI");
@@ -336,6 +342,11 @@ sealed partial class Studio
             ? "实时 GI 随视图焦点移动，近场宽 32 米，远场宽 128 米。取消会恢复原值。"
             : "当前 Vulkan 队列不支持计算着色器，实时 GI 将回退到轻量光照。"));
 
+        var packageDraft = new PackageSettings();
+        var packageSummary = Value("");
+        var manage = Btn("包管理器…", () => { });
+        manage.Focusable = true;
+        Help(manage, "包管理器", "按功能选择构建内容，查看组件依赖和运行时资源。");
         var suffix = Label(" .exe", Gray, 12);
         var output = Value("");
         var backendNote = Note("");
@@ -344,7 +355,8 @@ sealed partial class Studio
             Setting("平台", "生成的独立播放器面向此操作系统和处理器架构。", Value("Windows   /   x64")),
             Setting("脚本后端", backendHelp, buildSlot),
             Setting("启动场景", "独立播放器启动时首先加载的场景。", Value(Path.GetFileName(project.ScenePath))),
-            Setting("播放器预览", previewHelp, summary));
+            Setting("播放器预览", previewHelp, summary),
+            Setting("功能包", "查看独立播放器会包含哪些功能。点击管理功能包可以调整依赖。", Columns("*,Auto", packageSummary, manage)));
         Section(buildPage, "输出",
             Setting("可执行文件名", nameHelp, Columns("*,32", executable, suffix)),
             Setting("构建目录", "每次构建在此目录下创建单独的子目录。分发时保留完整子目录。", Value(Path.Combine(Program.Root, "Builds"))),
@@ -387,6 +399,7 @@ sealed partial class Studio
         var playerTab = Nav("独立播放器", screenIcon);
         var qualityTab = Nav("质量与运行", "M1 4H5 M9 4H17 M5 2H9V6H5Z M1 13H10 M14 13H17 M10 11H14V15H10Z");
         var lightTab = Nav("环境与光照", "M9 5A4 4 0 1 0 9 13A4 4 0 1 0 9 5 M9 0V3 M9 15V18 M0 9H3 M15 9H18 M2 2L4.5 4.5 M13.5 13.5L16 16 M2 16L4.5 13.5 M13.5 4.5L16 2");
+        var packagesTab = Nav("包管理器…", "M1 1H7V7H1Z M11 1H17V7H11Z M1 11H7V17H1Z M11 14H17 M14 11V17");
         var buildTab = Nav("构建设置", Cube);
         void Navigate(bool showBuild, bool showQuality = false, bool showLighting = false)
         {
@@ -397,6 +410,7 @@ sealed partial class Studio
             playerTab.Background = showBuild || showQuality || showLighting ? Brushes.Transparent : Ink(Blue);
             qualityTab.Background = showQuality ? Ink(Blue) : Brushes.Transparent;
             lightTab.Background = showLighting ? Ink(Blue) : Brushes.Transparent;
+            packagesTab.Background = Brushes.Transparent;
             buildTab.Background = showBuild ? Ink(Blue) : Brushes.Transparent;
             caption.Text = showBuild ? "构建设置" : showQuality ? "项目设置   /   质量与运行" : showLighting ? "项目设置   /   环境与光照" : "项目设置   /   独立播放器";
             dialog.Title = caption.Text + "  —  " + project.Name;
@@ -412,6 +426,7 @@ sealed partial class Studio
         string? loadError = null;
         void Populate(BuildSettings settings)
         {
+            packageDraft = settings.Packages;
             var light = settings.Lighting;
             virtualGeometry.IsChecked = light.VirtualGeometry;
             errorDraft.Reset(light.GeometryError);
@@ -460,7 +475,36 @@ sealed partial class Studio
             message.Text = text;
             ToolTip.SetTip(message, text);
         }
-        bool hasPlayer = File.Exists(Path.Combine(Program.Root, "Player", "Maxy.Player.exe"));
+        PackageSettings? resolvedSettings = null;
+        string? packageError = null;
+        bool hasPlayer = false;
+        void ShowPackages(PackageSettings settings)
+        {
+            if (resolvedSettings == settings) return;
+            static void Display(TextBlock label, string text, string color)
+            {
+                label.Text = text;
+                label.Foreground = Ink(color);
+                if (!HasHelp(label)) ToolTip.SetTip(label, text);
+            }
+
+            resolvedSettings = settings;
+            packageError = null;
+            hasPlayer = false;
+            try
+            {
+                var plan = PackagePlan.Resolve(project, EditableScene, settings, view.Lighting);
+                var host = Path.Combine(Program.Root, "Players", plan.Variant, "Maxy.Player.exe");
+                hasPlayer = File.Exists(host);
+                Display(packageSummary, $"{plan.Variant}   ·   {Catalogue.Count(i => Included(i,plan))} 个包", White);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or BadImageFormatException or System.Text.Json.JsonException)
+            {
+                packageError = ex.Message;
+                hasPlayer = false;
+                Display(packageSummary, "请检查功能包依赖", "F5C47C");
+            }
+        }
         var initialLight = view.Lighting;
         bool finished = false;
         dialog.Closed += (_, _) =>
@@ -471,15 +515,16 @@ sealed partial class Studio
         BuildSettings? Check()
         {
             bool native = backend.SelectedIndex == 1;
+            ShowPackages(packageDraft);
             var name = executable.Text ?? "";
             if (name.Length == 0) name = project.ModuleName;
             output.Text = project.ModuleName + "-[时间戳]" + Path.DirectorySeparatorChar + name + ".exe";
             ToolTip.SetTip(output, output.Text);
             Help(output, "相对路径预览", pathHelp);
-            backendNote.Foreground = Ink(native ? "F5C47C" : Gray);
+            backendNote.Foreground = Ink(native || !hasPlayer ? "F5C47C" : Gray);
             backendNote.Text = native
                 ? "Native AOT 需要在编译时注册游戏模块。当前仅验证了内核，尚未接入独立播放器。编辑器试玩仍使用 .NET JIT。"
-                : hasPlayer ? "托管构建包含 .NET 运行时和游戏模块。分发时请保留整个构建目录。" : "开发版未附独立播放器。可保存配置并在编辑器中试玩。";
+                : packageError ?? (hasPlayer ? "分发时请保留整个构建目录。可选功能取决于上方的功能包配置。" : "缺少对应播放器，请生成发布包。");
             save.IsEnabled = export.IsEnabled = false;
             showHints.IsEnabled = hudEnabled.IsChecked == true;
             // Keep invalid drafts editable even after switching off their effect.
@@ -529,6 +574,7 @@ sealed partial class Studio
             }
             var draft = new BuildSettings
             {
+                Packages = packageDraft,
                 Lighting = new LightingSettings
                 {
                     VirtualGeometry = geometry, GeometryError = pixels, GeometryPages = pages,
@@ -555,14 +601,15 @@ sealed partial class Studio
             };
             try { draft.Validate(); }
             catch (InvalidDataException ex) { Warn(ex.Message); return null; }
-            if (!finished && view.Lighting != draft.Lighting) ApplyLighting(draft.Lighting);
+            if (!finished && view.Lighting != draft.Lighting) { ApplyLighting(draft.Lighting); resolvedSettings = null; ShowPackages(packageDraft); }
             var mode = draft.Fullscreen ? "全屏" : $"窗口 {w} × {h}";
             summary.Text = $"{mode}   ·   最高 {draft.MaxRenderHeight}p   ·   {fps} FPS";
             ToolTip.SetTip(summary, summary.Text);
             Help(summary, "播放器预览", previewHelp);
-            save.IsEnabled = true;
+            save.IsEnabled = packageError == null;
             export.IsEnabled = !native && hasPlayer;
-            if (native) Warn("Native AOT 暂仅支持保存。试玩使用 .NET JIT。");
+            if (packageError != null) Warn("功能包依赖冲突，请在「包管理器」中查看详情。");
+            else if (native) Warn("Native AOT 暂仅支持保存。试玩使用 .NET JIT。");
             else
             {
                 message.Foreground = Ink(Gray);
@@ -573,8 +620,9 @@ sealed partial class Studio
         }
         void Apply(bool runExport)
         {
+            resolvedSettings = null;
             var draft = Check();
-            if (draft == null) return;
+            if (draft == null || !save.IsEnabled || (runExport && !export.IsEnabled)) return;
             try
             {
                 if (runExport) draft.EnsureSupported();
@@ -593,6 +641,15 @@ sealed partial class Studio
         }
         foreach (var field in new[] { title, width, height, executable, rate, errorPixels, pageBudget, elevation, azimuth, sun, ambient, bounce, screenStrength, fog, exposure })
             field.TextChanged += (_, _) => Check();
+        async void EditPackages(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+        {
+            if (Check() is not { } settings) return;
+            if (await ManagePackages(dialog, settings) is { } next) packageDraft = next;
+            resolvedSettings = null;
+            Check();
+        }
+        manage.Click += EditPackages;
+        packagesTab.Click += EditPackages;
         virtualGeometry.IsCheckedChanged += (_, _) => Check();
         giMode.SelectionChanged += (_, _) => Check();
         screenGI.IsCheckedChanged += (_, _) => Check();

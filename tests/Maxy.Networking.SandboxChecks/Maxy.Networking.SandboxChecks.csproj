@@ -7,6 +7,7 @@
     <DefineConstants>$(DefineConstants);PROJECT_HOST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
     <Compile Include="../../src/Maxy.Server/NetworkSceneHost.cs" Link="NetworkSceneHost.cs" />
     <ProjectReference Include="../../samples/Sandbox/Sandbox.csproj" />
     <ProjectReference Include="../../src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />

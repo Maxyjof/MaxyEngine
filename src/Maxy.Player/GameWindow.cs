@@ -12,7 +12,7 @@ using System.Text.Json;
 
 namespace Maxy.Player;
 
-sealed class GameWindow : Window
+sealed partial class GameWindow : Window
 {
     private const double FixedStep = 1d / 60;
     private const int WarmupFrames = 10;
@@ -20,6 +20,7 @@ sealed class GameWindow : Window
     private readonly GameProject project;
     private readonly string? verifyDirectory;
     private readonly GameSurface surface;
+    private readonly Maxy.Presentation.GameCanvas gameUI = new() { ClipToBounds = true };
     private readonly TextBlock hud = Label(16), hint = Label(13), message = Label(22);
     private readonly Border popup;
     private readonly HashSet<Key> keys = [];
@@ -36,21 +37,31 @@ sealed class GameWindow : Window
     private double lastTick, accumulator;
     private int steps, rendered, inputSteps;
     private bool paused;
-    private readonly DebugInspection? inspection;
-    private readonly DebugWebHost? debugHost;
+    private Action<ScriptLog>? ScriptLogSink { get; set; }
+    partial void StartInspection(PlayerOptions options);
+    partial void AttachInspector(PlayerOptions options, Grid layout);
+    partial void InspectKey(Key key);
+    partial void ReportFrame(double interval);
+    partial void ReportPause(bool value);
+    partial void ResetInspection();
+#if MAXY_NETWORK
     private readonly NetworkSession? network;
     private double nextParentCheck;
     private double? verificationFinished;
+#endif
     private Size drawnSize;
 
-    public GameWindow(GameProject game, string? verifyDirectory, NetworkOptions? options, DebugWebOptions? debug)
+    public GameWindow(GameProject game, PlayerOptions launch)
     {
         project = game;
-        this.verifyDirectory = verifyDirectory;
+        verifyDirectory = launch.Verify ? launch.VerificationDirectory ?? project.Root : null;
         settings = BuildSettings.Load(game.Root);
         settings.EnsureSupported();
+#if MAXY_NETWORK
+        var options = launch.Network;
         if (options != null)
-            settings = settings with { RunInBackground = true, Fullscreen = false, ShowHud = true, ShowHints = true };
+            settings = settings with { RunInBackground = true, Fullscreen = false };
+#endif
         surface = new(settings);
         CanResize = settings.Resizable;
         Title = string.IsNullOrWhiteSpace(settings.WindowTitle) ? game.Name : settings.WindowTitle;
@@ -61,19 +72,12 @@ sealed class GameWindow : Window
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brush.Parse("#131B2B");
-        if (debug != null)
-        {
-            inspection = new(game, () => play!, () => paused, SetPaused, scene =>
-            {
-                surface.DebugScene = scene;
-                drawnSize = default;
-            });
-            inspection.Log("info", "已启动真机调试");
-            Title += "    /    F8 调试码";
-        }
-        if (options == null)
-            play = Playback.Start(game.Module, game.Scene, inspection == null ? null : inspection.ScriptMessage);
-        else
+        StartInspection(launch);
+        if (ScriptLogSink is { } log)
+            gameUI.CallbackError = ex => log(new(ScriptLogLevel.Error, ex.GetBaseException().Message, ex.ToString(),
+                Guid.Empty, "", "GameUI", "", 0, "Callback"));
+#if MAXY_NETWORK
+        if (options != null)
         {
             options.Arrange(this);
             Title = $"{Title}    /    {options.Room}    ·    客户端 {options.Index}";
@@ -83,32 +87,61 @@ sealed class GameWindow : Window
             hint.FontSize = 12;
             message.FontSize = 16;
         }
+        else
+#endif
+            play = Playback.Start(game.Module, game.Scene, ScriptLogSink);
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
-        var layout = new Grid { Children = { surface } };
+        var layout = new Grid { Children = { surface, gameUI } };
         if (settings.ShowHud) layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
         if (settings.ShowHud && settings.ShowHints) layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
         layout.Children.Add(popup);
-        Border? pairing = null;
-        if (debug != null)
-        {
-            debugHost = new(debug, inspection!);
-            var code = Label(16);
-            code.Text = debugHost.Instructions;
-            pairing = Overlay(code, VerticalAlignment.Center);
-            pairing.IsVisible = false;
-            layout.Children.Add(pairing);
-        }
+        AttachInspector(launch, layout);
         Content = layout;
+        IPointer? looking = null;
+        Point last = default;
+        void EndLook()
+        {
+            if (looking?.Captured == surface) looking.Capture(null);
+            looking = null;
+        }
+        surface.PointerPressed += (_, e) =>
+        {
+            if (paused || !e.GetCurrentPoint(surface).Properties.IsRightButtonPressed ||
+                GameCamera.LookTarget(project.Scene, play) == null) return;
+            last = e.GetPosition(surface);
+            looking = e.Pointer;
+            looking.Capture(surface);
+            e.Handled = true;
+        };
+        surface.PointerMoved += (_, e) =>
+        {
+            if (looking != e.Pointer) return;
+            if (paused || !e.GetCurrentPoint(surface).Properties.IsRightButtonPressed ||
+                GameCamera.LookTarget(project.Scene, play) is not { } input) { EndLook(); return; }
+            var point = e.GetPosition(surface);
+            GameCamera.Drag(input, point.X - last.X, point.Y - last.Y);
+            last = point;
+            e.Handled = true;
+        };
+        surface.PointerReleased += (_, e) =>
+        {
+            if (looking == e.Pointer && e.InitialPressMouseButton == MouseButton.Right) EndLook();
+        };
+        surface.PointerCaptureLost += (_, _) => looking = null;
         KeyDown += (_, e) =>
         {
+            if (FocusManager?.GetFocusedElement() is TextBox) { keys.Clear(); return; }
             if (!keys.Add(e.Key)) return;
+            InspectKey(e.Key);
             switch (e.Key)
             {
-                case Key.F8 when pairing != null: pairing.IsVisible = !pairing.IsVisible; break;
+#if MAXY_NETWORK
                 case Key.E: network?.Pickup(); break;
                 case Key.R when network != null: network.Reconnect(); break;
-                case Key.Space when network == null && play.Result == null: SetPaused(!paused); break;
+                case Key.Space when network != null: break;
+#endif
+                case Key.Space when play.Result == null: SetPaused(!paused); break;
                 case Key.Escape: Close(); break;
                 case Key.R: Restart(); break;
                 case Key.F11 when settings.AllowFullscreenSwitch:
@@ -119,8 +152,9 @@ sealed class GameWindow : Window
         KeyUp += (_, e) => keys.Remove(e.Key);
         Deactivated += (_, _) =>
         {
+            EndLook();
             keys.Clear();
-            if (inspection == null && !settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
+            if (ScriptLogSink == null && !settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
         };
         Opened += async (_, _) =>
         {
@@ -141,7 +175,6 @@ sealed class GameWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
-            debugHost?.Dispose();
             if (preciseTimer) timeEndPeriod(1);
             play.Dispose();
             surface.Dispose();
@@ -173,7 +206,7 @@ sealed class GameWindow : Window
     private void SetPaused(bool value)
     {
         paused = value;
-        inspection?.Log("info", paused ? "模拟已暂停" : "模拟继续");
+        ReportPause(paused);
         lastTick = clock.Elapsed.TotalSeconds;
         accumulator = 0;
         UpdateLabels();
@@ -182,8 +215,8 @@ sealed class GameWindow : Window
     private void Restart()
     {
         play.Dispose();
-        inspection?.Reset();
-        play = Playback.Start(project.Module, project.Scene, inspection == null ? null : inspection.ScriptMessage);
+        ResetInspection();
+        play = Playback.Start(project.Module, project.Scene, ScriptLogSink);
         steps = 0;
         SetPaused(false);
         drawnSize = default;
@@ -191,7 +224,11 @@ sealed class GameWindow : Window
 
     private void UpdateLabels()
     {
-        hud.Text = play.Hud;
+        var state = Playback.VisualState(project.Scene, play);
+        gameUI.Bind((state.Game as IGameUI)?.Interface);
+        gameUI.Refresh();
+        if (settings.ShowHud) hud.Text = play.Hud;
+#if MAXY_NETWORK
         if (network != null)
         {
             hint.Text = network.Hint;
@@ -199,16 +236,23 @@ sealed class GameWindow : Window
             popup.IsVisible = message.Text != null;
             return;
         }
-        var fullscreenHint = settings.AllowFullscreenSwitch ? "     F11 全屏" : "";
-        hint.Text = $"{play.Hint}     空格 暂停     R 重开{fullscreenHint}     Esc 退出";
+#endif
+        if (settings.ShowHud && settings.ShowHints)
+        {
+            var fullscreenHint = settings.AllowFullscreenSwitch ? "     F11 全屏" : "";
+            hint.Text = $"{play.Hint}     空格 暂停     R 重开{fullscreenHint}     Esc 退出";
+        }
         popup.IsVisible = paused || play.Result != null;
         if (popup.IsVisible) message.Text = play.Result is { } result ? $"{result}    /    R 再来一局" : "已暂停    /    空格继续";
     }
 
     private Vector2 Input()
     {
+#if MAXY_NETWORK
         if (verifyDirectory != null && network != null) return network.VerificationInput();
+#endif
         if (verifyDirectory != null) return steps < 72 ? -Vector2.UnitY : Vector2.UnitY;
+        if (FocusManager?.GetFocusedElement() is TextBox) return Vector2.Zero;
         int Down(Key a, Key b) => keys.Contains(a) || keys.Contains(b) ? 1 : 0;
         return new(Down(Key.D, Key.Right) - Down(Key.A, Key.Left), Down(Key.S, Key.Down) - Down(Key.W, Key.Up));
     }
@@ -216,6 +260,7 @@ sealed class GameWindow : Window
     private void Tick()
     {
         var now = clock.Elapsed.TotalSeconds;
+#if MAXY_NETWORK
         if (network != null && now >= nextParentCheck)
         {
             nextParentCheck = now + .5;
@@ -229,6 +274,7 @@ sealed class GameWindow : Window
             if (now >= end) Close();
             return;
         }
+#endif
         var interval = now - lastTick;
         lastTick = now;
         bool active = !paused && play.Result == null;
@@ -248,21 +294,28 @@ sealed class GameWindow : Window
         UpdateLabels();
         var start = Stopwatch.GetTimestamp();
         if (!surface.Present(project, play, (float)(steps * FixedStep))) return;
-        inspection?.Present(interval);
+        ReportFrame(interval);
         drawnSize = surface.Bounds.Size;
+#if MAXY_NETWORK
         network?.NotifyReady();
         if (network is { ReadyToVerify: false }) return;
+#endif
         if (verifyDirectory == null) return;
-        if (++rendered == 2 && network != null)
+        rendered++;
+#if MAXY_NETWORK
+        if (rendered == 2 && network != null)
             Capture(verifyDirectory, $"network-{network.Options.Index}-start.png");
+#endif
         if (rendered <= WarmupFrames) return;
         if (rendering.Count < SampleFrames)
         {
             rendering.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             intervals.Add(interval * 1000);
         }
-        if (rendering.Count == SampleFrames && (network == null || network.VerificationComplete))
-            FinishVerification(verifyDirectory);
+#if MAXY_NETWORK
+        if (network is { VerificationComplete: false }) return;
+#endif
+        if (rendering.Count == SampleFrames) FinishVerification(verifyDirectory);
     }
 
     private static object Stats(List<double> samples)
@@ -286,14 +339,20 @@ sealed class GameWindow : Window
     private void FinishVerification(string directory)
     {
         if (inputSteps == 0) throw new InvalidOperationException("No player input reached the simulation.");
-        string? name = network == null ? null : $"network-{network.Options.Index}";
+        string? name = null;
+#if MAXY_NETWORK
+        if (network != null) name = $"network-{network.Options.Index}";
+#endif
         Capture(directory, name == null ? "game.png" : name + ".png");
         var report = new
         {
             project.Name,
+#if MAXY_NETWORK
             network = network?.Report(),
+#endif
             Title,
             fullscreen = WindowState == WindowState.FullScreen,
+            projectUI = Playback.VisualState(project.Scene, play).Game is IGameUI,
             showHud = hud.Parent != null,
             showHints = hint.Parent != null,
             CanResize,
@@ -311,6 +370,8 @@ sealed class GameWindow : Window
             surface.SupportsRayQuery,
             surface.ReflectionsActive,
             surface.UsingHardwareRayTracing,
+            surface.RayInstanceCount,
+            surface.RayBlasCount,
             settings.Lighting.VirtualGeometry,
             settings.Lighting.GeometryError,
             settings.Lighting.GeometryPages,
@@ -334,7 +395,13 @@ sealed class GameWindow : Window
         };
         File.WriteAllText(Path.Combine(directory, name == null ? "performance.json" : name + ".json"),
             JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-        if (network == null) Close();
-        else verificationFinished = clock.Elapsed.TotalSeconds + 1;
+#if MAXY_NETWORK
+        if (network != null)
+        {
+            verificationFinished = clock.Elapsed.TotalSeconds + 1;
+            return;
+        }
+#endif
+        Close();
     }
 }

@@ -10,9 +10,10 @@ public readonly record struct Vertex(Vector3 Position, Vector3 Color, float Meta
     float Roughness = .7f, Vector3 Normal = default);
 
 /// <summary>An immutable world-space snapshot reusable across camera and lighting edits.</summary>
-public sealed class StaticMesh(ReadOnlySpan<Vertex> vertices)
+public sealed class StaticMesh(ReadOnlySpan<Vertex> vertices, ReadOnlySpan<ObjectMotion> objects = default)
 {
     internal readonly Vertex[] Data = vertices.ToArray();
+    internal readonly ObjectMotion[] Objects = objects.ToArray();
     public int VertexCount => Data.Length;
 }
 
@@ -157,7 +158,7 @@ public sealed unsafe partial class Renderer : IDisposable
             PhysicalDeviceVulkan13Features required = new() { SType = StructureType.PhysicalDeviceVulkan13Features, DynamicRendering = true };
             PhysicalDeviceFeatures enabled = new() { MultiDrawIndirect = geometryDrawLimit > 1 };
             DeviceCreateInfo dc = new() { SType = StructureType.DeviceCreateInfo, PEnabledFeatures = &enabled, PNext = &required, PQueueCreateInfos = &q, QueueCreateInfoCount = 1 };
-            if (!allowRayQuery || !supportsCompute || !TryCreateRayDevice(dc))
+            if (!allowRayQuery || !hasHardwareShader || !supportsCompute || !TryCreateRayDevice(dc))
                 Check(vk.CreateDevice(gpu, in dc, null, out device));
             vk.CurrentDevice = device;
             vk.GetDeviceQueue(device, family, 0, out queue);
@@ -387,7 +388,7 @@ public sealed unsafe partial class Renderer : IDisposable
         => DrawFrame(mesh, null, camera, distance, grid, w, h, dest, pitch, transparent);
 
     public void Draw(StaticMesh mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch)
-        => DrawFrame(mesh.Data, mesh, camera, distance, grid, w, h, dest, pitch, false);
+        => DrawFrame(mesh.Data, mesh, camera, distance, grid, w, h, dest, pitch, false, mesh.Objects);
 
     public void Draw(ReadOnlySpan<Vertex> mesh, ReadOnlySpan<ObjectMotion> objects, Matrix4x4 camera,
         float distance, bool grid, int w, int h, nint dest, int pitch)
@@ -429,7 +430,7 @@ public sealed unsafe partial class Renderer : IDisposable
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
         bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0);
-        PrepareReflections(mesh, distance < 0 || transparent);
+        PrepareReflections(mesh, objects, distance < 0 || transparent);
         PrepareScreen(camera, distance < 0 || transparent);
         PrepareMotion(objects, mesh.Length);
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);

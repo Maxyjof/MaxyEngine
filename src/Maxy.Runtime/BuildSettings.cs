@@ -8,11 +8,12 @@ public enum BuildBackend { Managed, NativeAot }
 /// <summary>Project-wide launch and export options. Window dimensions are Avalonia logical units.</summary>
 public sealed record BuildSettings(
     BuildBackend Backend = BuildBackend.Managed, string WindowTitle = "", int Width = 1280, int Height = 800,
-    bool Fullscreen = false, bool ShowHud = true, string ExecutableName = "",
+    bool Fullscreen = false, bool ShowHud = false, string ExecutableName = "",
     bool Resizable = true, bool AllowFullscreenSwitch = true, bool RunInBackground = false,
-    bool ShowHints = true, int TargetFrameRate = 60, int MaxRenderHeight = 1080)
+    bool ShowHints = false, int TargetFrameRate = 60, int MaxRenderHeight = 1080)
 {
-    public Maxy.Rendering.LightingSettings Lighting { get; init; } = new();
+    public PackageSettings Packages { get => field ?? new(); init; } = new();
+    public Maxy.Rendering.LightingSettings Lighting { get => field ?? new(); init; } = new();
 
     [JsonIgnore] public int MaxRenderWidth => MaxRenderHeight * 16 / 9;
     const string FileName = "ProjectSettings.json";
@@ -52,7 +53,7 @@ public sealed record BuildSettings(
 
     public void Validate()
     {
-        if (Lighting == null) throw new InvalidDataException("缺少环境光照参数。");
+        if (!Enum.IsDefined(Packages.Network)) throw new InvalidDataException("功能包设置无效。");
         Lighting.Validate();
         if (!Enum.IsDefined(Backend)) throw new InvalidDataException("未知构建后端。");
         if (TargetFrameRate is < 24 or > 240)

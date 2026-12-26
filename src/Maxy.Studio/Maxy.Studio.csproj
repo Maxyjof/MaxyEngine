@@ -11,11 +11,14 @@
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
+    <ProjectReference Include="../Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
+    <ProjectReference Include="../Maxy.Debugging/Maxy.Debugging.csproj" />
     <ProjectReference Include="../Maxy.Editor/Maxy.Editor.csproj" />
     <ProjectReference Include="../Maxy.Automation/Maxy.Automation.csproj" />
+    <Compile Include="../Shared/GameCanvas.cs" Link="GameCanvas.cs" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Generators/Maxy.Generators.csproj" />
+    <EmbeddedResource Include="../../Templates/Previews/*.jpg" LogicalName="Maxy.Preview.%(Filename)" />
     <EmbeddedResource Include="../../Templates/Game.csproj.template" LogicalName="Maxy.GameTemplate" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" Private="true" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" Private="true" />

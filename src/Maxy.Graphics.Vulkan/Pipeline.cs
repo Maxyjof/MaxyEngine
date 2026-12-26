@@ -60,10 +60,13 @@ public sealed unsafe partial class Renderer
     }
     private ShaderModule Shader(string name)
     {
-        using var stream = typeof(Renderer).Assembly.GetManifestResourceStream("Maxy.Graphics.Vulkan.Shaders." + name + ".spv")
-            ?? throw new FileNotFoundException(name);
+        using var stream = ShaderPacks.Open(name);
+        if (stream.Length is < 20 or > 16777216 || stream.Length % 4 != 0)
+            throw new InvalidDataException($"SPIR-V 文件长度无效。{name}.spv");
         var code = new byte[stream.Length];
         stream.ReadExactly(code);
+        if (BitConverter.ToUInt32(code) != 0x07230203)
+            throw new InvalidDataException($"SPIR-V 文件头无效。{name}.spv");
         fixed (byte* bytes = code)
         {
             ShaderModuleCreateInfo ci = new() { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)code.Length, PCode = (uint*)bytes };

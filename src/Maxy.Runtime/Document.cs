@@ -130,13 +130,28 @@ public record Document(Node[] Items)
     public static Document Load(string path, IGameModule? module = null)
     {
         using var source = File.OpenRead(path);
+        return Load(source, module);
+    }
+    public static Document Load(Stream source, IGameModule? module = null)
+    {
         var doc = JsonSerializer.Deserialize(source, Codec.Document) ?? throw new InvalidDataException("场景为空");
         doc.Validate();
-        if (module == null) return doc;
-        foreach (var node in doc.Items)
-            foreach (var field in module.Fields(doc, node))
-                _ = field.Read(node);
+        if (module != null) doc.ValidateFields(module);
         return doc;
+    }
+    public static async Task<Document> LoadAsync(Stream source, CancellationToken cancellation)
+    {
+        var doc = await JsonSerializer.DeserializeAsync(source, Codec.Document, cancellation).ConfigureAwait(false)
+            ?? throw new InvalidDataException("场景为空");
+        cancellation.ThrowIfCancellationRequested();
+        doc.Validate();
+        return doc;
+    }
+    public void ValidateFields(IGameModule module)
+    {
+        foreach (var node in Items)
+            foreach (var field in module.Fields(this, node))
+                _ = field.Read(node);
     }
     public void Save(string path)
     {

@@ -95,7 +95,7 @@ sealed class LocalPlaytest : IDisposable
         }
         Port = int.Parse(port, CultureInfo.InvariantCulture);
         string host = Path.Combine(Program.Root, "Tools", "Player", "Maxy.Player.exe");
-        if (!File.Exists(host)) host = Path.Combine(Program.Root, "Player", "Maxy.Player.exe");
+        if (!File.Exists(host)) host = Path.Combine(Program.Root, "Players", options.Web ? "NetworkWeb" : "Network", "Maxy.Player.exe");
         var clients = new List<(Process player, string path, int index)>();
         for (int i = 1; i <= options.Players; i++)
         {

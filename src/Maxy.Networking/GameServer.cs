@@ -49,6 +49,7 @@ public sealed partial class GameServer : IDisposable
         capacity = maxPlayers;
         grace = reconnectTicks;
         var registry = types?.Freeze() ?? new NetworkTypes();
+        prefabs = registry.Prefabs;
         Objects = new(registry, true);
         string key = Protocol.Key(room) + "/" + registry.Signature;
         var events = new EventBasedNetListener();

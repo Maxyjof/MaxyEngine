@@ -224,7 +224,7 @@ sealed partial class Studio : Window
         var tools = Row(2); tools.HorizontalAlignment = HorizontalAlignment.Left;
         gridButton = Command(GridPath, "网格", "地面网格", () => { });
         gridButton.Click += (_, _) => { SetSceneGrid(!view.GridVisible); view.InvalidateVisual(); };
-        var projection = Btn("透视   ▾", () => { });
+        var projection = Btn((view.Orthographic ? "正交" : "透视") + "   ▾", () => { });
         projection.Padding = new(8, 1); projection.Height = 21; projection.Background = Ink("484848");
         Describe(projection, "场景投影与标准视角");
         projection.Click += (_, _) =>
@@ -247,7 +247,8 @@ sealed partial class Studio : Window
         tools.Children.Add(Command(FocusPath, "", "聚焦选择   F", view.FrameSelection));
         tools.Children.Add(Command(HomeIcon, "复位", "恢复场景相机默认视角", view.Reset));
         toolShortcut = SetTool;
-        var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view);
+        mainUI.CallbackError = dualUI.CallbackError = ex => Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString());
+        var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view); screen.Children.Add(mainUI);
         overlay = Box(hud, "DE181C29", 10, 6); help = Box(hint, "DE181C29", 8, 6);
         foreach (var box in new[] { overlay, help })
         {
@@ -450,7 +451,7 @@ sealed partial class Studio : Window
             {
                 var selection = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择空文件夹" });
                 if (selection.FirstOrDefault()?.TryGetLocalPath() is string path &&
-                    await CreateWithLighting(this, path) is string manifest) Switch(manifest);
+                    await CreateFromTemplate(this, path) is string manifest) Switch(manifest);
             }
             else
             {
@@ -578,7 +579,7 @@ sealed partial class Studio : Window
     }
     void Frame()
     {
-        if (view.IsFlying || (dock.Dual && view.IsFocused) || activeInspectorField != null) keys.Clear();
+        if (FocusManager?.GetFocusedElement() is TextBox || view.IsFlying || (dock.Dual && view.IsFocused) || activeInspectorField != null) keys.Clear();
         var now = clock.Elapsed.TotalSeconds;
         if (logPending && now >= nextConsolePaint) { nextConsolePaint = now + .08; RefreshConsole(); }
         if (view.Game is { } session)
@@ -601,7 +602,11 @@ sealed partial class Studio : Window
                 delay = 0;
                 if (!paused) Pause();
             }
-            hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
+            if (showGameHud)
+            {
+                hud.Text = session.Hud;
+                hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
+            }
         }
         UpdateGameView(); last = now;
         view.RefineFrame();
@@ -635,6 +640,13 @@ sealed partial class Studio : Window
                 await VerifyNetworkInspector(Shot, dir);
                 await MultiplayerDialog(dir);
                 File.WriteAllText(Path.Combine(dir, "network-verified.txt"), "PASS multiplayer dialog, connected peers, client reports and cleanup");
+                closing = true;
+                Close();
+                return;
+            }
+            if (Program.Args.Contains("--verify-game-ui"))
+            {
+                await VerifyProjectUI(Shot);
                 closing = true;
                 Close();
                 return;

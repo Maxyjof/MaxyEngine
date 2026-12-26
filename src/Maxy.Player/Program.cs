@@ -7,9 +7,7 @@ namespace Maxy.Player;
 sealed class Program : Application
 {
     private static string manifest = Path.Combine(AppContext.BaseDirectory, "Game.maxy");
-    private static bool verify;
-    private static NetworkOptions? network;
-    private static DebugWebOptions? debug;
+    private static PlayerOptions options = null!;
     private static GameProject? project;
 
     [STAThread]
@@ -17,9 +15,7 @@ sealed class Program : Application
     {
         try
         {
-            verify = args.Contains("--verify");
-            network = NetworkOptions.Parse(args);
-            debug = DebugWebOptions.Parse(args);
+            options = new PlayerOptions(args);
             int i = Array.IndexOf(args, "--project");
             if (i >= 0)
             {
@@ -41,10 +37,47 @@ sealed class Program : Application
         }
     }
 
+    public override void Initialize()
+    {
+        Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime life && project != null)
-            life.MainWindow = new GameWindow(project, verify ? network?.Verification ?? project.Root : null, network, debug);
+            life.MainWindow = new GameWindow(project, options);
         base.OnFrameworkInitializationCompleted();
+    }
+}
+
+sealed class PlayerOptions
+{
+    public bool Verify { get; }
+    public string? VerificationDirectory { get; }
+#if MAXY_NETWORK
+    public NetworkOptions? Network { get; }
+#endif
+#if MAXY_WEB
+    public DebugWebOptions? Debug { get; }
+#endif
+
+    public PlayerOptions(string[] args)
+    {
+        Verify = args.Contains("--verify");
+#if MAXY_NETWORK
+        Network = NetworkOptions.Parse(args);
+        VerificationDirectory = Network?.Verification;
+#else
+        if (args.Any(a => a is "--join" or "--room" or "--port" or "--players" or "--player-index" or
+            "--latency" or "--loss" or "--expect-players" or "--ready" or "--parent-pid" or "--verify-dir"))
+            throw new NotSupportedException("此构建未包含联机功能。请启用联机模块后重新导出。");
+#endif
+#if MAXY_WEB
+        Debug = DebugWebOptions.Parse(args);
+#else
+        if (args.Any(a => a is "--debug-web" or "--debug-lan" or "--debug-port"))
+            throw new NotSupportedException("此构建未包含网页调试。请启用网页调试模块后重新导出。");
+#endif
     }
 }

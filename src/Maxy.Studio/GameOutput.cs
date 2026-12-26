@@ -100,12 +100,17 @@ sealed partial class Viewport
     void DrawGameImage(DrawingContext c, WriteableBitmap image)
     {
         c.DrawRectangle(Brushes.Black, null, new Rect(Bounds.Size));
+        var target = GameImageBounds(image.PixelSize);
+        if (target.Width > 0 && target.Height > 0) c.DrawImage(image, target);
+    }
+
+    internal Rect GameImageBounds(PixelSize size)
+    {
         double scale = GameScale / Density;
-        var size = image.PixelSize;
         double w = size.Width * scale, h = size.Height * scale;
         double dx = (Bounds.Width - w) / 2, dy = (Bounds.Height - h) / 2;
         double limitX = Math.Max(0, -dx), limitY = Math.Max(0, -dy);
         pan = new(Math.Clamp(pan.X, -limitX, limitX), Math.Clamp(pan.Y, -limitY, limitY));
-        if (w > 0 && h > 0) c.DrawImage(image, new Rect(dx + pan.X, dy + pan.Y, w, h));
+        return new Rect(dx + pan.X, dy + pan.Y, w, h);
     }
 }

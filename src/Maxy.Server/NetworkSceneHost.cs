@@ -73,6 +73,7 @@ internal sealed class NetworkSceneHost : IDisposable
     {
         Clear();
         source = scene;
+        server.PrefabNodeBudget = 2048 - scene.Items.Length;
         startTick = server.Tick;
         var inactive = scene.InactiveIds();
         for (int i = 0; i < scene.Items.Length; i++)

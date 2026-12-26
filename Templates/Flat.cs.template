@@ -1,0 +1,264 @@
+using System.Numerics;
+using UI = Maxy.Runtime.GameUI;
+using Maxy.Rendering;
+using Maxy.Runtime;
+
+namespace Sandbox;
+
+public sealed partial class GameModule : IGameModule, IGameCamera, ISceneGeometry, IGizmoPose
+{
+    readonly MotionMesh frame = new(8192);
+    static readonly ObjectField VisitorSpeed = new("机器人控制", "MoveSpeed", "移动速度", 5, 1, 12, "m/s")
+        { Tooltip = "每秒在平面上移动的距离。" };
+    static Node? Controlled(Document scene) => scene.Items.FirstOrDefault(n => n.Kind == "Visitor");
+    public bool SupportsActivation => true;
+    public string[] Scripts => [];
+    public Prefab[] Prefabs { get; } =
+    [
+        new("Visitor", "采星机器人", .1f, 1, Unique: true, Tint: "78BBFF"),
+        new("Star", "星星", .1f, 1, Tint: "FFC142"),
+        new("Bush", "灌木", .1f, 1.5f, Tint: "75BB52")
+    ];
+    public ObjectField[] Fields(Document scene, Node node) => node.Kind == "Visitor" ? [VisitorSpeed] : [];
+    public void Validate(Document scene)
+    {
+        scene.Validate();
+        if (Controlled(scene) is { } actor) _ = VisitorSpeed.Read(actor);
+        if (scene.Items.Count(n => n.Kind == "Visitor") > 1 ||
+            scene.Items.Any(n => !Prefabs.Any(p => p.Kind == n.Kind)))
+            throw new InvalidDataException("星岛仅支持一台机器人、星星和灌木。");
+    }
+    public bool TopDownEditor(Document scene) => true;
+    public Matrix4x4 Projection(Document scene, IPlaySession? game, float aspect)
+    {
+        var height = Math.Max(12, 16 / aspect);
+        return Matrix4x4.CreateLookAt(Vector3.UnitY * 20, Vector3.Zero, -Vector3.UnitZ)
+            * Matrix4x4.CreateOrthographic(height * aspect, height, .05f, 300);
+    }
+    public Matrix4x4 GizmoMatrix(Document scene, IPlaySession? game, Node node)
+    {
+        var matrix = scene.Matrix(node);
+        if (game is FlatGame flat && node.Kind == "Visitor")
+            matrix.Translation += new Vector3(flat.Offset.X, 0, flat.Offset.Y);
+        return matrix;
+    }
+    public IPlaySession Start(Document scene) => new FlatGame(scene);
+    public void Dispose() { }
+
+    // In this scene X/Z are the two play axes. Y only separates drawing layers.
+    private sealed class FlatGame : ILiveEditSession, IGameUI
+    {
+        readonly HashSet<Guid> picked = [];
+        readonly List<(Guid Id, Vector2 Center, float Radius)> stars = [];
+        readonly List<(Vector2 Center, float Radius)> bushes = [];
+        Vector2 spawn;
+        float speed;
+        bool active;
+        public Vector2 Offset { get; private set; }
+        public int Tick { get; private set; }
+        public bool Taken(Guid id) => picked.Contains(id);
+        public string Hud => $"星岛    ★    {picked.Count} / {stars.Count}";
+        public string Hint => active ? "WASD / 方向键    绕开灌木，收集全部星星" : "机器人已停用";
+        public string? Result => stars.Count > 0 && picked.Count == stars.Count ? "星岛点亮了！" : null;
+
+        readonly UI.Label counter = new("") { Bold = true };
+        public UI.Root Interface { get; }
+        public FlatGame(Document scene)
+        {
+            Interface = new(new UI.Panel(UI.Anchor.TopLeft, counter) { Padding = 9, Margin = 12 });
+            ApplyEdit(scene, scene);
+        }
+
+        void UpdateCounter() => counter.Text = Result ?? $"★   {picked.Count} / {stars.Count}";
+
+        public void ApplyEdit(Document previous, Document next)
+        {
+            var inactive = next.InactiveIds();
+            stars.Clear();
+            bushes.Clear();
+            active = false;
+            foreach (var node in next.Items)
+            {
+                if (inactive.Contains(node.Id)) continue;
+                var matrix = next.Matrix(node);
+                var center = new Vector2(matrix.M41, matrix.M43);
+                var scale = Vector3.TransformNormal(Vector3.UnitX, matrix).Length();
+                switch (node.Kind)
+                {
+                    case "Visitor" when node.Id == Controlled(next)?.Id:
+                        active = true;
+                        speed = VisitorSpeed.Read(node);
+                        if (spawn != center) Offset = default;
+                        spawn = center;
+                        break;
+                    case "Star": stars.Add((node.Id, center, .36f * scale + .36f)); break;
+                    case "Bush": bushes.Add((center, .63f * scale + .36f)); break;
+                }
+            }
+            picked.RemoveWhere(id => !stars.Any(s => s.Id == id));
+            UpdateCounter();
+        }
+
+        public void Step(Vector2 input)
+        {
+            if (!active || Result != null) return;
+            Tick++;
+            if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
+            var p = spawn + Offset + input * (speed / 60);
+            foreach (var bush in bushes)
+            {
+                var delta = p - bush.Center;
+                if (delta.LengthSquared() < bush.Radius * bush.Radius)
+                    p = bush.Center + (delta == default ? Vector2.UnitX : Vector2.Normalize(delta)) * bush.Radius;
+            }
+            var bounds = new Vector2(6.6f, 3.9f);
+            p = Vector2.Clamp(p, -bounds, bounds);
+            Offset = p - spawn;
+            foreach (var star in stars)
+                if (Vector2.DistanceSquared(star.Center, p) <= star.Radius * star.Radius && picked.Add(star.Id)) UpdateCounter();
+        }
+
+        public void Dispose() { }
+    }
+
+    private static void Quad2D(List<Vertex> mesh, float x, float z, float w, float h, float layer, int rgb)
+    {
+        var c = new Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255f;
+        Vertex Point(float u, float v) => new(new(u, layer, v), c, 0, 1, Vector3.UnitY);
+        var a = Point(x, z);
+        var b = Point(x, z + h);
+        var d = Point(x + w, z);
+        var e = Point(x + w, z + h);
+        mesh.Add(a); mesh.Add(b); mesh.Add(e);
+        mesh.Add(e); mesh.Add(d); mesh.Add(a);
+    }
+
+    private static Vertex[] MakeIsland()
+    {
+        List<Vertex> board = [];
+        void Tile(float x, float z, float w, float h, float layer, int color)
+            => Quad2D(board, x, z, w, h, layer, color);
+        Tile(-40, -12, 80, 24, -1, 0x164865);
+        var rng = new Random(47);
+        for (int i = 0; i < 450; i++)
+            Tile(rng.NextSingle() * 30 - 15, rng.NextSingle() * 13 - 6.5f,
+                .18f + rng.NextSingle() * .6f, .06f, -.95f, i % 4 == 0 ? 0x3F94AC : 0x205A75);
+        // Stepped shore, surf, cliff and grassy bank.
+        int[] coast = [0x87E1D6, 0x843E35, 0xCD7849, 0xFCD787, 0x3A875E];
+        for (int i = 0; i < coast.Length; i++)
+        {
+            float x = 7.9f - i * .14f, z = 5.13f - i * .14f, offset = .32f - i * .08f;
+            for (int j = 0; j < 3; j++)
+            {
+                float dx = x - j * .35f, dz = z - (2 - j) * .35f;
+                Tile(-dx, -dz + offset, 2 * dx, 2 * dz, -.8f + .1f * i, coast[i]);
+            }
+        }
+        for (int x = -7; x < 7; x++)
+        for (int z = -4; z < 4; z++)
+        {
+            Tile(x, z, 1, 1, -.3f, ((x + z) & 1) == 0 ? 0x56AE72 : 0x5DB57A);
+            float a = x + rng.NextSingle() * .7f;
+            float b = z + rng.NextSingle() * .7f;
+            Tile(a, b, .08f, .13f, -.2f, 0x399062);
+            Tile(a + .12f, b - .05f, .08f, .18f, -.2f, 0x419566);
+            if (rng.Next(6) == 0) Tile(a + .09f, b - .13f, .15f, .12f, -.1f, 0xFFF3CC);
+        }
+        return board.ToArray();
+    }
+
+    private static readonly Lazy<Vertex[]> Island = new(MakeIsland);
+    private static readonly string[] Robot =
+    [
+        ".....rr.....",
+        ".....dd.....",
+        "..dddddddd..",
+        ".dwwwwwwwwd.",
+        "drwddddddwrd",
+        "drwdcddcdwrd",
+        ".dwdcddcdwd.",
+        "..dwwwwwwd..",
+        ".rddyyyyddr.",
+        ".rdwwyywwdr.",
+        "...dddddd...",
+        "...dd..dd..."
+    ];
+    private static readonly string[] Star =
+    [
+        ".....a.....",
+        "....awa....",
+        "....awa....",
+        "aaaayyyaaaa",
+        ".awyyyyyya.",
+        "..ayyyyya..",
+        "..ayyyyya..",
+        "..ayyayya..",
+        ".ayyaaayya.",
+        ".aaa...aaa."
+    ];
+    private static readonly string[] Bush =
+    [
+        "...ggggg....",
+        "..glllllgg..",
+        ".glwwwllglg.",
+        "glllllllglgg",
+        "glgllglllllg",
+        "gllgglllgllg",
+        ".gggllggglg.",
+        "..gggggggg..",
+        ".....aa....."
+    ];
+
+    private static void DrawSprite(List<Vertex> target, Node node, Matrix4x4 matrix, FlatGame? game)
+    {
+        if (game?.Taken(node.Id) == true) return;
+        bool player = node.Kind == "Visitor", star = node.Kind == "Star";
+        var pixels = player ? Robot : star ? Star : Bush;
+        float unit = player ? .09f : star ? .088f : .14f;
+        float layer = player ? .24f : star ? .12f : .04f;
+        float bob = star ? .09f * MathF.Sin((game?.Tick ?? 0) * .08f + node.X) : 0;
+        int first = target.Count;
+        Quad2D(target, -.39f, .28f, .78f, .2f, layer - .02f, 0x2B7055);
+        for (int y = 0; y < pixels.Length; y++)
+        {
+            var row = pixels[y];
+            for (int x = 0; x < row.Length;)
+            {
+                var ink = row[x];
+                int end = x + 1;
+                while (end < row.Length && row[end] == ink) end++;
+                int color = ink switch
+                {
+                    'd' => 0x172042, 'w' => 0xFFF8DE, 'c' => 0x4BFFFF, 'r' => 0xFF474C,
+                    'y' => 0xFFE030, 'a' => 0xAB4C19, 'l' => 0x81DB56, 'g' => 0x1D674F, _ => 0
+                };
+                if (color != 0)
+                    Quad2D(target, (x - row.Length * .5f) * unit, (y - pixels.Length * .5f) * unit + bob,
+                        (end - x) * unit, unit, layer, color);
+                x = end;
+            }
+        }
+        if (player && game != null) matrix.Translation += new Vector3(game.Offset.X, 0, game.Offset.Y);
+        for (int i = first; i < target.Count; i++)
+            target[i] = target[i] with { Position = Vector3.Transform(target[i].Position, matrix) };
+    }
+
+    public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview)
+    {
+        frame.BeginFrame();
+        if (!preview) frame.AddRange(Island.Value);
+        var inactive = scene.InactiveIds();
+        foreach (var node in scene.Items)
+            if (!inactive.Contains(node.Id)) DrawSprite(frame, node, scene.Matrix(node), game as FlatGame);
+        return frame;
+    }
+
+    public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
+    {
+        var node = scene.Items[index];
+        if (scene.InactiveIds().Contains(node.Id)) return [];
+        List<Vertex> sprite = [];
+        DrawSprite(sprite, node, scene.Matrix(node), game as FlatGame);
+        return sprite.ToArray();
+    }
+}

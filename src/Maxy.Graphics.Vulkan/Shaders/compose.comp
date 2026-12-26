@@ -24,7 +24,7 @@ void main(){
             ivec2 q=clamp(corner+off,ivec2(0),halfSize-1);
             uvec4 s=filtered[q.x+halfSize.x*q.y];
             float depth=uintBitsToFloat(s.w);
-            if(depth>=1.) continue;
+            if(depth>=1. || (s.z>>24)!=uint(round(base.a*255.))) continue;
             vec2 w=mix(1.-t,t,vec2(off));
             float error=abs(depth-z)/max(.000005,(1.-z)*.04);
             float k=w.x*w.y/(1.+error*error);
@@ -34,7 +34,7 @@ void main(){
         base.rgb+=screenInfo.w*sum/max(.05,weight);
         if(motionInfo.y!=0){
             uvec4 sampleData=filtered[pixel.x/2 + halfSize.x*(pixel.y/2)];
-            float age=unpackHalf2x16(sampleData.y).y;
+            float age=float((sampleData.y>>16)&15u);
             base.rgb=(sampleData.z>>24)==255u ? vec3(.06) : age>1.1 ? vec3(0.,age/8.,.15) : vec3(1.,.12,0.);
         }
     }

@@ -43,19 +43,15 @@ sealed class DebugWebHost : IDisposable
     readonly DebugWebOptions options;
     readonly string origin;
     readonly string token;
-    readonly byte[] page;
-    public string Instructions => $"{origin}/   ·   F8 隐藏\n{token}";
+    readonly byte[]? page;
+    public string Instructions => $"{origin}/   ·   {(page == null ? "仅调试 API   ·   " : "")}F8 隐藏\n{token}";
 
     public DebugWebHost(DebugWebOptions options, DebugInspection inspection)
     {
         this.inspection = inspection;
         this.options = options;
         origin = $"http://{options.Address}:{options.Port}";
-        using var stream = typeof(DebugWebHost).Assembly.GetManifestResourceStream("Maxy.DebugWeb.html")
-            ?? throw new InvalidOperationException("缺少调试页面。");
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        page = buffer.ToArray();
+        page = LoadPage();
         token = Environment.GetEnvironmentVariable("MAXY_DEBUG_TOKEN") ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
         Environment.SetEnvironmentVariable("MAXY_DEBUG_TOKEN", null);
         if (token.Length is < 32 or > 128 || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
@@ -63,6 +59,28 @@ sealed class DebugWebHost : IDisposable
         listener.Prefixes.Add(origin + "/");
         listener.Start();
         _ = Serve(stop.Token);
+    }
+
+    static byte[]? LoadPage()
+    {
+#if MAXY_EXTERNAL_WEB
+        // The browser UI is an optional export asset. Never resolve request paths against disk.
+        var folder = Path.Combine(AppContext.BaseDirectory, "DebugWeb");
+        var path = Path.Combine(folder, "index.html");
+        try
+        {
+            if (!File.Exists(path) || File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint) ||
+                File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return null;
+            return File.ReadAllBytes(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+#else
+        using var stream = typeof(DebugWebHost).Assembly.GetManifestResourceStream("Maxy.DebugWeb.html")
+            ?? throw new InvalidOperationException("缺少调试页面。");
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+#endif
     }
 
     async Task Serve(CancellationToken cancellation)
@@ -105,7 +123,8 @@ sealed class DebugWebHost : IDisposable
             request.Headers["Host"] != $"{options.Address}:{options.Port}" ||
             request.Headers["Origin"] is { } from && from != origin)
             return (403, new { error = "来源不允许" });
-        if (request is { HttpMethod: "GET", RawUrl: "/" }) return (200, page);
+        if (request is { HttpMethod: "GET", RawUrl: "/" })
+            return page == null ? (404, new { error = "此构建仅提供调试 API，未包含网页检查器。" }) : (200, page);
         if (request.Headers["Authorization"] is not { } supplied ||
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied), Encoding.UTF8.GetBytes($"Bearer {token}")))
             return (401, new { error = "请检查播放器中的调试码" });

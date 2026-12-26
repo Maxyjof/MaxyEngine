@@ -6,11 +6,36 @@
     <Nullable>enable</Nullable>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Version>0.3.0</Version>
+    <!-- The development host supports all tools. Export selects an explicit combination. -->
+    <MaxyNetwork Condition="'$(MaxyNetwork)' == ''">true</MaxyNetwork>
+    <MaxyWeb Condition="'$(MaxyWeb)' == ''">true</MaxyWeb>
+    <MaxyExternalWeb Condition="'$(MaxyExternalWeb)' == ''">false</MaxyExternalWeb>
+    <DefineConstants Condition="'$(MaxyNetwork)' == 'true'">$(DefineConstants);MAXY_NETWORK</DefineConstants>
+    <DefineConstants Condition="'$(MaxyWeb)' == 'true'">$(DefineConstants);MAXY_WEB</DefineConstants>
+    <DefineConstants Condition="'$(MaxyWeb)' == 'true' and '$(MaxyExternalWeb)' == 'true'">$(DefineConstants);MAXY_EXTERNAL_WEB</DefineConstants>
   </PropertyGroup>
-  <ItemGroup>
+  <Target Name="ValidatePlayerFeatures" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(MaxyNetwork)' != 'true' and '$(MaxyNetwork)' != 'false'" Text="MaxyNetwork must be true or false." />
+    <Error Condition="'$(MaxyWeb)' != 'true' and '$(MaxyWeb)' != 'false'" Text="MaxyWeb must be true or false." />
+    <Error Condition="'$(MaxyExternalWeb)' != 'true' and '$(MaxyExternalWeb)' != 'false'" Text="MaxyExternalWeb must be true or false." />
+  </Target>
+  <ItemGroup Condition="'$(MaxyNetwork)' == 'true'">
+    <ProjectReference Include="../Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MaxyNetwork)' != 'true'">
+    <Compile Remove="Network*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MaxyWeb)' == 'true' and '$(MaxyExternalWeb)' != 'true'">
     <EmbeddedResource Include="DebugWeb/index.html" LogicalName="Maxy.DebugWeb.html" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MaxyWeb)' != 'true'">
+    <Compile Remove="Debug*.cs" />
+    <None Remove="DebugWeb/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/GameCanvas.cs" Link="GameCanvas.cs" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
-    <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
   </ItemGroup>
 </Project>

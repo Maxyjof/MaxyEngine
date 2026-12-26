@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Maxy.Networking/Maxy.Networking.csproj" />
+    <ProjectReference Include="../../src/Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
   </ItemGroup>
 </Project>

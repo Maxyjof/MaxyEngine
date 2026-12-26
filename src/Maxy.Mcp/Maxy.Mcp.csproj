@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Maxy.Debugging/Maxy.Debugging.csproj" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
     <None Update="Skills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

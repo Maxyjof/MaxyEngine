@@ -14,6 +14,11 @@ using static System.MathF;
 
 namespace Maxy.Studio;
 
+sealed partial class Studio
+{
+    internal bool GamePaused => paused;
+}
+
 sealed partial class Viewport : Control, IDisposable
 {
     readonly Renderer renderer = new();
@@ -98,12 +103,29 @@ sealed partial class Viewport : Control, IDisposable
     public bool SupportsRayQuery => renderer.SupportsRayQuery;
     public bool ReflectionsActive { get; private set; }
     public bool UsingHardwareRayTracing { get; private set; }
-    public Document Scene = new([]);
+    public int RayInstanceCount { get; private set; }
+    public int RayBlasCount { get; private set; }
+    bool initialView = true;
+    public Document Scene
+    {
+        get;
+        set
+        {
+            field = value;
+            if (!initialView) return;
+            initialView = false;
+            if (module is IGameCamera camera && camera.TopDownEditor(value))
+            {
+                Orthographic = true;
+                Reset();
+            }
+        }
+    } = new([]);
     public IPlaySession? Game;
     public bool GameTab
     {
         get;
-        set { if (value) CancelNavigation(); field = value; }
+        set { if (field != value) CancelNavigation(); field = value; }
     }
     public int Selected = -1;
     public HashSet<int> Selection = [];
@@ -119,7 +141,18 @@ sealed partial class Viewport : Control, IDisposable
     public string Tool = "移动";
     public float Yaw = .42f, Pitch = .63f, Distance = 18.6f;
     public Vector3 Target = new(0, .35f, 0);
-    public void Reset() { Target = new(0, .35f, 0); Pitch = .63f; Yaw = .42f; Distance = 18.6f; InvalidateVisual(); }
+    public void Reset()
+    {
+        if (Orthographic && module is IGameCamera camera && camera.TopDownEditor(Scene))
+        {
+            Target = Vector3.Zero; Pitch = 1.569f; Yaw = 0; Distance = 6 / Tan(VerticalFov * PI / 360);
+        }
+        else
+        {
+            Target = new(0, .35f, 0); Pitch = .63f; Yaw = .42f; Distance = 18.6f;
+        }
+        InvalidateVisual();
+    }
     public void PlayCamera() { GameTab = true; InvalidateVisual(); }
     bool Valid(int i) => (uint)i < (uint)Scene.Items.Length;
     Prefab Metadata(Node n) => prefabs.TryGetValue(n.Kind, out var p) ? p : new(n.Kind, n.Kind, .5f, 2);
@@ -308,7 +341,10 @@ sealed partial class Viewport : Control, IDisposable
         return axis;
     }
 
-    enum Gesture { None, Drag, Orbit, Pan, Marquee, Fly, Zoom }
+    enum Gesture { None, Drag, Orbit, Pan, Marquee, Fly, Zoom, GameLook }
+
+    ILookInput? LookTarget => GameTab && TopLevel.GetTopLevel(this) is not Studio { GamePaused: true }
+        ? GameCamera.LookTarget(Scene, Game) : null;
     Gesture gesture;
     IPointer? captured;
     readonly HashSet<Key> flightKeys = [];
@@ -325,7 +361,7 @@ sealed partial class Viewport : Control, IDisposable
     {
         ClearSnapHover();
         if (gesture == Gesture.Drag && snapDrag != null) CancelMeshDrag();
-        if (gesture is not (Gesture.Fly or Gesture.Orbit or Gesture.Pan or Gesture.Zoom)) return;
+        if (gesture is not (Gesture.Fly or Gesture.Orbit or Gesture.Pan or Gesture.Zoom or Gesture.GameLook)) return;
         gesture = Gesture.None;
         StopFlight();
         if (captured?.Captured == this) captured.Capture(null);
@@ -404,9 +440,18 @@ sealed partial class Viewport : Control, IDisposable
         {
             Focus();
             contextStart = 0;
-            if (GameTab || gesture != Gesture.None) return;
+            if (gesture != Gesture.None) return;
             origin = last = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
+            if (GameTab)
+            {
+                if (!props.IsRightButtonPressed || LookTarget == null) return;
+                gesture = Gesture.GameLook;
+                captured = e.Pointer;
+                captured.Capture(this);
+                e.Handled = true;
+                return;
+            }
             bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
             if (ShowCompass && !alt && props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
             {
@@ -490,7 +535,18 @@ sealed partial class Viewport : Control, IDisposable
                 RefreshSnapHover();
                 return;
             }
-            if (!GameTab)
+            if (gesture == Gesture.GameLook)
+            {
+                if (captured != e.Pointer) return;
+                if (!e.GetCurrentPoint(this).Properties.IsRightButtonPressed || LookTarget is not { } input)
+                {
+                    CancelNavigation();
+                    return;
+                }
+                GameCamera.Drag(input, p.X - last.X, p.Y - last.Y);
+                e.Handled = true;
+            }
+            else if (!GameTab)
             {
                 if (gesture is Gesture.Fly or Gesture.Orbit)
                 {
@@ -536,7 +592,7 @@ sealed partial class Viewport : Control, IDisposable
         PointerReleased += (_, e) =>
         {
             if (e.Pointer != captured) return;
-            if (gesture == Gesture.Fly && e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
+            if (gesture is Gesture.Fly or Gesture.GameLook && e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
             var point = e.GetPosition(this);
             bool showContext = !GameTab && contextStart != 0 && e.InitialPressMouseButton == MouseButton.Right &&
                 gesture is Gesture.Fly or Gesture.Orbit && e.KeyModifiers == KeyModifiers.None &&
@@ -668,7 +724,10 @@ sealed partial class Viewport : Control, IDisposable
             if (Game == null && Lighting.VirtualGeometry)
             {
                 if (editMesh == null || !ReferenceEquals(drawn, Scene))
-                    editMesh = new StaticMesh(CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false)));
+                {
+                    var source = module.Build(Scene, null, 0, false);
+                    editMesh = new StaticMesh(CollectionsMarshal.AsSpan(source), MotionMesh.Ranges(source));
+                }
             }
             else
             {
@@ -698,6 +757,8 @@ sealed partial class Viewport : Control, IDisposable
             // Thumbnails share the renderer. Keep statistics from the viewport draw.
             ReflectionsActive = renderer.ReflectionsActive;
             UsingHardwareRayTracing = renderer.UsingHardwareRayTracing;
+            RayInstanceCount = renderer.RayInstanceCount;
+            RayBlasCount = renderer.RayBlasCount;
             Geometry = renderer.Geometry;
             GeometryPending = renderer.GeometryPending;
             UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;

@@ -1,8 +1,18 @@
 # Maxy.Player
 
-Windows x64 游戏宿主引用 Maxy.Runtime、Maxy.Networking 与 Avalonia.Desktop。单机模式不会启动网络传输。游戏规则、网格和 HUD 由工程模块提供。需要支持 Vulkan 1.3 动态渲染和 D32 深度采样的显卡。只运行自己编写或可信来源的工程，项目模块会执行本机代码。
+Windows x64 游戏宿主引用 Maxy.Runtime 与 Avalonia.Desktop。联机版额外引用 Maxy.Networking.Runtime、Maxy.Networking 与 LiteNetLib。单机模式不会启动网络传输。游戏规则、网格和 HUD 由工程模块提供。需要支持 Vulkan 1.3 动态渲染和 D32 深度采样的显卡。只运行自己编写或可信来源的工程，项目模块会执行本机代码。
 
 运行导出目录内的可执行程序，加载同目录 Game.maxy。也可指定 `--project "D:\Projects\Demo\Game.maxy"`，传路径时保留项目相关模块与资源。WASD 或方向键移动，空格暂停或继续，R 重开，F11 全屏，Esc 退出。失焦自动暂停。启动失败可查看可执行文件旁的 Maxy.Player-error.log。
+
+## 可选模块
+
+开发宿主默认编入联机和网页调试支持。导出时按照项目包配置选择宿主。手动构建时 `MaxyNetwork` 和 `MaxyWeb` 两个 MSBuild 属性分别接受 true 或 false。不同组合使用独立的输出目录，避免混入上次构建的文件。
+
+```powershell
+dotnet build src/Maxy.Player -c Release --artifacts-path work/core -p:MaxyNetwork=false -p:MaxyWeb=false
+```
+
+关闭联机后，编译排除客户端、连接参数解析和联网依赖。关闭网页调试后，编译排除 HTTP 服务、检查器及嵌入网页。未包含功能的宿主收到对应参数会在打开工程前退出并写明原因。包含网页调试时，仍需显式传入 `--debug-web` 并按 F8 查看临时令牌，详见[网页调试](../../Docs/35-WebDebug.md)。
 
 ## 本地联机试玩
 
@@ -22,6 +32,8 @@ $studio = 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
 - `--ready` 指定尚不存在的文件，首次收到包含本机玩家的快照且渲染成功时写入玩家 GUID。`--parent-pid` 指定宿主进程，宿主退出时关闭客户端。
 
 ## 自动验证
+
+构建四种单文件宿主后，在仓库根目录执行 `pwsh -File tests/Verify-PlayerFeatures.ps1`。发布版可附加 `-Destination <包含 Players 的目录>`。该检查使用 .NET SDK 读取每个可执行文件的捆绑程序集清单、Player 类型与嵌入资源，验证关闭联机时排除三个网络程序集，关闭网页时排除调试实现及 HTML。
 
 附加 `--verify` 在正常的窗口启动流程中自动输入前进和后退，预热 10 帧、测量 90 帧后退出。在所选 Game.maxy 旁写入并覆盖 game.png 与 performance.json。截图取窗口内容，性能报告记录设备、渲染尺寸、步数和两类墙钟耗时。
 

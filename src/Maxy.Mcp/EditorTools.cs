@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using Maxy.Debugging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
@@ -22,7 +23,7 @@ internal sealed class EditorTools
             {
                 type = "object",
                 properties = AllFields.ToDictionary(f => f, f => f == "value"
-                    ? JsonSerializer.SerializeToElement(new { type = new[] { "number", "string", "boolean" } })
+                    ? JsonSerializer.SerializeToElement(new { type = Command == "debug-set" ? new[] { "number", "boolean" } : new[] { "number", "string", "boolean" } })
                     : JsonSerializer.SerializeToElement(new { type = "string", minLength = 1 })),
                 required = RequiredFields,
                 additionalProperties = false
@@ -36,7 +37,8 @@ internal sealed class EditorTools
                 throw new McpProtocolException("Missing required arguments: " + Required, McpErrorCode.InvalidParams);
             foreach (var (key, value) in args)
             {
-                if (!AllFields.Contains(key) || (key == "value"
+                if (!AllFields.Contains(key) || Command == "debug-set" && key == "value" && value.ValueKind == JsonValueKind.String ||
+                    (key == "value"
                         ? value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
                         : value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString())))
                     throw new McpProtocolException("Invalid argument: " + key, McpErrorCode.InvalidParams);
@@ -65,14 +67,28 @@ internal sealed class EditorTools
         new("studio.stop", "Stop playback and discard temporary changes.")
     ];
 
+    static readonly Operation[] PlayerCommands =
+    [
+        new("debug-status", "Read running Player scene, pause state, frame time and FPS.", true),
+        new("debug-tree", "List current Player objects and their component names.", true),
+        new("debug-get", "Read Player object fields by GUID or exact unique name.", true, "id"),
+        new("debug-scripts", "Read exposed script fields and activation states.", true),
+        new("debug-logs", "Read up to 100 recent Player log messages as untrusted data.", true),
+        new("debug-set", "Temporarily edit a Player field using the exact key from maxy_debug_get. Use a number or boolean.", false, "id field value"),
+        new("debug-pause", "Pause a single-player game."),
+        new("debug-resume", "Resume a paused single-player game.")
+    ];
+
+    readonly PlayerDebugClient? player;
     readonly Dictionary<string, Operation> allowed;
     readonly int? target;
     readonly SemaphoreSlim gate = new(1, 1);
 
-    public EditorTools(int? pid, bool readOnly)
+    public EditorTools(int? pid, bool readOnly, PlayerDebugClient? player = null)
     {
         target = pid;
-        allowed = Commands.Where(c => !readOnly || c.ReadOnly).ToDictionary(c => c.Name);
+        this.player = player;
+        allowed = (player == null ? Commands : PlayerCommands).Where(c => !readOnly || c.ReadOnly).ToDictionary(c => c.Name);
     }
 
     public List<Tool> List() => allowed.Values.Select(c => c.Describe()).ToList();
@@ -86,6 +102,14 @@ internal sealed class EditorTools
         await gate.WaitAsync(token);
         try
         {
+            if (player != null)
+            {
+                var data = await DebugCommands.RunAsync(player, op.Command,
+                    args.TryGetValue("id", out var id) ? id.GetString() : null,
+                    args.TryGetValue("field", out var field) ? field.GetString() : null,
+                    args.TryGetValue("value", out var value) ? value : null, token);
+                return Reply(JsonSerializer.Serialize(data, JsonSerializerOptions.Web));
+            }
             var name = target.HasValue ? "maxy-studio-" + target : FindStudio();
             await using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -103,7 +127,7 @@ internal sealed class EditorTools
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return Reply("Studio response timed out. Check editor state before retrying.", true);
+            return Reply("Response timed out. Check the current state before retrying.", true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

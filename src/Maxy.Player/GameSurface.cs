@@ -14,12 +14,16 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
+#if MAXY_NETWORK
     private NetworkSession? network;
     private Matrix4x4 camera;
     private static readonly Typeface TagFont = new("Microsoft YaHei UI", FontStyle.Normal, FontWeight.Bold);
     private static readonly IBrush LocalTag = Brush.Parse("#F0156580");
     private static readonly IBrush RemoteTag = Brush.Parse("#E61B253A");
+#endif
+#if MAXY_WEB
     public Document? DebugScene { get; set; }
+#endif
     public string Adapter => renderer.Adapter;
     public int ScreenHistoryLength => renderer.ScreenHistoryLength;
     public int MotionObjectCount => renderer.MotionObjectCount;
@@ -27,6 +31,8 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public bool SupportsRayQuery => renderer.SupportsRayQuery;
     public bool ReflectionsActive => renderer.ReflectionsActive;
     public bool UsingHardwareRayTracing => renderer.UsingHardwareRayTracing;
+    public int RayInstanceCount => renderer.RayInstanceCount;
+    public int RayBlasCount => renderer.RayBlasCount;
     public bool SupportsVirtualGeometry => renderer.SupportsVirtualGeometry;
     public bool GeometryPending => renderer.GeometryPending;
     public GeometryStats Geometry => renderer.Geometry;
@@ -52,17 +58,21 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
             bitmap = new WriteableBitmap(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         }
 
-        const float yaw = .13f, pitch = 1.02f, distance = 19;
+        const float distance = 19;
         float aspect = size.Width / (float)size.Height;
-        var direction = new Vector3(MathF.Sin(yaw) * MathF.Cos(pitch), MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
-        var eye = direction * distance * Math.Max(1, 1.42f / aspect);
-        var focus = Vector3.Zero;
-        renderer.GiFocus = focus;
-        var matrix = Matrix4x4.CreateLookAt(eye, focus, Vector3.UnitY)
-            * Matrix4x4.CreatePerspectiveFieldOfView(.77f, aspect, .08f, 300);
+        renderer.GiFocus = Vector3.Zero;
+        var scene = project.Scene;
+#if MAXY_WEB
+        scene = DebugScene ?? scene;
+#endif
+        var matrix = GameCamera.Projection(project.Module, scene, play, aspect);
+#if MAXY_NETWORK
         network = play as NetworkSession;
         camera = matrix;
-        var mesh = network?.Build() ?? Playback.Build(project.Module, DebugScene ?? project.Scene, play, seconds);
+        var mesh = network?.Build() ?? Playback.Build(project.Module, scene, play, seconds);
+#else
+        var mesh = Playback.Build(project.Module, scene, play, seconds);
+#endif
         using (var frame = bitmap!.Lock())
             renderer.Draw(CollectionsMarshal.AsSpan(mesh), MotionMesh.Ranges(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
         SourceTriangles = mesh.Count / 3;
@@ -78,6 +88,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public override void Render(DrawingContext context)
     {
         if (bitmap != null) context.DrawImage(bitmap, new Rect(Bounds.Size));
+#if MAXY_NETWORK
         if (network == null) return;
         foreach (var player in network.Players)
         {
@@ -93,6 +104,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
                 new Rect(x - 5, y - 2, label.Width + 10, label.Height + 4), 4, 4);
             context.DrawText(label, new Point(x,y));
         }
+#endif
     }
 
     public void Dispose()

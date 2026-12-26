@@ -11,7 +11,12 @@ sealed class DebugInspection(GameProject project, Func<IPlaySession> session,
     Document scene = project.Scene;
     long frame;
     double averageMs;
-    bool CanPause => session() is not NetworkSession && session().Result == null;
+    bool CanPause => !ReadOnly && session().Result == null;
+#if MAXY_NETWORK
+    bool ReadOnly => session() is NetworkSession;
+#else
+    bool ReadOnly => false;
+#endif
 
     public void Present(double seconds)
     {
@@ -93,11 +98,13 @@ sealed class DebugInspection(GameProject project, Func<IPlaySession> session,
     {
         var play = session();
         var (view, inner) = Playback.VisualState(scene, play);
-        if (play is NetworkSession { DisplayScene: { } display }) view = display;
-        var inactive = view.InactiveIds();
         var objects = new List<object>();
+        var mapName = Path.GetFileName(project.ScenePath);
+#if MAXY_NETWORK
+        if (play is NetworkSession { DisplayScene: { } display }) view = display;
         if (play is NetworkSession net)
         {
+            if (net.MapName != null) mapName = net.MapName + ".scene";
             foreach (var player in net.Players)
                 objects.Add(new { id = player.Id, name = $"P{player.Number}", active = true, components = new[]
                 {
@@ -109,10 +116,12 @@ sealed class DebugInspection(GameProject project, Func<IPlaySession> session,
                     }}
                 }});
         }
+#endif
+        var inactive = view.InactiveIds();
         foreach (var node in view.Items)
         {
             var controls = Controls(view, node);
-            if (play is NetworkSession) controls = controls.Select(c => c with { Write = null });
+            if (ReadOnly) controls = controls.Select(c => c with { Write = null });
             else if (project.Module is IGizmoPose pose)
             {
                 var world = pose.GizmoMatrix(view, inner, node).Translation;
@@ -130,7 +139,7 @@ sealed class DebugInspection(GameProject project, Func<IPlaySession> session,
         return new
         {
             project = project.Name,
-            scene = play is NetworkSession { MapName: { } map } ? map + ".scene" : Path.GetFileName(project.ScenePath), frame,
+            scene = mapName, frame,
             fps = stopped || averageMs <= 0 ? 0 : Math.Round(1000 / averageMs, 1),
             frameMs = stopped ? 0 : Math.Round(averageMs, 2),
             paused = paused(), canPause = CanPause, objects, logs = logs.ToArray()
@@ -139,7 +148,7 @@ sealed class DebugInspection(GameProject project, Func<IPlaySession> session,
 
     public void Apply(string route, JsonElement body)
     {
-        if (session() is NetworkSession) throw new InvalidOperationException();
+        if (ReadOnly) throw new InvalidOperationException();
         if (route == "/api/pause")
         {
             if (!CanPause) throw new InvalidOperationException();

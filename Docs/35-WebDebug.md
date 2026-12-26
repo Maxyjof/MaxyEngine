@@ -1,6 +1,6 @@
 # 导出后用浏览器调试 Maxy.Player
 
-适用于 Windows x64 的托管 Player，包括与项目一起导出的新版 Player。调试页面编入播放器，无需在游戏目录部署前端、Node.js 或编辑器。默认启动不会创建 HTTP 服务。
+适用于 Windows x64 的托管 Player，包括与项目一起导出的新版 Player。导出时在包管理器中启用「网页检查器」，保留 DebugWeb/index.html。仅启用「运行时调试接口」时可接入 Studio、CLI 和 MCP，浏览器主页不可用。开发工具 Tools/Player 自带完整页面。默认启动不会创建 HTTP 服务。
 
 ## 先在本机试用
 

@@ -57,23 +57,20 @@ sealed partial class Viewport
     }
 
     // One projection shared by the game image and its wireframe overlay.
-    static Matrix4x4 GameProjection(float aspect)
-    {
-        var eye = SceneNavigation.Back(.13f, 1.02f) * SceneNavigation.EyeDistance(19, aspect);
-        return Matrix4x4.CreateLookAt(eye, Vector3.Zero, Vector3.UnitY)
-            * Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, aspect), .08f, 300f);
-    }
+    Matrix4x4 GameProjection(float aspect) => GameCamera.Projection(module, Scene, Game, aspect);
 
-    static void AddFrustum(List<GizmoLine> lines, float aspect)
+    static void AddFrustum(List<GizmoLine> lines, Matrix4x4 camera)
     {
-        var camera = GameProjection(aspect);
         if (!Matrix4x4.Invert(camera, out var inverse)) return;
-        // A third rectangle at the target complements the actual near/far planes:
+        // A third rectangle at the origin (or a fallback depth for cameras looking away)
+        // complements the actual near/far planes:
         // the near plane is tiny and the far one is usually outside the scene view.
+        var depthAtOrigin = camera.M43 / camera.M44;
+        if (camera.M44 <= 0 || !(depthAtOrigin is > 0 and < 1)) depthAtOrigin = .99f;
         Span<Vector3> corners = stackalloc Vector3[12];
         for (int layer = 0; layer < 3; layer++)
         {
-            float depth = layer switch { 0 => 0, 1 => 1, _ => camera.M43 / camera.M44 };
+            float depth = layer switch { 0 => 0, 1 => 1, _ => depthAtOrigin };
             for (int i = 0; i < 4; i++)
             {
                 var clip = new Vector4(i is 0 or 3 ? -1 : 1, i < 2 ? -1 : 1, depth, 1);
@@ -126,7 +123,7 @@ sealed partial class Viewport
         if (ShowColliders || ShowCustomGizmos)
             Playback.CollectGizmos(module, Scene, Game, Selection, ShowColliders, ShowCustomGizmos,
                 wires, message => GizmoError ??= message);
-        if (ShowFrustum) AddFrustum(wires, GamePreviewAspect > 0 ? GamePreviewAspect : GameAspect);
+        if (ShowFrustum) AddFrustum(wires, GameProjection(GamePreviewAspect > 0 ? GamePreviewAspect : GameAspect));
         Point Project(Vector4 p) => new((1 + p.X / p.W) * Bounds.Width / 2, (1 - p.Y / p.W) * Bounds.Height / 2);
         foreach (var line in wires)
         {
@@ -159,11 +156,12 @@ sealed partial class Viewport
         foreach (float aspect in new[] { .5625f, 1, 16 / 9f, 3 })
         {
             var lines = new List<GizmoLine>();
-            AddFrustum(lines, aspect);
+            var camera = GameCamera.DefaultProjection(aspect);
+            AddFrustum(lines, camera);
             if (lines.Count != 16) throw new Exception("Missing game frustum");
             foreach (var segment in lines)
             {
-                var clip = Vector4.Transform(new Vector4(segment.From, 1), GameProjection(aspect));
+                var clip = Vector4.Transform(new Vector4(segment.From, 1), camera);
                 if (clip.W <= 0 || MathF.Abs(MathF.Abs(clip.X / clip.W) - 1) > .001f ||
                     MathF.Abs(MathF.Abs(clip.Y / clip.W) - 1) > .001f) throw new Exception("Game frustum mismatch");
             }

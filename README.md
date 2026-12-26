@@ -4,11 +4,15 @@
 
 [渲染路线与验收](Docs/25-Rendering-Roadmap.md) · [环境与实时光照](Docs/22-Lighting.md) · [参数单位与悬停帮助](Docs/21-ParameterHelp.md) · [0.3.9 表达式、层级与编辑器扩展](Docs/20-Studio-0.3.9.md) · [0.3.8 对象图标、启用状态与 OrbitLab](Docs/19-Studio-0.3.8.md) · [0.3.7 面板停靠与项目浏览](Docs/18-Studio-0.3.7.md) · [0.3.6 控制台与编辑器布局](Docs/17-Studio-0.3.6.md) · [0.3.5 刚体监视、性能分析与场景工具](Docs/16-Studio-0.3.5.md) · [0.3.4 双视图调试与数值编辑](Docs/15-Studio-0.3.4.md) · [0.3.3 编辑器和快捷键](Docs/12-Studio-0.3.3.md) · [MCP 连接和自定义技能](Docs/13-MCP.md) · [无窗口 CLI](Docs/14-CLI.md)
 
+## 模板与游戏 UI
+
+欢迎页提供八个 [2D 和 3D 模板](Docs/44-Packages.md)。从「窗口 → 包管理器」逐项设置内置包，从「窗口 → 游戏 UI 控件」试用[交互菜单和计分示例](Docs/55-GameUI.md)。开发诊断默认隐藏。
+
 ## 多人试玩
 
 在检查器中添加[网络同步](Docs/36-NetworkComponents.md)，从多人试玩设置配置[场景轮换](Docs/39-Maps.md)、[网页调试](Docs/35-WebDebug.md)并查看[网络分析器](Docs/38-Profiler.md)。[RPC](Docs/37-Rpc.md)、[同步集合](Docs/42-SyncCollections.md)、[托管匹配](Docs/40-Matchmaking.md)和[连接协商](Docs/41-Connectivity.md)有独立示例。
 
-打开 Sandbox 或新建可编程项目，点击顶栏「联机」，选择 2 人并启动。用 WASD 移动，靠近金币按 E。新建项目可在 `Code/NetworkArena.cs` 中编辑复制字段和服务器 RPC。详见[联机模块与多人试玩](Docs/28-Networking.md)。
+打开 Sandbox 或新建多人游戏项目，点击顶栏「联机」，选择 2 人并启动。用 WASD 移动，靠近金币按 E。在「窗口 → 包管理器 → 多人联机」添加联机示例脚本后，可在 `Code/NetworkArena.cs` 中编辑复制字段和服务器 RPC。详见[联机模块与多人试玩](Docs/28-Networking.md)。
 
 ## 第一次运行
 

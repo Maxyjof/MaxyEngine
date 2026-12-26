@@ -10,5 +10,10 @@
     <PackageReference Include="Silk.NET.Vulkan.Extensions.KHR" Version="2.23.0" />
     <Compile Remove="Shaders/Compile.cs" />
     <EmbeddedResource Include="Shaders/*.spv" />
+    <EmbeddedResource Condition="'$(MaxyExternalShaders)' == 'true'"
+                      Remove="Shaders/*.comp.spv;Shaders/hardware.frag.spv;Shaders/software.frag.spv" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(MaxyExternalShaders)' == 'true'">
+    <DefineConstants>$(DefineConstants);MAXY_EXTERNAL_SHADERS</DefineConstants>
+  </PropertyGroup>
 </Project>

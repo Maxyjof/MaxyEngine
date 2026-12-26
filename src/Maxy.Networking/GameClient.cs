@@ -76,7 +76,7 @@ public sealed partial class GameClient : IDisposable
                 Owner = data.GetGuid();
                 ticket = data.GetGuid();
             }
-            else if (Owner != Guid.Empty && kind is Packet.MapOffer or Packet.MapCommit)
+            else if (Owner != Guid.Empty && kind is Packet.MapOffer or Packet.MapCommit or Packet.MapPrefetch)
                 HandleMap(kind, data);
             else if (kind == Packet.Expired && Owner == Guid.Empty && ticket != Guid.Empty)
             {
@@ -109,6 +109,7 @@ public sealed partial class GameClient : IDisposable
     {
         Owner = default;
         PendingMap = null;
+        UpcomingMap = null;
         MapName = null;
         MapRevision = 0;
         acknowledgedMap = 0;

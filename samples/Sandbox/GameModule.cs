@@ -7,7 +7,7 @@ using static System.MathF;
 namespace Sandbox;
 
 /// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
-public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
+public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose, IGameCamera
 {
     public bool SupportsActivation => true;
     public bool SupportsNetworkObjects => true;
@@ -70,6 +70,33 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         }
     }
 
+    static int ViewMode(Document scene) => (int)(Controlled(scene)?.Parameters.GetValueOrDefault("ViewMode") ?? 0);
+
+
+    public Matrix4x4 Projection(Document scene, IPlaySession? game, float aspect)
+    {
+        aspect = Max(.1f, aspect);
+        var mode = ViewMode(scene);
+        if (mode == 0 || Controlled(scene) is not { } actor) return default;
+        var center = GizmoMatrix(scene, game, actor).Translation;
+        if (mode == 3)
+        {
+            const float height = 11;
+            return Matrix4x4.CreateLookAt(center + Vector3.UnitY * 20, center, -Vector3.UnitZ)
+                * Matrix4x4.CreateOrthographic(height * aspect, height, .05f, 300);
+        }
+
+        var tour = game as Tour;
+        float yaw = tour?.Yaw ?? 0;
+        float pitch = tour?.Pitch ?? InitialPitch(mode);
+        var forward = new Vector3(Sin(yaw) * Cos(pitch), Sin(pitch), -Cos(yaw) * Cos(pitch));
+        var eye = mode == 1 ? center + Vector3.UnitY * 1.5f : center + Vector3.UnitY * .78f - forward * 4.2f;
+        return Matrix4x4.CreateLookAt(eye, eye + forward, Vector3.UnitY)
+            * Matrix4x4.CreatePerspectiveFieldOfView(mode == 1 ? 1.23f : 1.01f, aspect, .06f, 300);
+    }
+
+    static float InitialPitch(int mode) => mode == 2 ? -.36f : -.09f;
+
     public IPlaySession Start(Document scene)
     {
         Validate(scene);
@@ -128,8 +155,58 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 
     public void Dispose() { }
 
-    private sealed class Tour : ILiveEditSession
+    private sealed class Tour : ILiveEditSession, ILookInput
     {
+        readonly int mode;
+        Vector2 spawn;
+        readonly List<(Vector2 Center, Vector2 HalfSize, float Yaw)> obstacles = [];
+
+        void UpdateObstacles(Document scene, Node actor)
+        {
+            if (mode == 0) return;
+            spawn = new(actor.X, actor.Z);
+            obstacles.Clear();
+            var inactive = scene.InactiveIds();
+            foreach (var n in scene.Items)
+            {
+                if (inactive.Contains(n.Id)) continue;
+                var size = n.Kind switch
+                {
+                    "Plinth" => new Vector2(1),
+                    "Bench" => new Vector2(1.28f, .41f),
+                    "Print" => new Vector2(2.14f, .13f),
+                    _ => default
+                };
+                if (size == default) continue;
+                var m = scene.Matrix(n);
+                size *= new Vector2(Vector3.TransformNormal(Vector3.UnitX, m).Length(),
+                    Vector3.TransformNormal(Vector3.UnitZ, m).Length());
+                obstacles.Add((new(m.M41, m.M43), size, Atan2(m.M13, m.M11)));
+            }
+        }
+
+        Vector2 Walk(Vector2 position)
+        {
+            const float radius = .38f;
+            foreach (var (center, size, yaw) in obstacles)
+            {
+                var local = Vector2.Transform(position - center, Matrix3x2.CreateRotation(-yaw));
+                var delta = local - Vector2.Clamp(local, -size, size);
+                var length = delta.Length();
+                if (length > 0 && length < radius)
+                    position += Vector2.Transform(delta * (radius / length - 1), Matrix3x2.CreateRotation(yaw));
+            }
+            return Vector2.Clamp(position, new(-6.6f, -3.7f), new(6.6f, 4.6f));
+        }
+
+        public float Yaw { get; private set; }
+        public float Pitch { get; private set; }
+        public void Look(float yawDelta, float pitchDelta)
+        {
+            if (mode is not (1 or 2)) return;
+            Yaw = IEEERemainder(Yaw + yawDelta, Tau);
+            Pitch = Math.Clamp(Pitch + pitchDelta, -1.4f, mode == 2 ? .1f : 1.4f);
+        }
         public Vector2 Offset { get; private set; }
         public readonly HashSet<Guid> Moving = [];
         float speed;
@@ -137,9 +214,12 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         readonly string? name;
         public Tour(Document doc)
         {
+            mode = ViewMode(doc);
+            Pitch = InitialPitch(mode);
             var subject = Controlled(doc);
             if (subject == null) return;
             active = !doc.InactiveIds().Contains(subject.Id);
+            UpdateObstacles(doc, subject);
             speed = VisitorSpeed.Read(subject);
             name = subject.Name;
             var children = doc.Items.ToLookup(n => n.Parent);
@@ -154,6 +234,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         public void ApplyEdit(Document previous, Document next)
         {
             if (Controlled(next) is not { } visitor) return;
+            UpdateObstacles(next, visitor);
             speed = VisitorSpeed.Read(visitor);
             active = !next.InactiveIds().Contains(visitor.Id);
             var prior = Controlled(previous)!;
@@ -161,13 +242,14 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         }
 
         public string Hud => name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
-        public string Hint => name != null && !active ? "访客已停用" : name == null ? "添加访客后可使用 WASD 移动" : "WASD / 方向键    自由移动";
+        public string Hint => name != null && !active ? "访客已停用" : name == null ? "添加访客后可使用 WASD 移动" : mode is 1 or 2 ? "WASD 移动    右键拖动转向" : "WASD / 方向键    自由移动";
         public string? Result => null;
         public void Step(Vector2 input)
         {
             if (!active) return;
             if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
-            Offset += input * (speed / 60f);
+            Offset += Vector2.Transform(input, Matrix3x2.CreateRotation(Yaw)) * (speed / 60f);
+            if (mode != 0) Offset = Walk(spawn + Offset) - spawn;
         }
         public void Dispose() { }
     }

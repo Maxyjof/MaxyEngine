@@ -17,7 +17,7 @@ sealed partial class Studio
     ];
     GameFormat outputFormat;
     double outputZoom;
-    bool showPerformance, showGameHud = true;
+    bool showPerformance, showGameHud;
     Control sceneStrip = null!, gameStrip = null!;
     Action<Viewport, bool>? syncMainBar, syncDualBar;
     Border? dualBadge;
@@ -58,7 +58,7 @@ sealed partial class Studio
         {
             if (dualBadge != null)
             {
-                dualBadge.IsVisible = showGameHud;
+                dualBadge.IsVisible = showGameHud && view.Game != null;
                 bool side = showPerformance && second.Bounds.Width > 465;
                 dualBadge.HorizontalAlignment = side ? HorizontalAlignment.Left : HorizontalAlignment.Center;
                 dualBadge.MaxWidth = Math.Max(100, second.Bounds.Width - (side ? 282 : 28));
@@ -208,13 +208,13 @@ sealed partial class Studio
             menu.Open(zoom);
         };
         var fit = Small(left, "适配", "适配窗口并居中", () => SetGameOutput(outputFormat, 0));
-        var hudToggle = Small(right, "HUD", "显示或隐藏游戏叠加信息", () => { showGameHud = !showGameHud; SyncGameControls(true); });
+        var hudToggle = Small(right, "诊断", "显示或隐藏开发诊断文字", () => { showGameHud = !showGameHud; SyncGameControls(true); });
         var statsToggle = Small(right, "统计", "显示或隐藏此视图的性能统计", () => { showPerformance = !showPerformance; SyncGameControls(true); });
 
         var heading = Label("游戏视图统计", White, 12, true);
         var profilerButton = Small(right, "分析", "打开性能分析器，查看历史采样与 GPU 时间", ShowProfiler);
         Help(fit, "适配窗口", "恢复自动缩放，保持宽高比并显示完整画面。");
-        Help(hudToggle, "游戏叠加信息", "只控制编辑器中的预览。独立播放器请在项目设置中调整游戏界面。");
+        Help(hudToggle, "开发诊断", "显示项目报告的运行状态和按键提示。项目自定义 UI 独立显示。");
         Help(statsToggle, "性能统计", "查看渲染耗时、几何数量和托管内存。托管堆和垃圾回收次数统计整个编辑器进程。");
         Help(profilerButton, "性能分析器", "对照连续多帧的耗时，定位偶发卡顿。GPU 数据取决于设备支持。");
         var rate = Label("", "A4D9FB", 12, true);
@@ -310,6 +310,8 @@ sealed partial class Studio
                 details.Add(("原始三角形", $"{camera.TriangleCount:N0}"));
             }
             else if (camera.Lighting.VirtualGeometry) details.Add(("虚拟几何", "常规绘制"));
+            if (camera.UsingHardwareRayTracing)
+                details.Add(("光追实例 / BLAS", $"{camera.RayInstanceCount:N0} / {camera.RayBlasCount:N0}"));
             details.AddRange([
                 ("实时反射", !camera.ReflectionsActive ? "关闭" : camera.UsingHardwareRayTracing ? "硬件光追" : "软件追踪"),
                 ("提交顶点", $"{camera.SubmittedTriangles * 3L:N0}"),

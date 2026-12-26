@@ -11,6 +11,11 @@ public static class ProjectFiles
 
     public static BuildSettings ValidateExport(GameProject project, Document scene, string appRoot)
     {
+        return Validate(project, scene, appRoot, out _);
+    }
+
+    static BuildSettings Validate(GameProject project, Document scene, string appRoot, out PackagePlan plan)
+    {
         var settings = BuildSettings.Load(project.Root);
         settings.EnsureSupported();
         string name = ExecutableName(settings, project);
@@ -18,9 +23,13 @@ public static class ProjectFiles
         scene.Validate();
         project.Module.Validate(scene);
         Playback.ValidateComponents(project.Module, scene);
-        var player = Path.Combine(appRoot, "Player");
+        plan = PackagePlan.Resolve(project, scene, settings.Packages, settings.Lighting);
+        foreach (string asset in plan.Assets)
+            if (!File.Exists(Path.Combine(appRoot, "Players", "Assets", asset)))
+                throw new FileNotFoundException($"缺少功能包资源 {asset}。请重新生成播放器。");
+        var player = Path.Combine(appRoot, "Players", plan.Variant);
         if (!File.Exists(Path.Combine(player, host)))
-            throw new FileNotFoundException("缺少独立运行时。请先执行 Publish.ps1 并使用发布版编辑器。");
+            throw new FileNotFoundException($"缺少运行时 Players/{plan.Variant}。请运行 Develop.ps1 -BuildOnly -WithPlayers 或使用完整发布版。");
         if (!host.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(player, name + ".exe")))
             throw new InvalidDataException("可执行文件名与独立运行时文件冲突。");
         foreach (var module in project.NativeBindings.Prepend(project.ModuleName))
@@ -36,56 +45,82 @@ public static class ProjectFiles
 
     public static string Export(GameProject project, Document scene, string appRoot)
     {
-        var settings = ValidateExport(project, scene, appRoot);
-        var player = Path.Combine(appRoot, "Player");
+        var settings = Validate(project, scene, appRoot, out var plan);
+        var player = Path.Combine(appRoot, "Players", plan.Variant);
         var tag = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
         var folder = Path.GetFullPath(Path.Combine(appRoot, "Builds", project.ModuleName + "-" + tag));
         var exe = Path.Combine(folder, ExecutableName(settings, project) + ".exe");
         Directory.CreateDirectory(folder);
-        CopyTree(player, folder, host);
+
         foreach (var file in Notices)
         {
             string source = Path.Combine(appRoot, file);
             if (File.Exists(source)) File.Copy(source, Path.Combine(folder, file), true);
         }
-        WriteProject(folder, project.Root, project.Name, project.ModuleName, scene, project.NativeBindings);
+        var modules = PackagePlan.Modules(project, out _);
+        WriteProject(folder, project.Root, project.Name, project.ModuleName, scene, project.NativeBindings, modules);
+        foreach (var asset in plan.Assets)
+        {
+            string destination = Path.Combine(folder, asset);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(Path.Combine(appRoot, "Players", "Assets", asset), destination);
+        }
+        if (plan.Prefabs)
+        {
+            foreach (var prefab in PackagePlan.PrefabFiles(project.Root))
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(folder, "NetworkPrefabs"));
+                File.Copy(prefab, Path.Combine(dir.FullName, Path.GetFileName(prefab)));
+            }
+        }
+        if (plan.Maps)
+        {
+            foreach (var map in PackagePlan.ExtraMaps(project))
+                File.Copy(map, Path.Combine(folder, Path.GetFileName(map)));
+        }
+        File.WriteAllLines(Path.Combine(folder, "Packages.txt"),
+            [$"Player={plan.Variant}", $"Network={plan.Network}", $"WebDebug={plan.WebDebug}", plan.Reason, ..plan.Assets,
+             ..modules.Select(m => $"Bin/{m}.dll")]);
         settings.Save(folder);
         // Leave no launchable executable in an incomplete export.
         File.Copy(Path.Combine(player, host), exe);
         return exe;
     }
 
-    public static string Create(string appRoot, string emptyFolder, bool? realtimeGI = null)
+    public static string Create(string appRoot, string emptyFolder, string templateId = "empty")
     {
         var folder = new DirectoryInfo(emptyFolder);
         if (folder.Exists && folder.EnumerateFileSystemInfos().Any())
             throw new IOException("请为新工程选择一个空目录。");
-        var template = Path.GetFullPath(Path.Combine(appRoot, "Templates", "Sandbox"));
+        var preset = ProjectTemplate.Find(templateId);
+        var template = Path.GetFullPath(Path.Combine(appRoot, "Templates", preset.Dimension == "2D" ? "Island" : "Sandbox"));
         if (!File.Exists(Path.Combine(template, "Game.maxy")))
-            throw new FileNotFoundException("缺少 Sandbox 模板。请在发布版编辑器中创建工程。");
-        var scene = Document.Load(Path.Combine(template, "Main.scene"));
+            throw new FileNotFoundException("缺少项目模板，请重新生成模板资源。");
+        var scene = Document.Load(Path.Combine(template, preset.SourceScene));
+        if (!preset.Preview.Network)
+            scene = new Document(scene.Items.Select(n => n with { Network = null }).ToArray());
+        if (preset.ViewMode != 0)
+            scene.Items.First(n => n.Kind == "Visitor").Parameters["ViewMode"] = preset.ViewMode;
         var code = Path.Combine(template, "Code");
         if (Path.GetRelativePath(template, folder.FullName).Split(Path.DirectorySeparatorChar)[0] != ".."
             && !Path.IsPathRooted(Path.GetRelativePath(template, folder.FullName)))
             throw new IOException("新工程不能创建在模板目录内。");
-        var settings = BuildSettings.Load(template);
-        if (realtimeGI is bool gi) settings = settings with { Lighting = settings.Lighting with { RealtimeGI = gi } };
         folder.Create();
-        settings.Save(folder.FullName);
+        preset.Settings.Save(folder.FullName);
         if (Directory.Exists(code)) CopyTree(code, Path.Combine(folder.FullName, "Code"));
         var editor = Path.Combine(template, "Editor");
         if (Directory.Exists(editor)) CopyTree(editor, Path.Combine(folder.FullName, "Editor"));
         return WriteProject(folder.FullName, template, folder.Name, "Sandbox", scene);
     }
 
-    static string WriteProject(string folder, string source, string name, string module, Document scene, string[]? bindings = null)
+    static string WriteProject(string folder, string source, string name, string module, Document scene, string[]? bindings = null, IReadOnlyCollection<string>? modules = null)
     {
         var input = Path.Combine(source, "Bin");
         if (!File.Exists(Path.Combine(input, module + ".dll")))
             throw new FileNotFoundException($"项目缺少 Bin/{module}.dll");
         var output = Directory.CreateDirectory(Path.Combine(folder, "Bin"));
-        foreach (string dll in Directory.EnumerateFiles(input, "*.dll"))
-            File.Copy(dll, Path.Combine(output.FullName, Path.GetFileName(dll)));
+        foreach (string item in modules ?? [module])
+            File.Copy(Path.Combine(input, item + ".dll"), Path.Combine(output.FullName, item + ".dll"));
         scene.Save(Path.Combine(folder, "Main.scene"));
         var manifest = Path.Combine(folder, "Game.maxy");
         File.WriteAllText(manifest, JsonSerializer.Serialize(

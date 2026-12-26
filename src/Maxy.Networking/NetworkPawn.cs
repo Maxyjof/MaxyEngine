@@ -21,7 +21,7 @@ public sealed partial class NetworkPawn : Component
     internal void SyncTransform() => Transform.Position = new(Position.X, 0, Position.Y);
 }
 
-internal enum Packet : byte { Join, Welcome, Move, Action, Snapshot, State, Destroy, Rpc, Expired, MapOffer = 32, MapReady, MapCommit }
+internal enum Packet : byte { Join, Welcome, Move, Action, Snapshot, State, Destroy, Rpc, Expired, MapOffer = 32, MapReady, MapCommit, MapPrefetch }
 
 internal static class Protocol
 {

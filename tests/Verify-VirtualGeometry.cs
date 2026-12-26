@@ -29,6 +29,7 @@ var samples = new List<string>
 {
     "view,frame,draw_ms,gpu_ms,meshlets,visible,triangles,batches,resident_pages,resident_bytes,misses,fallbacks,uploads,evictions,vulkan_bytes"
 };
+int evictions = 0;
 var near = Camera(1);
 var far = Camera(0);
 
@@ -71,7 +72,8 @@ if (distant.Triangles >= distant.Visible*PageTriangles*.9)
 
 var start = Settle("path start", far, path);
 var startImage = pixels.ToArray();
-Console.WriteLine($"Middle LOD pages: {start.MiddlePages}");
+Console.WriteLine($"Middle LOD pages: {start.MiddlePages}, fine LOD pages: {start.FinePages}");
+if (start.FinePages == 0) throw new Exception("No fine cut selected");
 if (start.MiddlePages == 0) throw new Exception("No middle detail selected");
 Measure("indirect far", far, path);
 Fly("approach", false);
@@ -91,8 +93,7 @@ var right = Side(5);
 var loaded = Settle("left", left, pressure);
 if (loaded.ResidentPages != pressure.GeometryPages || loaded.Fallbacks == 0)
     throw new Exception("Test did not exceed the detail budget");
-int evictions = 0;
-for (int i=0; i<3; i++) evictions += Draw(right, pressure).Evictions;
+evictions = 0;
 var shifted = Settle("right", right, pressure);
 if (shifted.ResidentBytes >= full.ResidentBytes) throw new Exception("Cache allocation did not shrink");
 if (evictions == 0 || shifted.Uploads != 0 || shifted.Evictions != 0 ||
@@ -102,23 +103,57 @@ Console.WriteLine($"Lateral shift: {evictions} evictions");
 Draw(near, baseline);
 Compare(reference, "disabled", .01);
 renderer.Lighting = exact;
-int reads = 0;
+// Switch back to an ordinary draw while a disk index is still in flight.
+unsafe
+{
+    fixed (byte* p = pixels)
+        renderer.DrawGeometryArchive(archivePath, near, 6, false, Width, Height, (nint)p, Width*4);
+}
+Draw(near, baseline);
+if (renderer.GeometryPending || renderer.GeometryArchivePath != null)
+    throw new Exception("Stale geometry work survived disable");
+Compare(reference, "archive cancellation", .01);
+renderer.Lighting = exact;
+int reads = 0, peak = 0, waited = 0;
+long headerStart = Stopwatch.GetTimestamp();
 unsafe
 {
     fixed (byte* p = pixels)
     {
-        for (int i = 0; i < pages / 64 + 8; ++i)
+        while (Stopwatch.GetElapsedTime(headerStart).TotalSeconds < 15)
         {
             renderer.DrawGeometryArchive(archivePath, near, 6, false, Width, Height, (nint)p, Width*4);
-            reads += renderer.Geometry.DiskReads;
+            var stats = renderer.Geometry;
+            if (stats.Building) ++waited;
+            peak = Math.Max(peak, stats.PrefetchPages);
+            if (stats.DiskReads > 64 || stats.PrefetchPages > 128) throw new Exception($"Disk budget exceeded: {stats}");
+            reads += stats.DiskReads;
             if (!renderer.GeometryPending) break;
         }
     }
 }
-if (reads == 0 || !renderer.GeometryCacheHit || renderer.Geometry.Misses > 0)
+Console.WriteLine($"Archive indexing: {waited} background frames, peak {peak} prefetched pages, {reads} consumed, {renderer.Geometry.Misses} misses");
+if (peak == 0 || reads != full.ResidentPages || renderer.GeometryPending || !renderer.GeometryCacheHit || renderer.Geometry.Misses > 0)
     throw new Exception("Disk-only page streaming did not converge");
 Compare(reference, "disk-only draw", .01);
 Console.WriteLine($"PASS disk-only: {reads} page reads, {new FileInfo(archivePath).Length} bytes on disk");
+renderer.Lighting = pressure;
+unsafe
+{
+    fixed (byte* p = pixels)
+    {
+        renderer.DrawGeometryArchive(archivePath, near, 6, false, Width, Height, (nint)p, Width*4);
+        var reduced = renderer.Geometry;
+        if (reduced.ResidentPages != 64 || reduced.DiskReads != 0 || reduced.PrefetchPages != 0)
+            throw new Exception($"Budget change discarded resident pages: {reduced}");
+        renderer.Lighting = exact;
+        renderer.DrawGeometryArchive(archivePath, near, 6, false, Width, Height, (nint)p, Width*4);
+        if (renderer.Geometry.PrefetchPages == 0) throw new Exception("No requests after raising budget");
+    }
+}
+Draw(near, baseline);
+Compare(reference, "page cancellation", .01);
+Console.WriteLine("PASS archive switch, budget shrink and cancellation during read-ahead");
 if (folder != null)
 {
     using var csv = new StreamWriter(new FileStream(Path.Combine(folder,"geometry.csv"),FileMode.CreateNew));
@@ -161,6 +196,7 @@ GeometryStats Settle(string name, Matrix4x4 camera, LightingSettings options)
         var stats = Draw(camera,options);
         if (!stats.Active && renderer.GeometryPending && i < 40) continue;
         uploaded += stats.Uploads;
+        evictions += stats.Evictions;
         if (renderer.GeometryPending || stats.Uploads > 0) continue;
         Report($"{name} ({i} frames, {uploaded} uploads)",stats);
         return stats;

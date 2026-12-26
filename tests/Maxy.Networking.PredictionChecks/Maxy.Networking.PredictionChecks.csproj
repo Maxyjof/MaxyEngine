@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishAot Condition="'$(NativeCheck)' == 'true'">true</PublishAot>
+    <RuntimeFrameworkVersion Condition="'$(NativeCheck)' == 'true'">10.0.16</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" Condition="'$(NativeCheck)' == 'true'" />
+    <ProjectReference Include="../../src/Maxy.Networking/Maxy.Networking.csproj" />
+    <ProjectReference Include="../../src/Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
+    <ProjectReference Include="../../src/Maxy.Generators/Maxy.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

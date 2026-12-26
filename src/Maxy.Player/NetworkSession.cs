@@ -13,13 +13,14 @@ sealed class NetworkSession : IPlaySession
     private readonly GameClient client;
     private Document scene;
     private readonly GameProject project;
+    private readonly MapLoader maps;
     private string? mapError;
     private Document? stagedScene;
     private int stagedRevision;
     private readonly INetworkGame? hooks;
     private readonly Process? parent;
     private readonly Vertex[] visitor, coin;
-    private readonly NetworkScene replicas = new();
+    private readonly NetworkScene replicas;
     private Vertex[] backdrop = [];
     private ObjectMotion[] backdropMotion = [];
     private readonly MotionMesh frame;
@@ -30,7 +31,7 @@ sealed class NetworkSession : IPlaySession
         new(.97f,.40f,.08f), new(.05f,.76f,.77f), new(.93f,.19f,.56f), new(.53f,.62f,.02f)
     ];
     private bool pickup, notified;
-    private int peakPlayers, pickupAttempts, testTicks;
+    private int peakPlayers, peakPrefabs, pickupAttempts, testTicks;
     private float nextReconnect;
     internal Document? DisplayScene { get; private set; }
     internal string? MapName => client.MapName;
@@ -54,13 +55,16 @@ sealed class NetworkSession : IPlaySession
         coin = module.WorldVertices(new Document([new Node("金币", "Cylinder", Y:.07f, Scale:.6f, ScaleY:.13f)]), null, 0, 0);
         // Deactivate the original avatars and their children without changing the project.
         this.project = project;
+        maps = new(project.Root);
         scene = EnvironmentScene(project.Scene);
         frame = new MotionMesh(4 * visitor.Length + coin.Length);
         if (options.ParentPid != 0) parent = Process.GetProcessById(options.ParentPid);
         hooks = project.Module as INetworkGame;
         var types = new NetworkTypes();
         hooks?.Register(types);
-        if (project.Module.SupportsNetworkObjects) types.AddSceneSync();
+        replicas = project.Module.SupportsNetworkObjects
+            ? new NetworkScene(NetworkPrefabLibrary.Load(project.Root, project.Module, types.AddSceneSync()))
+            : new NetworkScene();
         client = new GameClient(options.Host, options.Port, options.Room, options.Latency, options.Loss, types);
     }
 
@@ -69,11 +73,21 @@ sealed class NetworkSession : IPlaySession
 
     void UpdateMap()
     {
+        if (client.Owner == Guid.Empty)
+        {
+            maps.Cancel();
+            stagedRevision = 0;
+            stagedScene = null;
+            return;
+        }
         if (client.PendingMap is { } map && stagedRevision != map.Revision)
         {
             try
             {
-                var local = ProjectMap.Load(project, map.Name);
+                if (maps.Poll(map) is not { } local) return;
+                // User-supplied module methods run on the owner thread only.
+                local.Scene.ValidateFields(project.Module);
+                project.Module.Validate(local.Scene);
                 stagedScene = EnvironmentScene(local.Scene);
                 client.ReadyMap(map.Revision, local.Digest);
                 stagedRevision = map.Revision;
@@ -90,6 +104,7 @@ sealed class NetworkSession : IPlaySession
             scene = stagedScene;
             stagedScene = null;
         }
+        if (client.UpcomingMap is { } next) maps.Prefetch(next);
     }
 
     public string Hud
@@ -114,6 +129,7 @@ sealed class NetworkSession : IPlaySession
         stagedRevision = 0;
         stagedScene = null;
         mapError = null;
+        maps.Cancel();
         client.Reconnect();
         connection.Restart();
         nextReconnect = 1;
@@ -172,6 +188,7 @@ sealed class NetworkSession : IPlaySession
             source.CopyTo(backdrop);
             backdropMotion = MotionMesh.Ranges(source).ToArray();
         }
+        peakPrefabs = Math.Max(peakPrefabs, replicas.InstanceCount);
         frame.AddRange(backdrop);
         frame.Objects.AddRange(backdropMotion);
         foreach (var p in Players)
@@ -198,8 +215,9 @@ sealed class NetworkSession : IPlaySession
     public object Report() => new
     {
         projectStatus = hooks?.Status(client),
-        poses = replicas.PoseCount, animators = replicas.AnimatorCount,
+        poses = replicas.PoseCount, animators = replicas.AnimatorCount, prefabs = replicas.InstanceCount, peakPrefabs,
         rigidbodies = client.Objects.Entities.Count(e => e.GetComponent<NetworkRigidbody>() != null),
+        mapLoads = maps.Loads, mapPrefetchHits = maps.PrefetchHits,
         map = client.MapName, mapRevision = client.MapRevision, mapReady = client.MapReady,
         owner = client.Owner, tick = client.Tick, connected = client.Connected,
         players = Players.Select(p => new { id=p.Id, number=p.Number, x=p.Position.X, z=p.Position.Y, score=p.Score }).ToArray(),
@@ -210,6 +228,7 @@ sealed class NetworkSession : IPlaySession
 
     public void Dispose()
     {
+        maps.Dispose();
         client.Dispose();
         parent?.Dispose();
     }

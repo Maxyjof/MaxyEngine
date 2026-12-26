@@ -7,6 +7,9 @@
     <Project Path="samples/Sandbox/Sandbox.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Maxy.Online/Maxy.Online.csproj" />
+    <Project Path="src/Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
+    <Project Path="src/Maxy.Debugging/Maxy.Debugging.csproj" />
     <Project Path="src/Maxy.Matchmaking/Maxy.Matchmaking.csproj" />
     <Project Path="src/Maxy.Automation/Maxy.Automation.csproj" />
     <Project Path="src/Maxy.Cli/Maxy.Cli.csproj" />
@@ -24,6 +27,10 @@
     <Project Path="src/Maxy.Studio/Maxy.Studio.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Maxy.Online.Checks/Maxy.Online.Checks.csproj" />
+    <Project Path="tests/Maxy.Networking.PrefabChecks/Maxy.Networking.PrefabChecks.csproj" />
+    <Project Path="tests/Maxy.Networking.PredictionChecks/Maxy.Networking.PredictionChecks.csproj" />
+    <Project Path="tests/Maxy.Networking.BoneChecks/Maxy.Networking.BoneChecks.csproj" />
     <Project Path="tests/Maxy.Networking.SceneChecks/Maxy.Networking.SceneChecks.csproj" />
     <Project Path="tests/Maxy.Networking.SandboxChecks/Maxy.Networking.SandboxChecks.csproj" />
     <Project Path="tests/Maxy.Networking.MapChecks/Maxy.Networking.MapChecks.csproj" />

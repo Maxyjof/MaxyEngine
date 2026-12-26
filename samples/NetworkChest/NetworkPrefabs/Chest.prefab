@@ -1,0 +1,8 @@
+{
+  "Items": [
+    { "Id": "cc000000-0000-0000-0000-000000000001", "Name": "宝箱", "Kind": "Cube", "Scale": 1.05, "ScaleY": 0.62, "ScaleZ": 0.75, "Parameters": { "Metallic": 0.20, "Roughness": 0.34 } },
+    { "Id": "cc000000-0000-0000-0000-000000000002", "Parent": "cc000000-0000-0000-0000-000000000001", "Name": "箱盖", "Kind": "Cube", "Y": 1.05, "Scale": 1.06, "ScaleY": 0.32, "Parameters": { "Metallic": 0.70, "Roughness": 0.20 } },
+    { "Id": "cc000000-0000-0000-0000-000000000003", "Parent": "cc000000-0000-0000-0000-000000000001", "Name": "鎏金锁扣", "Kind": "Sphere", "Z": 0.52, "Y": 0.78, "Scale": 0.25, "ScaleY": 1.58, "Parameters": { "Metallic": 0.83, "Roughness": 0.18 } },
+    { "Id": "cc000000-0000-0000-0000-000000000004", "Parent": "cc000000-0000-0000-0000-000000000001", "Name": "浮动宝石", "Kind": "Sphere", "Y": 1.72, "Scale": 0.27, "ScaleY": 1.61, "ScaleZ": 1.33, "Parameters": { "Metallic": 0.55, "Roughness": 0.18 } }
+  ]
+}

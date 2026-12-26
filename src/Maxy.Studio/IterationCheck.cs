@@ -7,6 +7,41 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    async Task VerifyProjectUI(Action<string> shot)
+    {
+        var timeout = Stopwatch.StartNew();
+        async Task Wait(Func<bool> ready)
+        {
+            while (!ready())
+            {
+                if (failed || timeout.Elapsed.TotalSeconds > 45) throw new Exception(status.Text);
+                await Task.Delay(40);
+            }
+        }
+        await Wait(() => !compiling && !scriptsPending);
+        await extensionTask;
+        bool dual = dock.Dual;
+        try
+        {
+            dock.SetDual(false);
+            Toggle();
+            await Wait(() => view.Game != null && view.Time > .2);
+            bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI;
+            if (mainUI.IsVisible != custom || overlay.IsVisible || help.IsVisible)
+                throw new Exception("Unexpected default game overlays");
+            shot("project-ui");
+            dock.SetDual(true);
+            await Task.Delay(400);
+            if (mainUI.IsVisible || dualUI.IsVisible != custom || dualBadge?.IsVisible == true)
+                throw new Exception("Unexpected dual game overlays");
+            shot("project-ui-dual");
+            Toggle();
+            if (dualUI.Children.Count != 0 || mainUI.Children.Count != 0)
+                throw new Exception("Project UI retained on stop");
+        }
+        finally { dock.SetDual(dual); }
+    }
+
     // Exercise a project with an editable Code folder, without changing its scene.
     async Task VerifyScripted(Action<string> shot)
     {
@@ -173,6 +208,10 @@ sealed partial class Studio
             await VerifyExtensionReload(dir, Until);
             await VerifyTypedInspector(dir, Until);
             File.AppendAllText(report, "PASS typed inspector, copy, reset, paste, multi-edit, undo and live script setter\n");
+            await ShowUIShowcase(dir);
+            File.AppendAllText(report, "PASS interactive game UI controls\n");
+            await ManagePackages(this, BuildSettings.Load(project.Root), dir);
+            File.AppendAllText(report, "PASS optional script, reload, automatic dependencies and conflict\n");
             Environment.Exit(0);
         }
         catch (Exception ex) { File.AppendAllText(report, ex.ToString()); Environment.Exit(2); }

@@ -1,0 +1,9 @@
+using Maxy.Networking;
+
+namespace Sandbox;
+
+public sealed partial class GameModule : INetworkGame
+{
+    public void Register(NetworkTypes types) { }
+    public void ServerStep(GameServer server) => UpdateChest(server);
+}

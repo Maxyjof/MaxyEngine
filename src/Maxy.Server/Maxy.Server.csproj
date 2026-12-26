@@ -11,7 +11,7 @@
     <DefineConstants>$(DefineConstants);PROJECT_HOST</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' != 'true'">
-    <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
+    <ProjectReference Include="../Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Physics3D.Jolt/Maxy.Physics3D.Jolt.csproj" />
   </ItemGroup>
   <ItemGroup>

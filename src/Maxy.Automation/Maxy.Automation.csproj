@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
+    <ProjectReference Include="../Maxy.Networking.Runtime/Maxy.Networking.Runtime.csproj" />
   </ItemGroup>
 </Project>

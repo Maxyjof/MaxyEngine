@@ -26,7 +26,7 @@
 
 ## 给项目添加网络逻辑
 
-新项目的 `Code/NetworkArena.cs` 来自仓库 `Templates/NetworkArena.cs.template`。用 Rider 打开 Code/Game.csproj。GameModule 的 partial 定义实现 INetworkGame，每个进程各有自己的实例。
+新项目从「窗口 → 包管理器 → 多人联机」添加联机示例脚本。生成的 `Code/NetworkArena.cs` 来自仓库 `Templates/NetworkArena.cs.template`。用 Rider 打开 Code/Game.csproj。GameModule 的 partial 定义实现 INetworkGame，每个进程各有自己的实例。
 
 - 在 Register 用 `types.Add<InteractionCounter>()` 显式登记。服务端和客户端需要相同的类型与协议。Studio 的脚本编译器和 Rider 项目都使用 Maxy.Generators。修改协议后停止并重启整组进程。
 - ServerStep 检查每个玩家已有的组件，用 `server.Objects.Spawn<InteractionCounter>(player.Id)` 创建归该玩家所有的对象。服务端可调用组件的 `Entity.Destroy()`，并通过 `server.Objects.VisibleTo` 控制观察者。对象离开可见范围时移除副本，再次进入时补全状态。

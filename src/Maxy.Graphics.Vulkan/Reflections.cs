@@ -8,11 +8,13 @@ public sealed unsafe partial class Renderer
     public bool ReflectionsActive { get; private set; }
     public bool UsingHardwareRayTracing { get; private set; }
 
-    private void PrepareReflections(ReadOnlySpan<Vertex> mesh, bool preview)
+    private void PrepareReflections(ReadOnlySpan<Vertex> mesh, ReadOnlySpan<ObjectMotion> objects, bool preview)
     {
         ReflectionsActive = Lighting.Reflections && !preview && mesh.Length >= 3 &&
             (ulong)mesh.Length * (ulong)sizeof(Vertex) <= storageLimit;
-        UsingHardwareRayTracing = ReflectionsActive && Lighting.HardwareRayTracing && SupportsRayQuery;
+        UsingHardwareRayTracing = ReflectionsActive && Lighting.HardwareRayTracing && SupportsRayQuery &&
+            mesh.Length / 3 <= (1 << 24); // Exact base triangle in the instance's 24-bit custom index.
+        ReflectionsActive &= UsingHardwareRayTracing || hasSoftwareShader;
         activeWorldPipeline = worldPipeline;
         if (!UsingHardwareRayTracing && RayTop.Handle != 0) DisposeRayScene();
         if ((!ReflectionsActive || UsingHardwareRayTracing) && reflectionBvh.Size != 0) DisposeBvh();
@@ -24,7 +26,7 @@ public sealed unsafe partial class Renderer
         if (UsingHardwareRayTracing)
         {
             if (hardwarePipeline.Handle == 0) hardwarePipeline = NewPipeline(false, world: "hardware.frag");
-            PrepareRayScene(mesh);
+            PrepareRayScene(mesh, objects);
             var top = RayTop;
             WriteDescriptorSetAccelerationStructureKHR scene = new()
             {

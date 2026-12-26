@@ -1,18 +1,22 @@
 #Requires -Version 7.0
 # Run after a Release build. This test only starts its own loopback server and two Players.
-param([string]$OutputDirectory)
+param(
+    [string]$OutputDirectory,
+    [string]$PlayerPath, [string]$ServerPath, [string]$ModulePath
+)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $sample = "$root/samples/Sandbox"
 $temp = New-Item -ItemType Directory "$PSScriptRoot/Maxy.Networking.MapChecks/obj/$([Guid]::NewGuid().ToString('N'))"
 $bin = New-Item -ItemType Directory "$temp/Bin"
-Copy-Item "$sample/bin/Release/net10.0/Sandbox.dll" -Destination $bin
+if (!$ModulePath) { $ModulePath = "$sample/bin/Release/net10.0/Sandbox.dll" }
+Copy-Item -LiteralPath $ModulePath -Destination $bin
 Copy-Item "$sample/Game.maxy","$sample/Main.scene" -Destination $temp
 $garden = Get-Content "$temp/Main.scene" -Raw | ConvertFrom-Json
 $garden.Items = @($garden.Items | Where-Object { $_.Name -notlike '海岸*' -and $_.Name -notlike '山谷*' })
 $garden | ConvertTo-Json -Depth 30 | Set-Content "$temp/Garden.scene"
-$player = "$root/src/Maxy.Player/bin/Release/net10.0/win-x64/Maxy.Player.exe"
-$server = "$root/src/Maxy.Server/bin/Release/net10.0/Maxy.Server.exe"
+$player = if ($PlayerPath) { $PlayerPath } else { "$root/src/Maxy.Player/bin/Release/net10.0/win-x64/Maxy.Player.exe" }
+$server = if ($ServerPath) { $ServerPath } else { "$root/src/Maxy.Server/bin/Release/net10.0/Maxy.Server.exe" }
 $processes = @()
 try {
     $hostProcess = Start-Process -FilePath $server -WindowStyle Hidden -ArgumentList @(
@@ -36,7 +40,8 @@ try {
         if (!$n.connected -or !$n.mapReady -or $n.map -ne 'Garden' -or $n.mapRevision -lt 2 -or $n.players.Count -ne 2) {
             throw "Player $index did not switch maps. See $temp"
         }
-        "PASS player $index reached $($n.map) revision $($n.mapRevision) tick $($n.tick)"
+        if ($n.mapPrefetchHits -lt 1) { throw "Player $index missed every prefetch. See $temp" }
+        "PASS player $index reached $($n.map) revision $($n.mapRevision) tick $($n.tick), prefetch hits $($n.mapPrefetchHits)"
     }
     if ($OutputDirectory) {
         $out = New-Item -ItemType Directory -Force $OutputDirectory

@@ -55,64 +55,98 @@ sealed partial class Studio
         if (await new Welcome().ShowDialog<string?>(this) is string manifest) Switch(manifest);
     }
 
-    static async Task<string?> CreateWithLighting(Window owner, string path, bool verify = false)
+    static async Task<string?> CreateFromTemplate(Window owner, string path, bool verify = false)
     {
         var dialog = new Window
         {
-            Title = "新建项目", FontFamily = owner.FontFamily, Width = 500, SizeToContent = SizeToContent.Height,
+            Title = "新建项目", FontFamily = owner.FontFamily, Width = 892, Height = 640,
             CanResize = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Ink("292A2E")
         };
-        var form = new StackPanel { Margin = new(24, 20), Spacing = 10 };
-        dialog.Content = form;
-        var title = Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), White, 18, true);
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(title, path);
-        form.Children.Add(Columns("30,*", VectorIcon(CodeIcon, Mint, 19), title));
-        var location = Label(path, Gray, 12);
-        location.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(location, path);
-        form.Children.Add(location);
-        var heading = Label("光照预设", White, 13, true);
-        heading.Margin = new(0, 10, 0, 1);
-        form.Children.Add(heading);
-
-        RadioButton Preset(string name, string detail, string tip)
+        var shell = new Grid { RowDefinitions = new("64,*,60") };
+        dialog.Content = shell;
+        var heading = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), White, 17, true));
+        heading.Children.Add(Label(path, Gray, 12));
+        foreach (var label in heading.Children.Cast<TextBlock>()) label.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(heading, path);
+        Put(shell, Box(Columns("44,*", VectorIcon(CodeIcon, Mint, 22), heading), "343539", 12), 0);
+        var list = new StackPanel { Spacing = 3 };
+        var content = new StackPanel { Spacing = 9, Margin = new(22,15) };
+        Put(shell, Columns("264,*", Box(new ScrollViewer { Content = list }, "222327", 12), new ScrollViewer { Content = content }), 0, 1);
+        var choices = new Dictionary<string, Button>();
+        var current = ProjectTemplate.All[0];
+        var previews = new Dictionary<string, Bitmap>();
+        dialog.Closed += (_, _) => { foreach (var bmp in previews.Values) bmp.Dispose(); };
+        void Select(ProjectTemplate t)
         {
-            var copy = new StackPanel { Spacing = 4 };
-            copy.Children.Add(Label(name, White, 14, true));
-            copy.Children.Add(Label(detail, Gray, 12));
-            var choice = new RadioButton
+            current = t;
+            foreach (var (id, button) in choices)
+                button.Background = id == t.Id ? Ink(Blue) : Brushes.Transparent;
+            content.Children.Clear();
+            content.Children.Add(Columns("*,Auto", Label(t.Name, White, 19, true),
+                Label($"{t.Dimension}   /   {t.Category}", Mint, 12)));
+            if (!previews.TryGetValue(t.Id, out var preview))
             {
-                Content = copy, GroupName = "Lighting", HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Center, Padding = new(10, 8)
-            };
-            Avalonia.Automation.AutomationProperties.SetName(choice, name);
-            Help(choice, name, tip);
-            var card = Box(choice, "35363C", 5, 5);
-            card.BorderThickness = new Thickness(1);
-            card.BorderBrush = Brushes.Transparent;
-            choice.IsCheckedChanged += (_, _) =>
+                using var stream = typeof(Studio).Assembly.GetManifestResourceStream("Maxy.Preview." + t.Id);
+                if (stream != null) previews[t.Id] = preview = new Bitmap(stream);
+            }
+            if (preview != null)
+                content.Children.Add(new Image { Source = preview, Stretch = Stretch.UniformToFill, Height = 161, ClipToBounds = true });
+            var intro = Label(t.Description, "CBCCD2", 13);
+            intro.TextWrapping = TextWrapping.Wrap;
+            content.Children.Add(intro);
+            var plan = t.Preview;
+            var extras = Catalogue.Where(p => p.Group != "基础" && Included(p, plan)).ToArray();
+            content.Children.Add(Label($"功能包    ·    {extras.Length + 4} 项", Gray, 12, true));
+            var packs = new StackPanel { Spacing = 6 };
+            packs.Children.Add(Columns("30,*", VectorIcon(PackageLock, Gray, 14),
+                Label("核心与组件、场景运行时、Vulkan 渲染、桌面播放器", "C3C6CD", 12)));
+            foreach (var p in extras)
             {
-                card.Background = Ink(choice.IsChecked == true ? "303F53" : "35363C");
-                card.BorderBrush = choice.IsChecked == true ? Ink("699CDD") : Brushes.Transparent;
-            };
-            form.Children.Add(card);
-            return choice;
+                var line = Columns("30,*", VectorIcon(p.Icon, p.Color, 15), Label(p.Title, White, 13));
+                Help(line, p.Title, p.Description);
+                packs.Children.Add(line);
+            }
+            content.Children.Add(Box(packs, "222327", 12, 4));
+            content.Children.Add(Label("起始资产", Gray, 12, true));
+            content.Children.Add(Columns("30,*", VectorIcon(Cube, Mint, 15), Label("Main.scene    ·    " + t.SceneContent, White, 13)));
+            content.Children.Add(Columns("30,*", VectorIcon(CodeIcon, Mint, 15), Label(t.Dimension == "2D" ? "GameModule.cs    ·    角色移动、灌木碰撞与拾取计数" : "C# 示例脚本    ·    Orbit、Sway 和配套编辑器工具", White, 13)));
         }
 
-        var light = Preset("轻量", "保留天空、阳光与阴影，适合性能预算有限的项目。",
-            "关闭实时全局光照，减少间接光计算。");
-        var gi = Preset("高画质   ·   实时 GI", "实时估算漫反射间接光，无需手动烘焙。",
-            "全局光照让附近表面的颜色影响周围物体。场景变化时自动更新，渲染开销更高。");
-        light.IsChecked = true;
-        form.Children.Add(Label("共用同一条渲染管线，可在「项目设置 → 环境与光照」中切换。", Gray, 12));
-        var buttons = Row();
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        buttons.Margin = new(0, 12, 0, 0);
+        foreach (var group in ProjectTemplate.All.GroupBy(t => t.Dimension).OrderBy(g => g.Key))
+        {
+            list.Children.Add(Box(Label(group.Key + "    ·    " + group.Count() + " 个模板", Gray, 12, true), "222327", 7));
+            foreach (var t in group)
+            {
+                var icon = t.Id switch
+                {
+                    "collect" => "M10 1L13 7L19 8L14 13L15 19L10 16L5 19L6 13L1 8L7 7Z",
+                    "first-person" => "M1 10H6 M14 10H19 M10 1V6 M10 14V19 M10 4A6 6 0 1 1 9.99 4",
+                    "third-person" => "M10 1A4 4 0 1 1 9.99 1 M3 19V16Q3 11 10 11Q17 11 17 16V19Z",
+                    "top-down" => "M1 1H19V19H1Z M10 5L15 15L10 13L5 15Z",
+                    "gallery" => Catalogue.Single(p => p.Id == "gi").Icon,
+                    "ray-tracing" => Catalogue.Single(p => p.Id == "ray").Icon,
+                    "multiplayer" => PlayersIcon, _ => Cube
+                };
+                var b = Btn("", () => Select(t));
+                var color = t.Category switch { "玩法" => Mint, "渲染" => "F1C378", "联机" => "8ABDFD", _ => White };
+                b.Content = Columns("34,*,Auto", VectorIcon(icon, color, 18), Label(t.Name, White, 14, true),
+                    Label(t.Category, "C5CDD9", 11));
+                b.HorizontalAlignment = b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                b.Height = 48;
+                b.Focusable = true;
+                Avalonia.Automation.AutomationProperties.SetName(b, t.Name);
+                Help(b, t.Name, t.Description);
+                choices.Add(t.Id, b);
+                list.Children.Add(b);
+            }
+        }
+        Select(current);
         var cancel = Btn("取消", () => dialog.Close());
-        var accept = Btn("创建项目", () => dialog.Close(gi.IsChecked == true), true);
+        var accept = Btn("创建项目", () => dialog.Close(current.Id), true);
         accept.IsDefault = true;
+        var buttons = Row();
         foreach (var button in new[] { cancel, accept })
         {
             button.Focusable = true;
@@ -120,23 +154,25 @@ sealed partial class Studio
             button.Height = 32;
             buttons.Children.Add(button);
         }
-        form.Children.Add(buttons);
+        Put(shell, Box(Columns("*,Auto", Label("创建后，可在「窗口 → 包管理器」调整功能包。", Gray, 12), buttons), "343539", 16), 0, 2);
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-
         if (verify) dialog.Opened += async (_, _) =>
         {
-            if (light.IsChecked != true || gi.IsChecked == true) throw new Exception("Unexpected default lighting");
-            gi.IsChecked = true;
-            await Task.Delay(240);
-            if (light.IsChecked == true || !HasHelp(gi)) throw new Exception("Lighting preset selection failed");
-            CheckAlignment(dialog, "new-project-lighting");
-            using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
-            capture.Render(dialog);
-            capture.Save(Path.Combine(Program.Root, "Verification", "new-project-lighting.png"), new PngBitmapEncoderOptions());
+            if (current.Id != "empty") throw new Exception("Unexpected default template");
+            foreach (var id in ProjectTemplate.All.OrderBy(t => t.Id == "gallery").Select(t => t.Id))
+            {
+                choices[id].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(180);
+                if (current.Id != id || !HasHelp(choices[id])) throw new Exception("Template selection failed");
+                CheckAlignment(dialog, id);
+                using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
+                capture.Render(dialog);
+                capture.Save(Path.Combine(Program.Root, "Verification", $"template-{id}.png"), new PngBitmapEncoderOptions());
+            }
             accept.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         };
-        if (await dialog.ShowDialog<bool?>(owner) is not bool realtimeGI) return null;
-        return ProjectFiles.Create(Program.Root, path, realtimeGI);
+        if (await dialog.ShowDialog<string?>(owner) is not string templateId) return null;
+        return ProjectFiles.Create(Program.Root, path, templateId);
     }
 
     internal sealed class Welcome : Window
@@ -223,7 +259,7 @@ sealed partial class Studio
                 string dir = Directory.CreateDirectory(Path.Combine(Program.Root, "Verification")).FullName;
                 capture.Save(Path.Combine(dir, "welcome.png"), new PngBitmapEncoderOptions());
                 string target = Path.Combine(dir, Guid.NewGuid().ToString("N"), "SunlitGarden");
-                if (await CreateWithLighting(this, target, true) == null || !BuildSettings.Load(target).Lighting.RealtimeGI)
+                if (await CreateFromTemplate(this, target, true) == null || !BuildSettings.Load(target).Lighting.RealtimeGI)
                     throw new Exception("New project did not save the selected GI preset");
                 Close();
             };
@@ -377,7 +413,7 @@ sealed partial class Studio
             {
                 var items = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择或新建一个空文件夹，文件夹名称将作为项目名称" });
                 if (items.FirstOrDefault()?.TryGetLocalPath() is string path &&
-                    await CreateWithLighting(this, path) is string manifest) OpenProject(manifest);
+                    await CreateFromTemplate(this, path) is string manifest) OpenProject(manifest);
             }
             catch (Exception e) { Error(e); }
         }

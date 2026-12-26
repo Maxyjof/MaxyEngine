@@ -17,16 +17,21 @@ public sealed partial class GameServer
     public string? MapName { get; private set; }
     public bool MapReady { get; private set; } = true;
     private Guid mapDigest;
+    private (string Name, Guid Digest)? following;
 
     /// <summary>Call on the server tick thread after loading and validating the local scene.</summary>
-    public void ChangeMap(string name, Guid digest)
+    public void ChangeMap(string name, Guid digest, (string Name, Guid Digest)? prefetch = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!MapOffer.ValidName(name) || digest == default) throw new ArgumentException("Invalid map identity.");
         if (!MapReady) throw new InvalidOperationException("A map transition is already pending.");
+        if (prefetch is { } hint && (!MapOffer.ValidName(hint.Name) || hint.Digest == default))
+            throw new ArgumentException("Invalid next map identity.");
         MapRevision = checked(MapRevision + 1);
+        following = prefetch;
         MapName = name;
         History.Clear();
+        DespawnMapPrefabs();
         mapDigest = digest;
         MapReady = active.Count == 0;
         CoinAvailable = true;
@@ -40,12 +45,17 @@ public sealed partial class GameServer
         seat.MapDeadline = Tick + 15 * Motor.TickRate;
         seat.Latest = default;
         seat.Pawn.PickupRequested = false;
-        var writer = Protocol.Start(Packet.MapOffer);
-        writer.Put(MapRevision);
-        writer.Put(mapDigest);
-        writer.Put(Encoding.UTF8.GetBytes(MapName!));
+        SendMap(peer, Packet.MapOffer, MapName!, MapRevision, mapDigest);
+    }
+
+    private void SendMap(NetPeer peer, Packet kind, string name, int revision, Guid digest)
+    {
+        var writer = Protocol.Start(kind);
+        writer.Put(revision);
+        writer.Put(digest);
+        writer.Put(Encoding.UTF8.GetBytes(name));
         peer.Send(writer, DeliveryMethod.ReliableOrdered);
-        Profiler?.Sent(Packet.MapOffer, writer.Length);
+        Profiler?.Sent(kind, writer.Length);
     }
 
     private bool AdvanceMap()
@@ -68,6 +78,8 @@ public sealed partial class GameServer
             writer.Put(MapRevision);
             peer.Send(writer, DeliveryMethod.ReliableOrdered);
             Profiler?.Sent(Packet.MapCommit, writer.Length);
+            if (following is { } hint && MapRevision < int.MaxValue)
+                SendMap(peer, Packet.MapPrefetch, hint.Name, MapRevision + 1, hint.Digest);
         }
         return true;
     }
@@ -75,6 +87,7 @@ public sealed partial class GameServer
 
 public sealed partial class GameClient
 {
+    public MapOffer? UpcomingMap { get; private set; }
     public MapOffer? PendingMap { get; private set; }
     public int MapRevision { get; private set; }
     public string? MapName { get; private set; }
@@ -111,6 +124,12 @@ public sealed partial class GameClient
         var digest = data.GetGuid();
         var name = Encoding.UTF8.GetString(data.GetRemainingBytes());
         if (digest == default || !MapOffer.ValidName(name)) return;
+        if (kind == Packet.MapPrefetch)
+        {
+            if (MapReady && revision == MapRevision + 1) UpcomingMap = new(name, revision, digest);
+            return;
+        }
+        UpcomingMap = null;
         PendingMap = new(name, revision, digest);
         ClearMapState();
     }

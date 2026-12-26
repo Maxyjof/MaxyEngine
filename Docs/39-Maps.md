@@ -33,4 +33,4 @@ src/Maxy.Player/bin/Release/net10.0/win-x64/Maxy.Player.exe --project $project -
 
 三客户端回环覆盖切图等待、摘要错误、晚加入、迟到的确认、连续两轮切图、重连身份恢复及加载超时。双 Player 测试在 Main 和 Garden 之间切换，通过两端的 `network.map`、`mapRevision`、`mapReady`、人数和连接状态验收。
 
-当前采用单一活动场景，项目内预置文件，Player 同步加载并在首次绘制时重建几何。大场景可能出现短暂停顿。可通过 Studio 或托管专服命令行配置场景列表。Native AOT 自定义宿主可以直接使用切图协议，动态项目加载仍限托管版。后续可增加异步预载、分区叠加场景和资源分发。
+当前采用单一活动场景，项目内预置文件，Player [异步加载并预取下一场景](45-AsyncMaps.md)，在首次绘制时重建几何。大场景可能出现短暂停顿。可通过 Studio 或托管专服命令行配置场景列表。Native AOT 自定义宿主可以直接使用切图协议，动态项目加载仍限托管版。后续可增加分区叠加场景和资源分发。

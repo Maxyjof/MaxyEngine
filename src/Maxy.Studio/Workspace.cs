@@ -10,6 +10,19 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    readonly Maxy.Presentation.GameCanvas mainUI = new() { ClipToBounds = true, IsVisible = false };
+    readonly Maxy.Presentation.GameCanvas dualUI = new() { ClipToBounds = true, IsVisible = false };
+
+    static void PresentUI(Maxy.Presentation.GameCanvas canvas, Viewport? viewport, GameUI.Root? root)
+    {
+        canvas.Bind(viewport == null ? null : root);
+        canvas.IsVisible = viewport != null && root != null;
+        if (viewport == null || root == null) return;
+        var bounds = viewport.GameImageBounds(viewport.GameRenderSize);
+        canvas.Margin = new Thickness(bounds.Left, bounds.Top, viewport.Bounds.Width - bounds.Right, viewport.Bounds.Height - bounds.Bottom);
+        canvas.Refresh();
+    }
+
     readonly Grid consoleRows = new() { RowDefinitions = new("25,*") };
     readonly Grid liveGame = new() { RowDefinitions = new("26,*") };
     readonly TextBlock previewHud = Label("", White, 12, true);
@@ -69,11 +82,12 @@ sealed partial class Studio
             nodes[i] = n with { Components = new(n.Components) { [pair.Key] = new(pair.Value) } };
             Edit(view.Scene with { Items = nodes });
         }))).ToArray());
-        Group("窗口", ("场景", () => ShowView(false)), ("游戏", () => ShowView(true)),
+        Group("窗口", ("包管理器…", OpenPackages), ("游戏 UI 控件…", OpenUIShowcase), ("场景", () => ShowView(false)), ("游戏", () => ShowView(true)),
             ("层级", () => dock.ShowPane(0)), ("检查器", () => dock.ShowPane(1)),
             ("项目", () => { dock.ShowPane(2); showProjectTab?.Invoke(); }),
             ("最大化 / 还原      Shift+Space", () => MaximizePanel(activePanel)),
-            ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
+            ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler), ("运行时检查器…", OpenLiveStudio));
+        if (Program.Args.Contains("--verify-live")) { Opened -= OnVerifyLive; Opened += OnVerifyLive; }
         AddExtensionMenu(menu);
         Group("帮助", ("快速入门      F1", () => Guide(true)));
         return menu;
@@ -129,7 +143,7 @@ sealed partial class Studio
                 second = new Viewport(project.Module) { Lighting = view.Lighting, FrameData = view.FrameData, GameTab = true, Scene = view.Scene, Game = view.Game };
                 second.BindGameInput(z => { outputZoom = z; view.SetOutput(outputFormat, z); SyncGameControls(true); });
                 second.SetOutput(outputFormat, outputZoom);
-                host.Children.Add(second); host.Children.Add(badge);
+                host.Children.Add(second); host.Children.Add(dualUI); host.Children.Add(badge);
 
             }
             arrangeAssetTabs?.Invoke(dual);
@@ -142,6 +156,10 @@ sealed partial class Studio
     void UpdateGameView()
     {
         SyncGameControls();
+        var state = Playback.VisualState(view.Scene, view.Game);
+        var ui = (state.Game as IGameUI)?.Interface;
+        PresentUI(mainUI, view.GameTab ? view : null, ui);
+        PresentUI(dualUI, second, ui);
         view.GamePreviewAspect = second?.PreviewAspect ?? 0;
         if (second == null) return;
         if (second.Scene != view.Scene || second.Game != view.Game || second.Time != view.Time)

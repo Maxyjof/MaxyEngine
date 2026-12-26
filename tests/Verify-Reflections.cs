@@ -85,6 +85,72 @@ if (renderer.SupportsRayQuery)
     Console.WriteLine("PASS 2084 triangles, translation: TLAS only, deformation: 1/2 BLAS refit, material: no AS work");
 }
 
+// Use two separate object IDs for copies of one exhibit. Their materials differ.
+// Exercise a non-aligned primitive base, child removal, reordering, and copy-on-write.
+if (renderer.SupportsRayQuery)
+{
+    using var instanced = new Renderer();
+    using var baseline = new Renderer(false);
+    var redId = Guid.NewGuid();
+    var greenId = Guid.NewGuid();
+    var redPose = Matrix4x4.CreateTranslation(RedX,0,2);
+    var greenPose = Matrix4x4.CreateTranslation(GreenX,0,4);
+    var red = new ObjectMotion(redId,24,108,redPose);
+    var green = new ObjectMotion(greenId,132,108,greenPose);
+    var both = Draw(instanced,scene,hardware,[red,green]);
+    Compare(reference.original,both,"Per-instance material");
+    if (instanced.RayInstanceCount != 3 || instanced.RayBlasCount != 2 || instanced.RaySharedInstances != 1)
+        throw new Exception("Expected 2 BLAS for environment + two independently shaded copies");
+    var immutable = new StaticMesh(scene, [red,green]);
+    int work = instanced.RaySceneBuildCount;
+    var staticPixels = new byte[W*H*4];
+    unsafe
+    {
+        fixed (byte* p=staticPixels) instanced.Draw(immutable,camera,6,false,W,H,(nint)p,W*4);
+    }
+    if (instanced.RaySceneBuildCount != work || !both.AsSpan().SequenceEqual(staticPixels))
+        throw new Exception("StaticMesh dropped instance annotations or repeated work");
+    int builds = instanced.RayBlasBuildCount, updates = instanced.RayBlasUpdateCount;
+    int top = instanced.RayTlasUpdateCount;
+    var swapped = (Vertex[])scene.Clone();
+    scene.AsSpan(132,108).CopyTo(swapped.AsSpan(24));
+    scene.AsSpan(24,108).CopyTo(swapped.AsSpan(132));
+    red = red with { First=132 };
+    green = green with { First=24 };
+    Compare(reference.original, Draw(instanced,swapped,hardware,[green,red]), "Object reorder");
+    var pose = Matrix4x4.CreateScale(.75f,1.13f,1.4f) * Matrix4x4.CreateRotationY(.53f) *
+        Matrix4x4.CreateTranslation(3.02f,0,3.75f);
+    green = green with { World=pose };
+    for (int i=24; i<132; i++)
+    {
+        var v=swapped[i];
+        swapped[i]=v with { Position=Vector3.Transform(v.Position-greenPose.Translation,pose),
+            Normal=Vector3.Normalize(Vector3.TransformNormal(v.Normal,pose)) };
+    }
+    var rotated = Draw(instanced,swapped,hardware,[green,red]);
+    Compare(Draw(baseline,swapped,software),rotated,"Nonuniform scale and rotation");
+    if (instanced.RayBlasBuildCount != builds || instanced.RayBlasUpdateCount != updates ||
+        instanced.RayTlasUpdateCount != top+2 || rotated.AsSpan().SequenceEqual(both))
+        throw new Exception("Unexpected rigid instance update");
+    Save("instance-rotate",rotated);
+    for (int i=24; i<60; i++) swapped[i]=swapped[i] with { Position=swapped[i].Position+new Vector3(.32f,0,0) };
+    var split = Draw(instanced,swapped,hardware,[green,red]);
+    Compare(Draw(baseline,swapped,software),split,"Split shared BLAS");
+    if (instanced.RayBlasBuildCount != builds+1 || instanced.RayBlasUpdateCount != updates ||
+        instanced.RayBlasCount != 3) throw new Exception("Shared geometry modified in place");
+    Save("instance-split",split);
+    for (int i=24; i<60; i++) swapped[i]=swapped[i] with { Position=swapped[i].Position-new Vector3(.32f,0,0) };
+    Compare(rotated,Draw(instanced,swapped,hardware,[green,red]),"Merge recovered shape");
+    if (instanced.RayBlasCount != 2 || instanced.RayBlasBuildCount != builds+1 ||
+        instanced.RayBlasUpdateCount != updates)
+        throw new Exception("Restored mesh did not regain shared geometry");
+    red = red with { First=24 };
+    Compare(Draw(baseline,empty,software),Draw(instanced,empty,hardware,[red]),"Remove one object");
+    if (instanced.RayBlasCount != 2 || instanced.RayBlasBuildCount != builds+1)
+        throw new Exception("Removal invalidated surviving geometry");
+    Console.WriteLine("PASS 3 instances sharing 2 BLAS, reorder + scale + rotation: 2 TLAS updates, deformation: 1 BLAS split, removal: 0 BLAS builds");
+}
+
 var secondary=SecondMirror(true);
 var without=SecondMirror(false);
 var secondaryRef=Draw(renderer,secondary,software);
@@ -176,11 +242,11 @@ Console.WriteLine("PASS visible and off-screen reflections, movement, removal, f
     return (original,translated);
 }
 
-unsafe byte[] Draw(Renderer target, Vertex[] geometry, LightingSettings settings)
+unsafe byte[] Draw(Renderer target, Vertex[] geometry, LightingSettings settings, ObjectMotion[]? instances=null)
 {
     target.Lighting = settings;
     var image = new byte[W*H*4];
-    fixed (byte* p=image) target.Draw(geometry,camera,6,false,W,H,(nint)p,W*4);
+    fixed (byte* p=image) target.Draw(geometry,instances,camera,6,false,W,H,(nint)p,W*4);
     if (target.ReflectionsActive != settings.Reflections ||
         target.UsingHardwareRayTracing != (settings.Reflections && settings.HardwareRayTracing && target.SupportsRayQuery))
         throw new Exception("Unexpected reflection backend");

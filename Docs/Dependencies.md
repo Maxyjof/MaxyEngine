@@ -11,7 +11,9 @@
 | Silk.NET.Core 的间接引用 | Microsoft.DotNet.PlatformAbstractions 3.1.6、Microsoft.Extensions.DependencyModel 9.0.9 | MIT。保留各包附带的第三方声明 |
 | Maxy.Matchmaking | Maxy.Networking、.NET 10 SslStream | 可选托管匹配与 TLS 路由。游戏后端提供登录身份和证书 |
 | Maxy.Networking | [LiteNetLib 2.1.6](https://github.com/RevenantX/LiteNetLib) | MIT。UDP 传输、可靠有序事件和移动快照 |
-| Maxy.Runtime | Maxy.Core、Maxy.Graphics.Vulkan、Maxy.Networking | 工程、场景和模块接口。当前接口使用渲染顶点类型 |
+| Maxy.Networking.Runtime | Maxy.Runtime、Maxy.Networking | 可选的联机场景桥接 |
+| Maxy.Online | Microsoft.AspNetCore.Authentication.JwtBearer、Microsoft.Bcl.Cryptography 10.0.16、IdentityModel 8.19.2 | MIT。独立服务，不进入游戏播放器 |
+| Maxy.Runtime | Maxy.Core、Maxy.Graphics.Vulkan | 工程、场景和模块接口。当前接口使用渲染顶点类型 |
 | Maxy.Studio 与 Maxy.Player | [Avalonia.Desktop 12.2.2](https://github.com/AvaloniaUI/Avalonia)，编辑器另引 Avalonia.Themes.Fluent 12.2.2 | MIT。窗口、控件、输入与画面显示。编辑器和独立游戏宿主分开发布 |
 | Avalonia 间接引用 | Avalonia 系列组件 12.2.2、Avalonia.BuildServices 12.0.0、MicroCom.Runtime 0.11.7、Tmds.DBus.Protocol 0.94.1 | MIT。包含构建期与非 Windows 平台引用 |
 | Windows UI 原生组件 | Avalonia.Angle.Windows.Natives 2.1.27548.20260419 | ANGLE 的 BSD 类许可。Avalonia 界面合成与 Maxy 三维渲染是两条独立路径，仍可能在界面层看见 ANGLE |

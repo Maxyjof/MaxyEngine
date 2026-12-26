@@ -40,6 +40,11 @@ if ($software.HardwareRayTracing -ne $false -or $software.UsingHardwareRayTracin
     !$preferred.HardwareRayTracing -or $preferred.UsingHardwareRayTracing -ne $preferred.SupportsRayQuery) {
     throw 'Player chose an unexpected reflection backend.'
 }
+if ($software.RayInstanceCount -ne 0 -or $software.RayBlasCount -ne 0 -or
+    ($preferred.UsingHardwareRayTracing -and ($preferred.RayInstanceCount -lt 2 -or
+    $preferred.RayBlasCount -lt 1 -or $preferred.RayBlasCount -gt $preferred.RayInstanceCount))) {
+    throw 'Player did not supply object spans to the hardware reflection backend.'
+}
 foreach ($sample in $custom, $lit, $software, $preferred) {
     if ($sample.VirtualGeometry -ne $false -or $sample.Geometry.Active -ne $false -or $sample.Geometry.ResidentBytes -ne 0) {
         throw 'Disabled geometry streaming must keep ordinary drawing and allocate no page buffers.'
@@ -66,6 +71,6 @@ foreach ($sample in $geometry, $combined) {
 if ($geometry.PageMisses -le 0 -or $geometry.PageUploads -le 0 -or $geometry.Geometry.ResidentPages -le 0) {
     throw 'Sandbox did not request and load any fine geometry at zero screen error.'
 }
-Write-Output "PASS Player reflections. Software p95 $($software.meshVulkanAndReadback.p95Ms) ms. Preferred p95 $($preferred.meshVulkanAndReadback.p95Ms) ms, hardware active $($preferred.UsingHardwareRayTracing)."
+Write-Output "PASS Player reflections. Software p95 $($software.meshVulkanAndReadback.p95Ms) ms. Preferred p95 $($preferred.meshVulkanAndReadback.p95Ms) ms, hardware active $($preferred.UsingHardwareRayTracing), $($preferred.RayInstanceCount) instances, $($preferred.RayBlasCount) BLAS."
 Write-Output "PASS Player GI near $($lit.NearProbeWrites), far $($lit.FarProbeWrites), p95 $($lit.meshVulkanAndReadback.p95Ms) ms"
 Write-Output "PASS Player quality settings. Mean scheduling intervals $($custom.timerInterval.meanMs) ms and $($lit.timerInterval.meanMs) ms."

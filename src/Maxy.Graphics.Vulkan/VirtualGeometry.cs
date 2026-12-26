@@ -10,6 +10,8 @@ public readonly record struct GeometryStats(bool Active, int Meshlets, int Visib
     int DrawCalls, int ResidentPages, long ResidentBytes, int Misses, int Fallbacks, int Uploads, int Evictions)
 {
     public int MiddlePages { get; init; }
+    public int FinePages { get; init; }
+    public int PrefetchPages { get; init; }
     public int DiskReads { get; init; }
     public bool CacheHit { get; init; }
     public bool Building { get; init; }
@@ -25,11 +27,11 @@ public sealed unsafe partial class Renderer
     private Vertex[] geometrySource = [];
     private StaticMesh? geometrySnapshot;
     private int[] slots = [];
-    private int geometryDraws, geometryReads, archiveLength;
+    private int geometryDraws, geometryReads, archiveLength, allocatedSlots;
     private bool archiveOnly;
     private bool geometryChanged, fullStreamCached;
 
-    public bool SupportsVirtualGeometry => supportsCompute;
+    public bool SupportsVirtualGeometry => supportsCompute && hasGeometryShader;
     public bool GeometryPending { get; private set; }
     public GeometryStats Geometry { get; private set; }
 
@@ -41,34 +43,34 @@ public sealed unsafe partial class Renderer
         public int Slot;
         public bool Dirty;
         public int Requested, Level, MidCount;
-        public float MidError;
+        public int FineCount;
+        public float FineError, MidError;
+        public Vertex[]? Fine;
         public Vertex[]? Middle;
         public long Offset;
     }
 
     // std430 Cluster and Command in geometry.comp.
     private readonly record struct Cluster(Vector3 Low, float Error, Vector3 High, int Count,
-        int First, int CoarseCount, int DetailFirst, int Level, float MidError, int MidCount, int Pad0, int Pad1);
+        int First, int CoarseCount, int DetailFirst, int Level, float MidError, int MidCount, float FineError, int FineCount);
     private readonly record struct Command(int Count, int Instances, int First, int StartInstance,
-        int Requested, int Missing, int Pad0, int Pad1);
+        int Requested, int Missing, int Middle, int Fine);
 
     private void ReleaseGeometry()
     {
         Release(ref geometryMetadata);
         Release(ref geometryCommands);
         Release(ref geometryVertices);
-        buildCancellation?.Cancel();
-        buildCancellation?.Dispose();
-        buildCancellation = null;
-        pendingBuild = null;
-        geometryArchive?.Dispose();
-        geometryArchive = null;
+        CancelBuild();
+        details?.Dispose();
+        details = null;
         GeometryArchivePath = null;
         GeometryCacheHit = archiveOnly = false;
         meshlets = [];
         geometrySource = [];
         geometrySnapshot = null;
         slots = [];
+        allocatedSlots = 0;
         GeometryPending = fullStreamCached = false;
     }
 
@@ -86,24 +88,29 @@ public sealed unsafe partial class Renderer
             page.Low = Vector3.Min(page.Low, v.Position);
             page.High = Vector3.Max(page.High, v.Position);
         }
-        page.Coarse = MeshletBuilder.Simplify(source, out page.Error, .75f);
+        page.Coarse = MeshletBuilder.Simplify(source, out page.Error, .875f);
         page.Offset = 0;
-        page.Middle = null;
-        page.MidCount = 0;
-        page.MidError = 0;
-        if (page.Coarse.Length != 0)
+        page.Middle = page.Fine = null;
+        page.MidCount = page.FineCount = 0;
+        page.MidError = page.FineError = 0;
+        // Build nested cuts. A page whose topology allows fewer collapses can
+        // stop at any stage; never invent a duplicate level for that page.
+        for (int step = 0; step < 2 && page.Coarse.Length != 0; step++)
         {
-            var reduced = MeshletBuilder.Simplify(page.Coarse, out var extra);
-            if (reduced.Length > 0)
-            {
-                page.Middle = page.Coarse;
-                page.MidCount = page.Middle.Length;
-                page.MidError = page.Error;
-                page.Error += extra;
-                page.Coarse = reduced;
-            }
+            var reduced = MeshletBuilder.Simplify(page.Coarse, out var extra, step == 0 ? 6f / 7 : .5f);
+            if (reduced.Length == 0) break;
+            page.Fine = page.Middle;
+            page.FineCount = page.MidCount;
+            page.FineError = page.MidError;
+            page.Middle = page.Coarse;
+            page.MidCount = page.Middle.Length;
+            page.MidError = page.Error;
+            page.Error += extra;
+            page.Coarse = reduced;
         }
-        if (page.Slot >= 0) page.Level = 2;
+        if (page.Slot >= 0) page.Level = 3;
+        if (page.Requested == 1 && page.MidCount == 0 || page.Requested == 2 && page.FineCount == 0)
+            page.Requested = 3;
         page.Dirty = true;
     }
 
@@ -114,11 +121,10 @@ public sealed unsafe partial class Renderer
         int uploads = 0, evictions = 0, next = 0;
         // Reuse the existing slot for upgrades. A resident full page is also
         // replaced by the middle cut when the camera moves back.
-        foreach (ref var page in meshlets.AsSpan())
+        for (int i = 0; i < meshlets.Length && uploads < UploadBudget; ++i)
         {
-            if (uploads == UploadBudget) break;
-            if (page.Slot < 0 || page.Requested == 0 || page.Requested == page.Level ||
-                page.Requested == 1 && page.MidCount == 0) continue;
+            ref var page = ref meshlets[i];
+            if (page.Slot < 0 || page.Requested == 0 || page.Requested == page.Level || !Ready(i, page)) continue;
             page.Level = page.Requested;
             page.Dirty = true;
             uploads++;
@@ -130,7 +136,7 @@ public sealed unsafe partial class Renderer
             {
                 ref var page = ref meshlets[next];
                 if (page.Requested == 0 || page.Slot >= 0 || page.Coarse.Length == 0 ||
-                    page.Requested == 1 && page.MidCount == 0) continue;
+                    !Ready(next, page)) continue;
                 while (slot < slots.Length && slots[slot] >= 0 &&
                     (pass == 0 || meshlets[slots[slot]].Requested != 0)) slot++;
                 if (slot == slots.Length) break;
@@ -155,18 +161,32 @@ public sealed unsafe partial class Renderer
         GeometryPending = false;
         geometryReads = 0;
         bool fileOnly = drawingArchive != null;
-        if (archiveOnly != fileOnly || fileOnly && drawingArchive != GeometryArchivePath) ReleaseGeometry();
+        if (fileOnly != archiveOnly || fileOnly && drawingArchive != GeometryArchivePath)
+            ReleaseGeometry();
         Build? prepared = null;
-        if (fileOnly && !archiveOnly)
+        if (fileOnly && meshlets.Length == 0)
         {
-            geometryArchive = OpenArchive(drawingArchive!);
-            try { prepared = ReadArchive(geometryArchive); }
-            catch { ReleaseGeometry(); throw; }
-            archiveOnly = true;
+            if (pendingBuild == null)
+            {
+                archiveOnly = true;
+                GeometryArchivePath = drawingArchive;
+                var path = drawingArchive!;
+                buildCancellation = new();
+                var token = buildCancellation.Token;
+                pendingBuild = Task.Run(() => ReadArchive(path, null, token), token);
+            }
+            prepared = PollBuild();
+            if (prepared == null)
+            {
+                GeometryPending = true;
+                Geometry = new() { Building = true };
+                return false;
+            }
             archiveLength = prepared.Length;
             if ((long)prepared.Pages.Length * sizeof(Cluster) > storageLimit)
             {
                 ReleaseGeometry();
+                prepared.Archive?.Dispose();
                 throw new NotSupportedException("Geometry archive exceeds GPU metadata limit.");
             }
         }
@@ -208,24 +228,19 @@ public sealed unsafe partial class Renderer
                         Geometry = new(false, 0, 0, length / 3, 1, 0, 0, 0, 0, 0, 0) { Building = true };
                         return true;
                     }
-                    prepared = pendingBuild.GetAwaiter().GetResult();
-                    pendingBuild = null;
-                    if (prepared.Path != null)
-                    {
-                        try { geometryArchive = OpenArchive(prepared.Path); }
-                        catch (Exception e) when (CacheError(e))
-                        {
-                            if (prepared.Hit) prepared = PreparePages(geometrySource, null, default);
-                        }
-                    }
+                    prepared = PollBuild();
                 }
             }
             meshlets = prepared?.Pages ?? new Meshlet[count];
-            GeometryArchivePath = geometryArchive?.Name;
+            GeometryArchivePath = prepared?.Path;
+            archiveLength = length;
             GeometryCacheHit = prepared?.Hit ?? false;
-            if (geometryArchive != null)
+            if (prepared?.Archive is { } archive)
+            {
+                details = new DetailStream(archive, 2 * UploadBudget);
                 foreach (ref var page in meshlets.AsSpan())
-                    if (page.Offset != 0) page.Middle = null;
+                    if (page.Offset != 0) page.Middle = page.Fine = null;
+            }
             geometryMetadata = NewBuffer((ulong)count * (ulong)sizeof(Cluster), BufferUsageFlags.StorageBufferBit);
             geometryCommands = NewBuffer((ulong)count * GeometryCommandStride,
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
@@ -264,23 +279,33 @@ public sealed unsafe partial class Renderer
         int capacity = Math.Min(Lighting.GeometryPages, candidates);
         if (slots.Length != capacity)
         {
-            slots = new int[capacity];
-            Array.Fill(slots, -1);
-            foreach (ref var page in meshlets.AsSpan()) page.Slot = -1;
+            for (int i = capacity; i < slots.Length; i++)
+                if (slots[i] >= 0) meshlets[slots[i]].Slot = -1;
+            int old = slots.Length;
+            Array.Resize(ref slots, capacity);
+            if (old < capacity) slots.AsSpan(old).Fill(-1);
             repack = true;
         }
+
+        // Slots use fixed offsets before the pinned cut. When a moving meshlet
+        // changes coarse size, unrelated disk-backed slots retain their data.
         ulong bytes = (ulong)(baseSize + capacity * PageSize) * (ulong)sizeof(Vertex);
         if (geometryVertices.Size != bytes)
         {
+            var updated = NewBuffer(bytes, BufferUsageFlags.VertexBufferBit);
+            int kept = Math.Min(allocatedSlots, capacity) * PageSize;
+            if (kept > 0)
+                new ReadOnlySpan<Vertex>(geometryVertices.Address, kept).CopyTo(new Span<Vertex>(updated.Address, kept));
             Release(ref geometryVertices);
-            geometryVertices = NewBuffer(bytes, BufferUsageFlags.VertexBufferBit);
+            geometryVertices = updated;
             repack = true;
         }
+        allocatedSlots = capacity;
 
         var (uploads, evictions) = StreamPages();
         var dst = (Vertex*)geometryVertices.Address;
         var metadata = (Cluster*)geometryMetadata.Address;
-        int offset = 0, resident = 0;
+        int offset = capacity * PageSize, resident = 0;
         for (int i = 0; i < count; i++)
         {
             ref var page = ref meshlets[i];
@@ -288,17 +313,18 @@ public sealed unsafe partial class Renderer
             int size = Math.Min(PageSize, length - start);
             var source = fileOnly ? default : mesh.Slice(start, size);
             var coarse = page.Coarse.Length == 0 ? source : page.Coarse;
-            int detail = page.Slot < 0 ? -1 : baseSize + page.Slot * PageSize;
+            int detail = page.Slot < 0 ? -1 : page.Slot * PageSize;
             if (detail >= 0) resident++;
             if (repack || page.Dirty)
             {
                 coarse.CopyTo(new Span<Vertex>(dst + offset, coarse.Length));
-                if (detail >= 0)
-                    CopyPage(ref page, source, new Span<Vertex>(dst + detail, page.Level == 1 ? page.MidCount : size));
+                if (detail >= 0 && page.Dirty)
+                    CopyPage(i, page, source, new Span<Vertex>(dst + detail,
+                        page.Level switch { 1 => page.MidCount, 2 => page.FineCount, _ => size }));
                 page.Dirty = false;
             }
             metadata[i] = new(page.Low, page.Error, page.High, size, offset, coarse.Length, detail,
-                detail < 0 ? 0 : page.Level, page.MidError, page.MidCount, 0, 0);
+                detail < 0 ? 0 : page.Level, page.MidError, page.MidCount, page.FineError, page.FineCount);
             offset += coarse.Length;
         }
         long memory = (long)(geometryVertices.Size + geometryMetadata.Size + geometryCommands.Size);
@@ -309,14 +335,15 @@ public sealed unsafe partial class Renderer
     private void ReadGeometryFeedback()
     {
         var commands = (Command*)geometryCommands.Address;
-        int visible = 0, triangles = 0, misses = 0, pinned = 0, middle = 0;
+        int visible = 0, triangles = 0, misses = 0, pinned = 0, middle = 0, fine = 0;
         bool switching = false;
         for (int i = 0; i < meshlets.Length; i++)
         {
             ref var page = ref meshlets[i];
             var command = commands[i];
             page.Requested = command.Requested;
-            middle += command.Pad0;
+            middle += command.Middle;
+            fine += command.Fine;
             if (page.Requested != 0 && page.Slot >= 0)
             {
                 pinned++;
@@ -326,9 +353,10 @@ public sealed unsafe partial class Renderer
             triangles += command.Count / 3;
             misses += command.Missing;
         }
+        Prefetch(slots.Length - pinned);
         GeometryPending = switching || misses > 0 && pinned < slots.Length;
         Geometry = Geometry with { Visible = visible, Triangles = triangles, DrawCalls = geometryDraws,
             Misses = misses, Fallbacks = misses, MiddlePages = middle, DiskReads = geometryReads,
-            CacheHit = GeometryCacheHit };
+            FinePages = fine, PrefetchPages = details?.Count ?? 0, CacheHit = GeometryCacheHit };
     }
 }

@@ -31,6 +31,23 @@ public sealed class MatchConnection : IAsyncDisposable
         }
     }
 
+    internal static SslClientAuthenticationOptions ClientOptions(string host, X509Certificate2? privateRoot)
+    {
+        var options = new SslClientAuthenticationOptions
+        {
+            TargetHost = host,
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = X509RevocationMode.Online
+        };
+        if (privateRoot != null)
+            options.CertificateChainPolicy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { privateRoot },
+                RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true
+            };
+        return options;
+    }
+
     /// <summary>Normal hostname and chain verification. Supply a private CA only when provisioned out of band.</summary>
     public static async Task<MatchConnection> ConnectAsync(string host, int port, MatchTicket ticket,
         X509Certificate2? privateRoot = null, CancellationToken cancellation = default)
@@ -44,18 +61,7 @@ public sealed class MatchConnection : IAsyncDisposable
         {
             await tcp.ConnectAsync(host, port, deadline.Token).ConfigureAwait(false);
             tls = new SslStream(tcp.GetStream());
-            var options = new SslClientAuthenticationOptions
-            {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                CertificateRevocationCheckMode = X509RevocationMode.Online
-            };
-            if (privateRoot != null)
-                options.CertificateChainPolicy = new X509ChainPolicy
-                {
-                    TrustMode = X509ChainTrustMode.CustomRootTrust, CustomTrustStore = { privateRoot },
-                    RevocationMode = X509RevocationMode.NoCheck, DisableCertificateDownloads = true
-                };
+            var options = ClientOptions(host, privateRoot);
             await tls.AuthenticateAsClientAsync(options, deadline.Token).ConfigureAwait(false);
             await tls.WriteAsync(Convert.FromHexString(ticket.Secret), deadline.Token).ConfigureAwait(false);
             byte[] status = new byte[1];

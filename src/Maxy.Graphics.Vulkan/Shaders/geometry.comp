@@ -6,7 +6,7 @@ struct Cluster {
     vec3 lo; float error;
     vec3 hi; uint detailCount;
     uint baseFirst, baseCount, detailFirst, level;
-    float midError; uint midCount, pad0, pad1;
+    float midError; uint midCount; float fineError; uint fineCount;
 };
 struct Command {
     uvec4 draw; // VkDrawIndirectCommand
@@ -36,9 +36,10 @@ void main(){
     bool request=page.baseCount<page.detailCount &&
         (tolerance==0. || page.error*scale>tolerance*max(0.,nearest));
     bool mid=page.midCount>0 && tolerance>0. && page.midError*scale<=tolerance*max(0.,nearest);
-    uint wanted=request?(mid?1u:2u):0u;
+    bool fine=page.fineCount>0 && tolerance>0. && page.fineError*scale<=tolerance*max(0.,nearest);
+    uint wanted=request?(mid?1u:fine?2u:3u):0u;
     bool resident=request && page.detailFirst!=0xffffffffu;
     uint first=resident?page.detailFirst:page.baseFirst;
-    uint size=resident?(page.level==1u?page.midCount:page.detailCount):page.baseCount;
-    commands[i]=Command(uvec4(size,1,first,0),uvec4(wanted,wanted>page.level,resident&&page.level==1u,0));
+    uint size=resident?(page.level==1u?page.midCount:page.level==2u?page.fineCount:page.detailCount):page.baseCount;
+    commands[i]=Command(uvec4(size,1,first,0),uvec4(wanted,wanted>page.level,resident&&page.level==1u,resident&&page.level==2u));
 }

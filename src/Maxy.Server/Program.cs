@@ -37,7 +37,8 @@ try
     var types = new NetworkTypes();
     hooks?.Register(types);
 #if PROJECT_HOST
-    if (project?.Module.SupportsNetworkObjects == true) types.AddSceneSync();
+    if (project?.Module.SupportsNetworkObjects == true)
+        Maxy.Runtime.NetworkPrefabLibrary.Load(project.Root, project.Module, types.AddSceneSync());
     var scene = project?.Scene;
     var maps = options.Maps?.Split(',', StringSplitOptions.TrimEntries)
         .Select(name => Maxy.Runtime.ProjectMap.Load(project!, name)).ToArray();
@@ -45,11 +46,15 @@ try
 #endif
     using var server = new GameServer(options.Port, options.Room, options.Players, options.Lan, types: types);
 #if PROJECT_HOST
-    if (maps != null)
+    Maxy.Runtime.Document SelectMap(int index)
     {
-        scene = maps[0].Scene;
-        server.ChangeMap(maps[0].Name, maps[0].Digest);
+        var current = maps![index];
+        var following = maps[(index + 1) % maps.Length];
+        server.ChangeMap(current.Name, current.Digest, maps.Length > 1 ? (following.Name, following.Digest) : null);
+        return current.Scene;
     }
+    if (maps != null) scene = SelectMap(0);
+    if (scene != null) server.PrefabNodeBudget = 2048 - scene.Items.Length;
     using var sceneSync = project?.Module.SupportsNetworkObjects == true
         ? new Maxy.Server.NetworkSceneHost(project.Module, server) : null;
 #endif
@@ -88,12 +93,10 @@ try
                 {
                     mapTicks = 0;
                     mapIndex = (mapIndex + 1) % maps.Length;
-                    var nextMap = maps[mapIndex];
-                    server.ChangeMap(nextMap.Name, nextMap.Digest);
-                    scene = nextMap.Scene;
+                    scene = SelectMap(mapIndex);
                     // Retire old scene replicas and capture the new ones before the first committed snapshot.
                     sceneSync?.Step(server, scene);
-                    Console.WriteLine($"MAP {nextMap.Name} revision={server.MapRevision}");
+                    Console.WriteLine($"MAP {server.MapName} revision={server.MapRevision}");
                 }
 #endif
             }

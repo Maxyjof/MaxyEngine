@@ -1,4 +1,4 @@
-param([switch]$Verify,[switch]$BuildOnly)
+param([switch]$Verify,[switch]$BuildOnly,[switch]$WithPlayers)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -34,11 +34,15 @@ try {
     $template=Join-Path $hostRoot 'Templates/Sandbox'
     New-Item "$template/Code/SDK","$template/Bin" -ItemType Directory -Force|Out-Null
     Copy-Item 'samples/Sandbox/Game.maxy' $template
+    Copy-Item 'samples/Sandbox/Main.scene' "$template/Gallery.scene"
     Copy-Item 'samples/Sandbox/Empty.scene' "$template/Main.scene"
     Copy-Item 'samples/Sandbox/GameModule.cs' "$template/Code"
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
     Copy-Item 'Templates/Orbit.cs.template' "$template/Code/Orbit.cs"
-    Copy-Item 'Templates/NetworkArena.cs.template' "$template/Code/NetworkArena.cs"
+    Copy-Item 'Templates/NetworkArena.cs.template' "$template/NetworkArena.cs.template"
+    # Only the generated SDK template is refreshed, never an existing user's project.
+    $oldSample = Join-Path $template 'Code/NetworkArena.cs'
+    if (Test-Path -LiteralPath $oldSample) { Remove-Item -LiteralPath $oldSample }
     Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
     Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK" -Exclude 'Maxy.Editor.dll'
     Copy-Item "$hostRoot/LiteNetLib.dll" "$template/Code/SDK"
@@ -49,6 +53,9 @@ try {
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
     dotnet build "$template/Code/Game.csproj" -c Release -nr:false "-p:BaseIntermediateOutputPath=$hostRoot/TemplateObj/" "-p:OutputPath=$hostRoot/TemplateBin/"
     if ($LASTEXITCODE) {throw 'Template failed'}
+    & "$PSScriptRoot/BuildFlatTemplate.ps1" -Template $template -Scratch "$hostRoot/TemplateBin"
+    Copy-Item LICENSE,THIRD-PARTY.txt $hostRoot -Force
+    if ($WithPlayers) { & "$PSScriptRoot/BuildPlayers.ps1" -Destination $hostRoot }
     $exe=Join-Path $hostRoot 'Maxy.exe'
     if ($Verify) {
         $process=Start-Process -FilePath $exe -ArgumentList '--verify-all','--inspect' -WindowStyle Hidden -PassThru

@@ -120,7 +120,7 @@ public sealed unsafe partial class Renderer
     private void PrepareScreen(Matrix4x4 camera, bool preview)
     {
         ulong bytes = (ulong)((width + 1) / 2) * (ulong)((height + 1) / 2) * 16;
-        screenActive = !preview && supportsCompute && Lighting.RealtimeGI && Lighting.ScreenGI &&
+        screenActive = !preview && SupportsRealtimeGI && hasScreenShaders && Lighting.RealtimeGI && Lighting.ScreenGI &&
             Lighting.ScreenStrength > 0 && bytes <= storageLimit && output.Size <= storageLimit;
         if (!screenActive)
         {

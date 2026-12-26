@@ -26,7 +26,7 @@ public sealed unsafe partial class Renderer
     public int LastUpdatedProbes { get; private set; }
     public int LastVoxelBytes { get; private set; }
     public LightingSettings Lighting { get; set; } = new();
-    public bool SupportsRealtimeGI => supportsCompute;
+    public bool SupportsRealtimeGI => supportsCompute && hasProbeShader;
     public long ProbeUpdates { get; private set; }
 
     private void BindStorage(HostBuffer grid, HostBuffer field)
@@ -57,7 +57,7 @@ public sealed unsafe partial class Renderer
     {
         var l = Lighting;
         l.Validate();
-        bool active = l.RealtimeGI && supportsCompute && !preview;
+        bool active = l.RealtimeGI && SupportsRealtimeGI && !preview;
         float a = l.SunAzimuth * MathF.PI / 180, e = l.SunElevation * MathF.PI / 180;
         var sun = new Vector3(MathF.Sin(a)*MathF.Cos(e), MathF.Sin(e), MathF.Cos(a)*MathF.Cos(e));
         var u = (Vector4*)uniforms.Address;

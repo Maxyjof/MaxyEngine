@@ -5,9 +5,7 @@ namespace Maxy.Rendering;
 
 public sealed unsafe partial class Renderer
 {
-    // The API receives a flat world-space triangle stream, without stable object IDs.
-    // Limit the number of device allocations. All starts align to 256 triangles
-    // so the shader can recover the global primitive ID from a 24-bit custom index.
+    // Unannotated spans stay on the bounded-block path. A marked object is one TLAS instance.
     private const int RayBlockTriangles = 2048;
     private const int MaxRayBlocks = 512;
 
@@ -23,40 +21,59 @@ public sealed unsafe partial class Renderer
     {
         public RayStructure Bottom;
         public Vector3[] Positions = [];
-        public Vector3 Translation;
-        public int First;
+        public Matrix4x4 World, Inverse;
+        public bool IsObject;
+        public int First, Users, NextUsers;
 
-        public bool Prepare(ReadOnlySpan<Vertex> mesh, int first)
+        public void Reset(ReadOnlySpan<Vertex> mesh, int first, Matrix4x4 world, bool annotated)
         {
-            if (Positions.Length == mesh.Length && First == first)
-            {
-                // Compare with the actual BLAS input, never with accumulated frame deltas.
-                if (Matches(mesh, Translation)) return false;
-                var delta = mesh[0].Position - Positions[0];
-                if (Matches(mesh, delta))
-                {
-                    Translation = delta;
-                    return true;
-                }
-            }
-
             First = first;
-            Translation = default;
+            World = world;
+            IsObject = annotated && world.M14 == 0 && world.M24 == 0 && world.M34 == 0 && world.M44 == 1 &&
+                Matrix4x4.Invert(world, out Inverse);
+            // Inverting an affine matrix can round its homogeneous component away from one.
+            if (IsObject) Inverse.M44 = 1;
             if (Positions.Length != mesh.Length) Positions = new Vector3[mesh.Length];
             for (int i = 0; i < mesh.Length; i++) Positions[i] = mesh[i].Position;
             Bottom.Pending = true;
-            return true;
         }
 
-        private bool Matches(ReadOnlySpan<Vertex> mesh, Vector3 delta)
+        // The BLAS is anchored in the world coordinates at its most recent build.
+        // Validate the proposed affine transform against actual vertices, never just the object ID.
+        public bool Matches(ReadOnlySpan<Vertex> mesh, Matrix4x4 world, bool annotated, out Matrix4x4 transform)
         {
-            for (int i = 0; i < mesh.Length; i++)
-                if (mesh[i].Position != Positions[i] + delta) return false;
+            transform = Matrix4x4.Identity;
+            if (Positions.Length != mesh.Length) return false;
+            if (annotated && IsObject && world != World)
+            {
+                transform = Inverse * world;
+                float determinant = transform.GetDeterminant();
+                if (!float.IsFinite(determinant) || MathF.Abs(determinant) < 1e-9f ||
+                    transform.M14 != 0 || transform.M24 != 0 || transform.M34 != 0 || transform.M44 != 1)
+                    return false;
+                for (int i = 0; i < mesh.Length; i++)
+                {
+                    var error = Vector3.Transform(Positions[i], transform) - mesh[i].Position;
+                    if (!(error.LengthSquared() <= 1e-10f)) return false;
+                }
+            }
+            else
+            {
+                var delta = mesh[0].Position - Positions[0];
+                for (int i = 0; i < mesh.Length; i++)
+                    if (mesh[i].Position != Positions[i] + delta) return false;
+                transform = Matrix4x4.CreateTranslation(delta);
+            }
             return true;
         }
     }
 
+    private readonly record struct RayKey(Guid Id, int AnonymousIndex);
+    private readonly record struct RayPlacement(RayBlock Block, int First, Matrix4x4 Transform);
+    private Dictionary<RayKey, RayPlacement> placements = [], nextPlacements = [];
     private readonly List<RayBlock> rayBlocks = [];
+    public int RayInstanceCount => placements.Count;
+    public int RaySharedInstances => RayInstanceCount - RayBlasCount;
     private RayStructure rayTop;
     private HostBuffer rayInstance, rayScratch;
     private AccelerationStructureKHR RayTop => rayTop.Handle;
@@ -127,7 +144,7 @@ public sealed unsafe partial class Renderer
     {
         var geometry = RayGeometry(block);
         var info = RayBuildInfo(&geometry);
-        uint count = block == null ? (uint)rayBlocks.Count : (uint)block.Positions.Length / 3;
+        uint count = block == null ? (uint)placements.Count : (uint)block.Positions.Length / 3;
         AccelerationStructureBuildSizesInfoKHR sizes = new() { SType = StructureType.AccelerationStructureBuildSizesInfoKhr };
         rayExtension!.GetAccelerationStructureBuildSizes(device, AccelerationStructureBuildTypeKHR.DeviceKhr, &info, &count, &sizes);
         if (target.Storage.Size < sizes.AccelerationStructureSize)
@@ -148,27 +165,98 @@ public sealed unsafe partial class Renderer
         return target.Update ? sizes.UpdateScratchSize : sizes.BuildScratchSize;
     }
 
-    private void PrepareRayScene(ReadOnlySpan<Vertex> mesh)
+    private bool MatchInstances(ReadOnlySpan<Vertex> mesh, ReadOnlySpan<ObjectMotion> objects)
+    {
+        int triangles = mesh.Length / 3;
+        int stride = RayBlockTriangles;
+        while (triangles > stride * MaxRayBlocks) stride *= 2;
+        nextPlacements.Clear();
+        int anonymous = 0, obj = 0;
+        bool changed = false;
+        for (int first = 0; first < triangles;)
+        {
+            int length = triangles - first;
+            Guid id = default;
+            Matrix4x4 world = Matrix4x4.Identity;
+            // The final slot consumes all remaining triangles, even with excessive annotations.
+            if (nextPlacements.Count < MaxRayBlocks - 1)
+            {
+                if (obj < objects.Length)
+                {
+                    var item = objects[obj];
+                    if (item.Id == Guid.Empty || item.First < first * 3 || item.First % 3 != 0 ||
+                        item.Count <= 0 || item.Count % 3 != 0 || item.Count > mesh.Length - item.First)
+                        throw new ArgumentException("Expected ordered, non-overlapping triangle spans.", nameof(objects));
+                    if (item.First == first * 3)
+                    {
+                        id = item.Id;
+                        length = item.Count / 3;
+                        world = item.World;
+                        obj++;
+                    }
+                    else length = item.First / 3 - first;
+                }
+                if (id == Guid.Empty) length = Math.Min(length, stride);
+            }
+            bool annotated = id != Guid.Empty;
+            var key = new RayKey(id, annotated ? 0 : anonymous++);
+            var span = mesh.Slice(first * 3, length * 3);
+            placements.TryGetValue(key, out var previous);
+            var block = previous.Block;
+            Matrix4x4 transform = default;
+            if (block == null || !block.Matches(span, world, annotated, out transform))
+            {
+                // Only share verified geometry. Never refit a shared block while peers still use it.
+                block = null;
+                if (annotated)
+                {
+                    foreach (var candidate in rayBlocks)
+                    {
+                        if (!candidate.IsObject || !candidate.Matches(span, world, true, out transform)) continue;
+                        block = candidate;
+                        break;
+                    }
+                }
+                if (block == null)
+                {
+                    if (previous.Block is { Users: 1, NextUsers: 0 } unique) block = unique;
+                    else rayBlocks.Add(block = new());
+                    block.Reset(span, first, world, annotated);
+                    transform = Matrix4x4.Identity;
+                    changed = true;
+                }
+            }
+            var placement = new RayPlacement(block, first, transform);
+            if (!nextPlacements.TryAdd(key, placement))
+                throw new ArgumentException("Duplicate object ID.", nameof(objects));
+            changed |= previous != placement;
+            block.NextUsers++;
+            first += length;
+        }
+        changed |= nextPlacements.Count != placements.Count;
+        (placements, nextPlacements) = (nextPlacements, placements);
+        nextPlacements.Clear();
+        for (int i = rayBlocks.Count - 1; i >= 0; i--)
+        {
+            var block = rayBlocks[i];
+            block.Users = block.NextUsers;
+            block.NextUsers = 0;
+            if (block.Users != 0) continue;
+            ReleaseStructure(ref block.Bottom);
+            rayBlocks.RemoveAt(i);
+        }
+        return changed;
+    }
+
+    private void PrepareRayScene(ReadOnlySpan<Vertex> mesh, ReadOnlySpan<ObjectMotion> objects)
     {
         try
         {
-            int triangles = mesh.Length / 3;
-            int stride = RayBlockTriangles;
-            while (triangles > stride * MaxRayBlocks) stride *= 2;
-            int count = (triangles + stride - 1) / stride;
-            bool changed = count != rayBlocks.Count;
-            while (rayBlocks.Count > count)
-            {
-                ReleaseStructure(ref rayBlocks[^1].Bottom);
-                rayBlocks.RemoveAt(rayBlocks.Count - 1);
-            }
+            bool changed = MatchInstances(mesh, objects);
+            int count = placements.Count;
             ulong scratch = 0;
-            for (int i = 0; i < count; i++)
+            foreach (var block in rayBlocks)
             {
-                if (i == rayBlocks.Count) rayBlocks.Add(new());
-                var block = rayBlocks[i];
-                int first = i * stride;
-                changed |= block.Prepare(mesh.Slice(first * 3, Math.Min(stride, triangles - first) * 3), first);
                 if (block.Bottom.Pending)
                     scratch = Math.Max(scratch, ReserveStructure(ref block.Bottom, block));
             }
@@ -182,9 +270,10 @@ public sealed unsafe partial class Renderer
                 rayInstance = NewBuffer(bytes, BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr |
                     BufferUsageFlags.ShaderDeviceAddressBit);
             }
-            for (int i = 0; i < count; i++)
+            int slot = 0;
+            foreach (var placement in placements.Values)
             {
-                var block = rayBlocks[i];
+                var block = placement.Block;
                 AccelerationStructureDeviceAddressInfoKHR address = new()
                 {
                     SType = StructureType.AccelerationStructureDeviceAddressInfoKhr,
@@ -193,14 +282,16 @@ public sealed unsafe partial class Renderer
                 AccelerationStructureInstanceKHR item = new()
                 {
                     Mask = 0xff,
-                    InstanceCustomIndex = (uint)block.First / 256,
+                    InstanceCustomIndex = (uint)placement.First,
                     AccelerationStructureReference = rayExtension!.GetAccelerationStructureDeviceAddress(device, &address)
                 };
-                item.Transform.Matrix[0] = item.Transform.Matrix[5] = item.Transform.Matrix[10] = 1;
-                item.Transform.Matrix[3] = block.Translation.X;
-                item.Transform.Matrix[7] = block.Translation.Y;
-                item.Transform.Matrix[11] = block.Translation.Z;
-                ((AccelerationStructureInstanceKHR*)rayInstance.Address)[i] = item;
+                // Numerics row-vector matrices become Vulkan 3 x 4 row-major transforms.
+                var m = placement.Transform;
+                var t = item.Transform.Matrix;
+                t[0] = m.M11; t[1] = m.M21; t[2] = m.M31; t[3] = m.M41;
+                t[4] = m.M12; t[5] = m.M22; t[6] = m.M32; t[7] = m.M42;
+                t[8] = m.M13; t[9] = m.M23; t[10] = m.M33; t[11] = m.M43;
+                ((AccelerationStructureInstanceKHR*)rayInstance.Address)[slot++] = item;
             }
             scratch = Math.Max(scratch, ReserveStructure(ref rayTop, null));
             ulong needed = Math.Max(1ul, scratch) + rayScratchAlignment - 1;
@@ -274,6 +365,8 @@ public sealed unsafe partial class Renderer
         ReleaseStructure(ref rayTop);
         foreach (var block in rayBlocks) ReleaseStructure(ref block.Bottom);
         rayBlocks.Clear();
+        placements.Clear();
+        nextPlacements.Clear();
         Release(ref rayInstance);
         Release(ref rayScratch);
     }

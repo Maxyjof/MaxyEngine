@@ -13,8 +13,8 @@ int traceScene(vec3 origin,vec3 direction,out float distance){
     while(rayQueryProceedEXT(q)) {}
     if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) return -1;
     distance=rayQueryGetIntersectionTEXT(q,true);
-    // The instance's custom index is the first triangle in units of 256.
-    return rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)*256
+    // Material data follows the current world-space stream, even for a shared BLAS.
+    return rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)
          + rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
 }
 #else

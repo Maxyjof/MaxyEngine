@@ -7,9 +7,12 @@ foreach ($route in 'direct','relay','template') {
     $manifest = "$d/Projects/Sandbox/Game.maxy"
     if ($route -eq 'template') {
         $sample = Join-Path "$d/Verification" ([guid]::NewGuid().ToString("N") + "/NetworkGarden")
-        & "$d/Tools/Cli/Maxy.Cli.exe" new --project $sample
+        & "$d/Tools/Cli/Maxy.Cli.exe" new --project $sample --template multiplayer
         if ($LASTEXITCODE) { throw 'Network template creation failed' }
-        Copy-Item "$PSScriptRoot/../samples/Sandbox/Main.scene" "$sample/Main.scene"
+        # Exercise the shipped scene and add the optional RPC example.
+        Copy-Item "$d/Templates/Sandbox/NetworkArena.cs.template" "$sample/Code/NetworkArena.cs"
+        dotnet build "$sample/Code/Game.csproj" -c Release -nr:false
+        if ($LASTEXITCODE) { throw 'Network example compilation failed' }
         $manifest = "$sample/Game.maxy"
         & "$d/Tools/Cli/Maxy.Cli.exe" validate --project $sample
         if ($LASTEXITCODE) { throw 'Network template validation failed' }

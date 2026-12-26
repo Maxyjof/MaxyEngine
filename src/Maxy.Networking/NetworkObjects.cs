@@ -4,7 +4,7 @@ using LiteNetLib.Utils;
 namespace Maxy.Networking;
 
 /// <summary>Explicit factories shared by client and server. Register before starting either host.</summary>
-public sealed class NetworkTypes
+public sealed partial class NetworkTypes
 {
     private delegate IReplicatedComponent Factory(Entity entity);
     private readonly Dictionary<ulong, Factory> factories = [];
@@ -21,9 +21,10 @@ public sealed class NetworkTypes
     {
         var copy = new NetworkTypes();
         foreach (var pair in factories) copy.factories.Add(pair.Key, pair.Value);
+        foreach (var pair in Prefabs) copy.Prefabs.Add(pair.Key, pair.Value);
         return copy;
     }
-    internal string Signature => string.Join(".", factories.Keys.Order().Select(x => x.ToString("X16")));
+    internal string Signature => string.Join(".", factories.Keys.Order().Select(x => x.ToString("X16"))) + PrefabSignature();
 }
 
 /// <summary>Server-spawned objects use reliable, ordered updates only when the serialized state changes.

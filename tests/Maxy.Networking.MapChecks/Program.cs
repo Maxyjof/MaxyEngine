@@ -1,5 +1,7 @@
 using Maxy.Networking;
 
+MapStreamingChecks.Run();
+
 using var server = new GameServer();
 using var a = new GameClient("localhost", server.Port, latency: 40, loss: 5);
 using var b = new GameClient("localhost", server.Port);
@@ -18,7 +20,8 @@ void Wait(string name, Func<bool> check)
 }
 Wait("connected", () => a.Players.Count == 2 && b.Players.Count == 2);
 Guid id = a.Owner, digest = Guid.NewGuid();
-server.ChangeMap("广场", digest);
+var docks = Guid.NewGuid();
+server.ChangeMap("广场", digest, ("Docks", docks));
 Wait("shared offer", () => a.PendingMap?.Name == "广场" && b.PendingMap?.Name == "广场");
 try { a.ReadyMap(1, Guid.NewGuid()); throw new Exception("accepted a different scene"); }
 catch (InvalidDataException) { Console.WriteLine("PASS digest mismatch"); }
@@ -28,6 +31,8 @@ if (a.Connected || b.Connected || server.MapReady) throw new Exception("barrier 
 b.ReadyMap(1, digest);
 Wait("barrier released", () => server.MapReady && a.Connected && b.Connected && a.Owner == id && b.MapName == "广场");
 
+Wait("hint is separate from the live world", () => a.UpcomingMap == new MapOffer("Docks", 2, docks) &&
+    a.MapName == "广场" && a.PendingMap == null && b.UpcomingMap == a.UpcomingMap);
 using var late = new GameClient("localhost", server.Port);
 clients.Add(late);
 Wait("late join pending", () => late.PendingMap?.Revision == 1);
@@ -36,8 +41,9 @@ Wait("existing players unaffected", () => a.Tick > tick + 15 && a.Players.Count 
 late.ReadyMap(1, digest);
 Wait("late join replay", () => late.Connected && late.MapName == "广场" && a.Players.Count == 3);
 
-server.ChangeMap("Docks", Guid.NewGuid());
-Wait("next scene", () => clients.All(c => c.PendingMap?.Revision == 2));
+Wait("late join receives prefetch", () => late.UpcomingMap == a.UpcomingMap);
+server.ChangeMap("Docks", docks);
+Wait("next scene", () => clients.All(c => c.PendingMap?.Revision == 2 && c.UpcomingMap == null));
 try { a.ReadyMap(1, digest); throw new Exception("accepted stale ready"); }
 catch (InvalidOperationException) { Console.WriteLine("PASS stale ack"); }
 foreach (var client in clients) client.ReadyMap(2, client.PendingMap!.Value.Digest);

@@ -8,8 +8,29 @@ layout(std430,binding=3) readonly buffer Raw { uvec4 raw[]; };
 layout(std430,binding=4) readonly buffer Previous { uvec4 history[]; };
 layout(std430,binding=5) writeonly buffer Filtered { uvec4 filtered[]; };
 
-vec4 radiance(uvec4 sampleData){
-    return vec4(unpackHalf2x16(sampleData.x),unpackHalf2x16(sampleData.y));
+vec3 radiance(uvec4 sampleData){
+    return vec3(unpackHalf2x16(sampleData.x),unpackHalf2x16(sampleData.y).x);
+}
+
+vec4 hitColor(uvec4 tap){
+    uint h=tap.y>>16;
+    if(h<32768u) return vec4(0);
+    return vec4(vec3(uvec3(h,h>>5,h>>10)&31u)/31.,1.);
+}
+
+// Store the mean incoming hit color in 12 bits (0xfff means no evidence).
+// The remaining four bits retain history age. No extra reads or storage buffers.
+uint historyTag(vec4 hits){
+    if(hits.w==0.) return 4095u;
+    uvec3 rgb=uvec3(round(hits.rgb*14./hits.w));
+    return (rgb.b<<8)|(rgb.g<<4)|rgb.r;
+}
+
+float confidence(uint tag,vec4 hits){
+    if(tag==4095u || hits.w==0.) return 1.;
+    vec3 previous=vec3(uvec3(tag,tag>>4,tag>>8)&15u)/14.;
+    vec3 delta=abs(previous-hits.rgb/hits.w);
+    return 1.-smoothstep(.16,.45,max(delta.r,max(delta.g,delta.b)));
 }
 
 vec2 ndcAt(ivec2 pixel,ivec2 size){
@@ -28,7 +49,7 @@ vec3 projectDelta(vec3 d,vec3 ndc){
     return v.xyz-ndc*v.w;
 }
 
-vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent,uint slot){
+vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent,uint slot,vec4 hits){
     uint expectedSlot=slot;
     if(slot<255u){
         if(slot>=uint(motionInfo.x) || spans[slot].z<0) return vec4(0);
@@ -76,8 +97,12 @@ vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent,uint slot){
         if(depth>=1. || dot(n,unpackSnorm4x8(tap.z).xyz)<.93) continue;
         float expected=ndc.z-dot(plane.xy,ndcAt(q,size)-ndc.xy);
         if(abs(depth-expected)>tolerance) continue;
-        value+=radiance(tap)*weight;
-        weights+=weight;
+        float age=float((tap.y>>16)&15u);
+        // A stationary receiver can suddenly see a different light source.
+        // Discard only history taps with a contradictory incoming signal.
+        float trust=confidence(tap.y>>20,hits);
+        value+=vec4(radiance(tap),age)*weight*trust;
+        weights+=weight*trust;
     }
     if(weights<.05) return vec4(0);
     return vec4(value.rgb/weights,value.a);
@@ -98,7 +123,8 @@ void main(){
 
     vec3 n=normalize(unpackSnorm4x8(center.z).xyz);
     vec3 p=positionAt(pixel,size,depth);
-    vec3 sum=radiance(center).rgb;
+    vec3 sum=radiance(center);
+    vec4 hits=hitColor(center);
     vec3 low=sum,high=sum;
     float weights=1.;
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
@@ -115,7 +141,8 @@ void main(){
         float weight=(x*y==0?.75:.5)*smoothstep(.85,1.,alignment)
                      *(1.-smoothstep(.008,.04,planeError));
         if(weight<.01) continue;
-        vec3 color=radiance(tap).rgb;
+        vec3 color=radiance(tap);
+        hits+=weight*hitColor(tap);
         sum+=weight*color;
         weights+=weight;
         low=min(low,color);
@@ -125,12 +152,13 @@ void main(){
     vec3 result=sum/weights;
     float samples=1.;
     if(screenInfo.y>.5){
-        vec4 old=reproject(p,n,size,extent,center.z>>24);
+        vec4 old=reproject(p,n,size,extent,center.z>>24,hits);
         // Only accumulate indirect radiance. A vanished signal collapses the
         // neighborhood range to zero, removing stale light immediately.
         vec3 clipped=clamp(old.rgb,low,high);
         samples+=min(old.a,7.);
         result=mix(clipped,result,1./samples);
     }
-    filtered[index]=uvec4(packHalf2x16(result.rg),packHalf2x16(vec2(result.b,samples)),center.zw);
+    uint metadata=(historyTag(hits)<<20)|(uint(round(samples))<<16);
+    filtered[index]=uvec4(packHalf2x16(result.rg),packHalf2x16(vec2(result.b,0.))|metadata,center.zw);
 }

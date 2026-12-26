@@ -243,12 +243,21 @@ sealed partial class Studio
                 var current = run ?? throw new Exception("联机启动中断。");
                 await Task.Delay(150);
                 Capture("network-running");
-                await Task.Delay(700);
-                monitor.Update(current);
-                if (monitor.Current is not { WireSent: > 0, WireReceived: > 0 } report ||
-                    !report.Rows.Any(r => r.Outbound && r.Message == "Snapshot" && r.ObjectId != Guid.Empty && r.Bytes > 0) ||
-                    !report.Rows.Any(r => !r.Outbound && r.Message == "Move" && r.ObjectId != Guid.Empty && r.Bytes > 0))
-                    throw new Exception("未采集到双向网络对象流量。");
+                // The profiler publishes independently of the first rendered client frame.
+                Networking.NetworkReport? report = null;
+                for (int attempt = 0; attempt < 100 && current.ServerRunning; attempt++)
+                {
+                    await Task.Delay(100);
+                    monitor.Update(current);
+                    if (monitor.Current is { WireSent: > 0, WireReceived: > 0 } frame &&
+                        frame.Rows.Any(r => r.Outbound && r.Message == "Snapshot" && r.ObjectId != Guid.Empty && r.Bytes > 0) &&
+                        frame.Rows.Any(r => !r.Outbound && r.Message == "Move" && r.ObjectId != Guid.Empty && r.Bytes > 0))
+                    {
+                        report = frame;
+                        break;
+                    }
+                }
+                if (report == null) throw new Exception($"未采集到双向网络对象流量。最后报告步数 {monitor.Current?.Tick}");
                 watcher.Stop();
                 File.WriteAllBytes(Path.Combine(verify, "network-profiler.json"),
                     System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(report, Networking.NetworkReportJson.Default.NetworkReport));
