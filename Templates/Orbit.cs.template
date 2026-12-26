@@ -1,0 +1,47 @@
+using Maxy.Runtime;
+using System.Numerics;
+
+// Attach to a root object. Its authored position is the start of the orbit.
+[EditorIcon("Orbit", "M1 10A9 5 0 1 0 19 10A9 5 0 1 0 1 10 M8 10A2 2 0 1 0 12 10A2 2 0 1 0 8 10")]
+[InspectorLabel("轨道运动")]
+public sealed class Orbit : Behaviour, IGizmoDrawer
+{
+    [InspectorLabel("半径", "m")]
+    public float Radius { get; set; } = 3;
+    [InspectorLabel("角速度", "°/s")]
+    public float Speed { get; set; } = 60;
+    [InspectorLabel("倾角", "°")]
+    public float Tilt { get; set; } = 12;
+
+    private Vector3 origin;
+    private float angle;
+
+    public override void Start() => origin = Transform.Position;
+
+    private Vector3 Offset(float phase)
+    {
+        var (s, c) = MathF.SinCos(phase);
+        var (y, z) = MathF.SinCos(Tilt * (MathF.PI / 180));
+        return new Vector3(c - 1, s * y, s * z) * MathF.Abs(Radius);
+    }
+
+    public override void Update(float deltaSeconds)
+    {
+        angle = (angle + Speed * (MathF.PI / 180) * deltaSeconds) % MathF.Tau;
+        Transform.Position = origin + Offset(angle);
+    }
+
+    public void DrawGizmos(Gizmos g)
+    {
+        if (!g.IsSelected) return;
+        var start = g.IsPlaying ? origin : g.LocalToWorld.Translation;
+        g.Color = 0x66D9FA;
+        var last = start;
+        for (int i = 1; i <= 64; i++)
+        {
+            var next = start + Offset(MathF.Tau * i / 64);
+            g.WorldLine(last, next);
+            last = next;
+        }
+    }
+}

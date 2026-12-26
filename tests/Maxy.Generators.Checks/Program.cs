@@ -7,6 +7,8 @@ using var reflected = new ReflectionModule();
 IBehaviourProvider provider = generated; // Compilation must fail if the generator didn't run.
 var actual = Playback.Catalog(generated);
 var expected = Playback.Catalog(reflected);
+if (Playback.Icon(generated, "Spin")?.Key != "Rotate" || Playback.Icon(generated, "Pulse")?.Path.Length is not > 0)
+    throw new Exception("Missing generated icons");
 if (actual.Count != expected.Count || actual.Count != 5 ||
     Playback.Title(generated, "Spin") != "自转" || Playback.Unit(generated, "Spin", "Speed") != "°/s" ||
     actual["Bob"]["Amplitude"] != .25f || actual["Pulse"]["Amplitude"] != .15f ||
@@ -15,7 +17,7 @@ if (actual.Count != expected.Count || actual.Count != 5 ||
 
 foreach (var (script, fields) in expected)
 {
-    if (Playback.Title(generated, script) != Playback.Title(reflected, script) ||
+    if (Playback.Icon(generated, script) != Playback.Icon(reflected, script) || Playback.Title(generated, script) != Playback.Title(reflected, script) ||
         !fields.OrderBy(p => p.Key).SequenceEqual(actual[script].OrderBy(p => p.Key)))
         throw new Exception($"Inspector mismatch for {script}");
     foreach (var key in fields.Keys)

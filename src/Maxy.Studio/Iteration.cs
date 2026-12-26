@@ -31,7 +31,7 @@ sealed partial class Studio
 
     void StartScripts()
     {
-        if (!HasCodeProject || Program.Args.Contains("--verify")) return;
+        if (!HasCodeProject || (Program.Args.Contains("--verify") && !Program.Args.Contains("--verify-scripted"))) return;
         try
         {
             compiler = new ScriptCompiler(project.Root, project.ModuleName);

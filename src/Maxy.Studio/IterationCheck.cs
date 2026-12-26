@@ -7,6 +7,51 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    // Exercise a project with an editable Code folder, without changing its scene.
+    async Task VerifyScripted(Action<string> shot)
+    {
+        async Task Wait(Func<bool> ready)
+        {
+            var elapsed = Stopwatch.StartNew();
+            while (!ready())
+            {
+                if (failed || elapsed.Elapsed.TotalSeconds > 25) throw new Exception(status.Text);
+                await Task.Delay(16);
+            }
+        }
+        await Wait(() => !compiling && !scriptsPending);
+        int target = Array.FindIndex(view.Scene.Items, node => node.Components.Count > 0);
+        if (target < 0 || compiler == null) throw new Exception("Expected a scripted scene");
+        dock.SetDual(false);
+        int sourceIndex = Array.FindIndex(view.Scene.Items, node => node.SnapshotSource != null);
+        if (sourceIndex >= 0)
+        {
+            Select([sourceIndex], false);
+            search.Text = "is:prefab";
+            await Task.Delay(250);
+            if (!visibleNodes.Contains(sourceIndex)) throw new Exception("Snapshot filter");
+            shot("scripted-snapshot");
+            search.Text = "";
+        }
+        Select([target], false);
+        view.ShowCustomGizmos = true;
+        await Task.Delay(350);
+        shot("scripted-edit");
+        dock.SetDual(true);
+        Toggle();
+        await Wait(() => view.Game != null && view.Time > 1);
+        Pause();
+        await Task.Delay(270);
+        shot("scripted-dual");
+        if (view.Game == null || second?.Game != view.Game) throw new Exception("Missing live preview");
+        MaximizePanel(new(3, true));
+        await Task.Delay(250);
+        shot("scripted-game");
+        dock.RestoreMaximized();
+        Toggle();
+        if (view.Scene != saved) throw new Exception("Play changed authored scene");
+    }
+
     // Called only for a newly created disposable project under Verification.
     internal async void VerifyIteration()
     {
@@ -46,6 +91,8 @@ sealed partial class Studio
                 await Until(() => Speed() == value && !compiling);
                 if (view.Scene != scene || view.Selected != 0 || undo.Count != 1) throw new Exception("Lost scene state");
                 File.AppendAllText(report, $"save to updated {elapsed.Elapsed.TotalMilliseconds:F1} ms   {status.Text}\n");
+                if (Playback.Icon(project.Module, "Sway")?.Key != "Motion" || Playback.Unit(project.Module, "Sway", "Speed") != "rad/s")
+                    throw new Exception("Script metadata lost after reload");
                 var frame = view.RenderedFrames;
                 elapsed.Restart();
                 Toggle();
@@ -53,6 +100,22 @@ sealed partial class Studio
                 File.AppendAllText(report, $"F5 to first rendered game frame {elapsed.Elapsed.TotalMilliseconds:F1} ms\n");
                 Toggle();
             }
+            await Task.Delay(200);
+            using (var frameImage = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            {
+                frameImage.Render(this);
+                frameImage.Save(Path.Combine(dir, "script-inspector.png"), new PngBitmapEncoderOptions());
+            }
+            var snapshot = Path.Combine(project.Root, "Probe.prefab");
+            PrefabSnapshot.Capture(view.Scene, view.Scene.Items[0].Id, project.Module).Save(snapshot);
+            InstantiatePrefab(snapshot);
+            var instance = view.Scene.Items.Last();
+            if (instance.SnapshotSource != "Probe.prefab" || !SourceExists(instance.SnapshotSource) ||
+                SourceExists("../Probe.prefab") || SourceExists("Absent.prefab"))
+                throw new Exception("Snapshot source");
+            Restore(undo, redo);
+            if (view.Scene != scene) throw new Exception("Snapshot undo");
+            File.AppendAllText(report, "PASS snapshot source, missing file, undo\n");
             assets.VerifyFolderCreation();
             File.AppendAllText(report, "PASS project folder creation and duplicate rejection\n");
             await VerifyConsolePanel(file, source, dir);

@@ -162,7 +162,7 @@ sealed partial class Studio
                 foreach (var toggle in sectionFolds) toggle(show);
             }
             var tint = icon == code ? "A6D598" : icon == axes ? "A0C7ED" : "C9CDD1";
-            var symbol = VectorIcon(icon, tint, 14);
+            var symbol = VectorIcon(behaviour == null ? icon : ComponentPath(behaviour), behaviour == null ? tint : "CDCDCD", 16);
             var header = Columns("16,22,*", arrow, symbol, title);
             if (behaviour != null)
             {
@@ -337,10 +337,15 @@ sealed partial class Studio
         }
 
         if (view.Selection.Count > 1) { InspectSelection(summary); return; }
-        var preview = Box(new Image { Source = AssetPreview(def.Kind), Width = 39, Height = 39 }, "323232", 0, 3);
-        preview.BorderBrush = Ink("2A2A2A");
-        preview.BorderThickness = new Thickness(1);
-        preview.ClipToBounds = true;
+        bool inactive = scene.InactiveIds().Contains(node.Id);
+        var preview = Btn("", () => { });
+        preview.Tag = "Object.Icon";
+        preview.Width = preview.Height = 40;
+        preview.Padding = new Thickness(2);
+        preview.Content = ObjectGlyph(def, node, inactive, 23);
+        preview.IsEnabled = !playing;
+        Describe(preview, ObjectStyle(def, node, inactive).Hint + "   ·   单击选择图标");
+        preview.Click += (_, _) => { if (Current()) IconMenu(node, Change).Open(preview); };
         var nameField = InspectorInput(() => node.Name, s =>
         {
             if (s.Length is 0 or > 72) { Log("对象名称长度应为 1 至 72 个字符", LogLevel.Warning); return; }
@@ -353,8 +358,25 @@ sealed partial class Studio
         var kind = Label(def.Title == node.Kind ? def.Title : $"{def.Title}   ·   {node.Kind}", Gray, 11);
         kind.TextTrimming = TextTrimming.CharacterEllipsis;
         kind.Margin = new Thickness(5, 0, 0, 0);
-        var identity = new StackPanel { Spacing = 3, Children = { nameField, kind } };
+        Control identityRow = nameField;
+        if (project.Module.SupportsActivation)
+        {
+            var active = new CheckBox { IsChecked = !node.Inactive, Tag = "Object.Active",
+                MinHeight = 0, MinWidth = 0, Padding = new Thickness(0) };
+            Describe(active, inactive && !node.Inactive ? "父对象已停用" : "启用对象及其子对象（保留子对象自身开关）");
+            active.Click += (_, _) => Change(node with { Inactive = active.IsChecked != true });
+            identityRow = Columns("23,*", active, nameField);
+        }
+        var identity = new StackPanel { Spacing = 3, Children = { identityRow, kind } };
         body.Add(Columns("41,9,*", preview, new Border(), identity));
+        if (node.SnapshotSource is { } snapshot)
+        {
+            bool exists = SourceExists(snapshot);
+            var line = Label((exists ? "快照来源   " : "来源缺失   ") + snapshot, exists ? "91C5FF" : "F18A82", 11);
+            line.TextTrimming = TextTrimming.CharacterEllipsis;
+            Describe(line, snapshot + "   ·   独立快照，不会随源文件自动更新");
+            body.Add(line);
+        }
         preview.ContextRequested += (_, e) =>
         {
             e.Handled = true;
@@ -480,7 +502,7 @@ sealed partial class Studio
                     foreach (var type in available)
                     {
                         var caption = Playback.Title(project.Module, type);
-                        var item = new MenuItem { Header = caption == type ? type : caption + "  (" + type + ")" };
+                        var item = new MenuItem { Icon = VectorIcon(ComponentPath(type)), Header = caption == type ? type : caption + "  (" + type + ")" };
                         item.Click += (_, _) => { if (Current()) Component(type, new Dictionary<string, float>(catalog[type])); };
                         menu.Items.Add(item);
                     }

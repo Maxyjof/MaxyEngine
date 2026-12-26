@@ -68,7 +68,9 @@ sealed partial class Studio
             for (int i = 1; i <= items.Length && occupied.Contains(root.Translation + offset); i++)
                 offset = Vector3.UnitX * step * i;
             var next = snapshot.Instantiate(view.Scene, project.Module, offset);
-            Tab(false); sceneFolded = false; search.Text = "";
+            if (LocalSnapshot(path) is { } source)
+                next.Items[items.Length] = next.Items[items.Length] with { SnapshotSource = source };
+            ShowView(false); sceneFolded = false; search.Text = "";
             Edit(next);
             Select([items.Length], false);
             view.FrameSelection();

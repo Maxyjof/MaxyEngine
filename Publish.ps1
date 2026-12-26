@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = 'artifacts/Maxy-0.3.7',
+    [string]$Destination = 'artifacts/Maxy-0.3.8',
     [switch]$ProjectsOnly
 )
 
@@ -52,6 +52,7 @@ try {
     Copy-Item -LiteralPath 'samples/Sandbox/GameModule.cs' -Destination "$template/Code"
     Copy-Item -LiteralPath 'Templates/Game.csproj.template' -Destination "$template/Code/Game.csproj"
     Copy-Item -Path "$scratch/Sandbox/Maxy.*.dll" -Destination "$template/Code/SDK"
+    Copy-Item -LiteralPath 'Templates/Orbit.cs.template' -Destination "$template/Code/Orbit.cs"
     Copy-Item -LiteralPath 'Templates/Sway.cs.template' -Destination "$template/Code/Sway.cs"
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"
     dotnet build "$template/Code/Game.csproj" -c Release -p:BaseIntermediateOutputPath="$scratch/template-obj/" -p:OutputPath="$scratch/template-bin/"

@@ -160,7 +160,7 @@ sealed partial class Studio
                 foreach (var (type, defaults) in catalog.OrderBy(p => p.Key))
                 {
                     if (node.Components.ContainsKey(type)) continue;
-                    component.Items.Add(NodeCommand(Playback.Title(project.Module, type), CodeIcon, () =>
+                    component.Items.Add(NodeCommand(Playback.Title(project.Module, type), ComponentPath(type), () =>
                     {
                         if (Current()) EditSelection(n => n with { Components = new(n.Components) { [type] = new(defaults) } });
                     }));

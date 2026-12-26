@@ -7,6 +7,7 @@ namespace Maxy.Runtime;
 
 public interface IGameModule : IDisposable
 {
+    bool SupportsActivation => false;
     Prefab[] Prefabs { get; }
     string[] Scripts { get; }
     ObjectField[] Fields(Document scene, Node node) => [];
@@ -47,6 +48,7 @@ public sealed record ObjectField(string Group, string Key, string Label, float D
 
 public record Prefab(string Kind, string Title, float Height, float Extent, bool Unique = false, bool Grounded = false, bool FixedSize = false, bool Scriptable = true, string Tint = "9FAFFD")
 {
+    public string? EditorIcon { get; init; }
     public bool RootOnly { get; init; } = Grounded;
     public float MinScale { get; init; } = Grounded ? .5f : .05f;
     public float MaxScale { get; init; } = Grounded ? 2f : 10f;
@@ -55,6 +57,12 @@ public record Node(string Name, string Kind, float X = 0, float Z = 0, float Y =
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid? Parent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Inactive { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EditorIcon { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SnapshotSource { get; init; }
     public Dictionary<string, Dictionary<string, float>> Components { get; init => field = value ?? new(); } = new();
     public Dictionary<string, float> Parameters { get; init => field = value ?? new(); } = new();
     public HashSet<string> DisabledComponents { get; init => field = value ?? new(); } = new();
@@ -66,6 +74,18 @@ public record Node(string Name, string Kind, float X = 0, float Z = 0, float Y =
 }
 public record Document(Node[] Items)
 {
+    // Includes descendants without changing their local switches.
+    public IReadOnlySet<Guid> InactiveIds()
+    {
+        if (!Array.Exists(Items, n => n.Inactive)) return System.Collections.Frozen.FrozenSet<Guid>.Empty;
+        var children = Items.ToLookup(n => n.Parent);
+        var pending = new Stack<Guid>(Items.Where(n => n.Inactive).Select(n => n.Id));
+        var result = new HashSet<Guid>();
+        while (pending.TryPop(out var id))
+            if (result.Add(id)) foreach (var child in children[id]) pending.Push(child.Id);
+        return result;
+    }
+
     public Matrix4x4 Matrix(Node node)
     {
         var m = node.Local;

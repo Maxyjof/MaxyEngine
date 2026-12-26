@@ -3,6 +3,7 @@ using Maxy.Runtime;
 
 namespace Sandbox;
 
+[EditorIcon("Motion")]
 [InspectorLabel("浮动")]
 public sealed class Bob : Behaviour
 {
@@ -20,6 +21,7 @@ public sealed class Bob : Behaviour
     }
 }
 
+[EditorIcon("Rotate")]
 [InspectorLabel("自转")]
 public sealed class Spin : Behaviour, IGizmoDrawer
 {
@@ -40,6 +42,7 @@ public sealed class Spin : Behaviour, IGizmoDrawer
         => Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Speed * deltaSeconds * MathF.PI / 180) * Transform.Rotation;
 }
 
+[EditorIcon("Pulse", "M1 10H5L8 3L12 17L15 10H19")]
 [InspectorLabel("脉冲")]
 public sealed class Pulse : Behaviour
 {

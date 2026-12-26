@@ -14,9 +14,11 @@ try
     if (gallery.Items.Any(n => n.Components.Count != 0)) throw new Exception("Unwanted sample behaviour");
     var index = Array.FindIndex(gallery.Items, n => n.Kind == "Torus");
     var ring = gallery.Items[index];
-    gallery.Items[index] = ring with { Components = new() { ["Spin"] = new() { ["Speed"] = 30 } } };
+    gallery.Items[index] = ring with { EditorIcon = "Star", SnapshotSource = "Prefabs/Ring.prefab", Components = new() { ["Spin"] = new() { ["Speed"] = 30 } } };
     gallery.Save(path);
     var restored = Document.Load(path, module);
+    if (Playback.Icon(module, "Spin")?.Key != "Rotate" || restored.Items[index] is not { EditorIcon: "Star", SnapshotSource: "Prefabs/Ring.prefab" })
+        throw new Exception("AOT icon metadata roundtrip");
     var settings = new BuildSettings { Backend = BuildBackend.NativeAot, WindowTitle = "原生检查" };
     settings.Save(dir.FullName);
     if (BuildSettings.Load(dir.FullName) != settings) throw new Exception("Settings roundtrip");
@@ -25,6 +27,24 @@ try
     for (int i = 0; i < 60; i++) run.Step(Vector2.Zero);
     var result = Playback.Build(module, restored, run, 1);
     if (initial.Length != result.Count || initial.SequenceEqual(result)) throw new Exception("Static script did not affect geometry");
+    var parent = new Node("Parent", "Cube") { Inactive = true };
+    var child = new Node("Child", "Torus") { Parent = parent.Id, Components = new() { ["Spin"] = new() } };
+    var hidden = new Document([parent, child]);
+    var visible = new Document([parent with { Inactive = false }, child]);
+    using var session = Playback.Start(module, hidden);
+    float Angle() => Playback.VisualState(hidden, session).Scene.Items[1].Yaw;
+    session.Step(Vector2.Zero);
+    if (Angle() != 0 || !hidden.InactiveIds().Contains(child.Id) ||
+        ((ISceneGeometry)module).WorldVertices(hidden, null, 0, 1).Length != 0)
+        throw new Exception("Inactive subtree rendered or advanced");
+    Playback.ApplyEdit(module, session, hidden, visible);
+    session.Step(Vector2.Zero);
+    var angle = Angle();
+    if (angle == 0) throw new Exception("Child failed to start");
+    Playback.ApplyEdit(module, session, visible, hidden);
+    session.Step(Vector2.Zero);
+    if (Angle() != angle) throw new Exception("Inactive child continued updating");
+    Console.WriteLine("PASS icon metadata, inactive parent, geometry and script resume");
     Console.WriteLine($"PASS dynamicCode={RuntimeFeature.IsDynamicCodeSupported} generated JSON, static component registration, 60 ticks, {result.Count} vertices");
 }
 finally

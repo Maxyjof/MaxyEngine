@@ -25,39 +25,4 @@ sealed partial class Studio
         ToolTip.SetTip(control, text);
         AutomationProperties.SetName(control, text);
     }
-
-    // Only the editor knows these small-size silhouettes. Other project kinds keep a neutral object icon.
-    static Control ObjectGlyph(Prefab prefab)
-    {
-        var path = prefab.Kind switch
-        {
-            "Sphere" => "M1 10 A9 9 0 1 0 19 10 A9 9 0 1 0 1 10 M4 10 Q5 5 10 4",
-            "Cylinder" => "M2 5 C2 0 18 0 18 5 C18 10 2 10 2 5 V15 C2 20 18 20 18 15 V5",
-            "Cone" => "M10 1 L2 16 C2 20 18 20 18 16 Z M2 16 Q10 12 18 16",
-            "Torus" => "M1 10 A9 9 0 1 0 19 10 A9 9 0 1 0 1 10 M6 10 A4 4 0 1 0 14 10 A4 4 0 1 0 6 10",
-            "Visitor" or "Player" => "M6 5 A4 4 0 1 0 14 5 A4 4 0 1 0 6 5 M2 19 Q2 12 10 12 Q18 12 18 19 Z",
-            "Plinth" => "M1 8 L10 4 19 8 10 12 Z M1 8 V12 L10 16 19 12 V8 M10 12 V16",
-            "Arch" => "M1 19 V10 A9 9 0 0 1 19 10 V19 H15 V10 A5 5 0 0 0 5 10 V19 Z",
-            "Print" => PictureIcon,
-            "Bench" => "M3 2 H17 V8 H3 Z M5 8 V11 M15 8 V11 M1 11 H19 V14 H1 Z M4 14 V18 M16 14 V18",
-            "Driver" => "M1 14 V7 H7 V2 H12 L14 8 V14 H1 M7 7 H14 M16 1 V15 H20 M3 17 H6 M10 17 H13",
-            "Amber" => "M1 6 H9 V14 H1 Z M11 6 H19 V14 H11 Z",
-            "Cyan" => StackIcon,
-            "Violet" => "M1 1 H9 V9 H1 Z M11 1 H19 V9 H11 Z M1 11 H9 V19 H1 Z M11 11 H19 V19 H11 Z",
-            "Gem" => GemIcon,
-            "Wall" => "M3 1 H17 V5 H3 Z M5 5 V15 M15 5 V15 M10 5 V15 M3 15 H17 V19 H3 Z",
-            "Pine" => "M10 0 L4 8 H7 L1 15 H19 L13 8 H16 Z M10 15 V20",
-            "Rock" => "M1 14 L5 5 13 2 19 10 17 16 H4 Z M5 5 L12 9 19 10 M12 9 L9 16",
-            "Goal" => "M2 19 V9 A8 8 0 0 1 18 9 V19 M5 12 H15 M10 7 L15 12 10 17",
-            _ => Cube
-        };
-        var color = prefab.Tint is { Length: 6 } tint && tint.All(Uri.IsHexDigit) && tint != "9FAFFD" ? tint : "D0D5DA";
-        var rgb = Ink(color).Color;
-        // Keep saturated dark project colors visible against the hierarchy background.
-        if (rgb.R * 0.213 + rgb.G * 0.715 + rgb.B * 0.072 < 147)
-            color = $"{(rgb.R * 2 + 255) / 3:X2}{(rgb.G * 2 + 255) / 3:X2}{(rgb.B * 2 + 255) / 3:X2}";
-        var icon = VectorIcon(path, color, 14);
-        Describe(icon, prefab.Title);
-        return icon;
-    }
 }

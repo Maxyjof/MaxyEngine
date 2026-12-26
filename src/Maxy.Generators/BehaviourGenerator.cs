@@ -62,7 +62,12 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
         // Read actual defaults once, including property initializers and constructor assignments.
         if (fields.Length != 0) code.AppendLine($"        var prototype = new {name}();");
         code.Append($"        registry.Add({Quote(type.Name)}, {Label(type).Title}, static () => new {name}()")
-            .Append(fields).AppendLine(");").AppendLine("    }");
+            .Append(fields).AppendLine(");");
+        var icon = Bases(type).SelectMany(t => t.GetAttributes()).FirstOrDefault(a =>
+            a.AttributeClass?.ToDisplayString() == "Maxy.Runtime.EditorIconAttribute");
+        if (icon?.ConstructorArguments is [{ Value: string key }, var path])
+            code.AppendLine($"        registry.SetIcon({Quote(type.Name)}, {Quote(key)}, {Quote(path.Value as string ?? "")});");
+        code.AppendLine("    }");
         return new(name, type.Name, code.ToString());
     }
 

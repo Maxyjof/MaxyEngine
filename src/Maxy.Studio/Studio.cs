@@ -276,7 +276,7 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.7";
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.8";
         SyncFileState();
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
         back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
@@ -599,11 +599,19 @@ sealed partial class Studio : Window
                 using var bmp = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
                 bmp.Render(this); bmp.Save(Path.Combine(dir, name + ".png"), new PngBitmapEncoderOptions());
             }
+            if (Program.Args.Contains("--verify-scripted"))
+            {
+                await VerifyScripted(Shot);
+                closing = true;
+                Close();
+                return;
+            }
             await Task.Delay(800); Shot("editor");
             if (Program.Args.Contains("--inspect"))
             {
                 view.VerifyNavigation();
                 await VerifyContextMenus(Shot);
+                await VerifyObjectIcons(Shot);
                 view.VerifyMeshSnap(name => { UpdateGameView(); Shot(name); });
                 view.VerifyOutline();
                 await VerifyToolbarSizing(Shot);

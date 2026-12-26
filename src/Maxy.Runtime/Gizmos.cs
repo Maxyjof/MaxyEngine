@@ -123,10 +123,12 @@ public static partial class Playback
             }
         }
         if (!custom) return;
+        var inactive = state.InactiveIds();
         int end = lines.Count + 8192;
         for (int i = 0; i < state.Items.Length; i++)
         {
             var node = state.Items[i];
+            if (inactive.Contains(node.Id)) continue;
             foreach (var (key, values) in node.Components)
             {
                 if (node.DisabledComponents.Contains(key)) continue;

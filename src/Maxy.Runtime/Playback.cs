@@ -8,6 +8,16 @@ namespace Maxy.Runtime;
 /// <summary>Project behaviours use local transforms. Public read/write float properties appear in the inspector.</summary>
 public abstract class Behaviour : Component { }
 
+/// <summary>Built-in icon key or a project key with an optional vector path in a 20×20 box.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class EditorIconAttribute(string key, string path = "") : Attribute
+{
+    public string Key { get; } = key;
+    public string Path { get; } = path;
+}
+
+public readonly record struct ComponentIcon(string Key, string Path);
+
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property)]
 public sealed class InspectorLabelAttribute(string title, string unit = "") : Attribute
 {
@@ -29,6 +39,16 @@ public sealed class BehaviourRegistry
     internal sealed record Field(string Title, string Unit, float Default, Action<Behaviour, float> Set);
     internal sealed record Entry(string Title, Func<Behaviour> Factory, Dictionary<string, Field> Fields, bool DrawsGizmos);
     internal readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, ComponentIcon> Icons = new(StringComparer.Ordinal);
+    public void SetIcon(string component, string key, string path = "")
+    {
+        if (sealedRegistry) throw new InvalidOperationException("组件注册已结束");
+        if (!Entries.ContainsKey(component)) throw new ArgumentException("请先注册组件", nameof(component));
+        if (string.IsNullOrWhiteSpace(key) || key.Length > 64 || path == null || path.Length > 2048)
+            throw new ArgumentException("无效的组件图标");
+        Icons[component] = new(key, path);
+    }
+
     private bool sealedRegistry;
     internal BehaviourRegistry() { }
 
@@ -82,6 +102,8 @@ public sealed class BehaviourRegistry
                     (component, value) => p.SetValue(component, value)));
             }
             Store(type.Name, new(type.GetCustomAttribute<InspectorLabelAttribute>()?.Title ?? type.Name, CreateInstance, fields, prototype is IGizmoDrawer));
+            if (type.GetCustomAttribute<EditorIconAttribute>() is { } icon)
+                SetIcon(type.Name, icon.Key, icon.Path);
         }
     }
 }
@@ -100,6 +122,9 @@ public static partial class Playback
     private static BehaviourRegistry Registry(IGameModule module)
         => Cache.GetValue(module, static m => new(() => BehaviourRegistry.Create(m))).Value;
 
+    public static ComponentIcon? Icon(IGameModule module, string component)
+        => Registry(module).Icons.TryGetValue(component, out var icon) ? icon : null;
+
     public static string Title(IGameModule module, string component, string? field = null)
     {
         if (!Registry(module).Entries.TryGetValue(component, out var entry)) return field ?? component;
@@ -117,6 +142,7 @@ public static partial class Playback
     {
         foreach (var node in scene.Items)
         {
+            if (node.Inactive && !module.SupportsActivation) throw new InvalidDataException("此模块不支持停用对象");
             if (node.DisabledComponents == null || !node.DisabledComponents.IsSubsetOf(node.Components.Keys))
                 throw new InvalidDataException($"{node.Name} 有未挂载的禁用组件");
             if (node.Components.Count == 0) continue;
@@ -160,6 +186,7 @@ public static partial class Playback
         {
             var entries = Registry(module).Entries;
             var targets = new List<(int Index, Transform Transform)>();
+            var inactive = copy.InactiveIds();
             var instances = new Dictionary<(Guid Id, string Name), Behaviour>();
             foreach (var node in copy.Items)
             {
@@ -178,7 +205,7 @@ public static partial class Playback
                 {
                     var entry = entries[name];
                     var behaviour = entry.Factory();
-                    behaviour.Enabled = !node.DisabledComponents.Contains(name);
+                    behaviour.Enabled = !inactive.Contains(node.Id) && !node.DisabledComponents.Contains(name);
                     foreach (var (key, field) in entry.Fields)
                         field.Set(behaviour, settings.GetValueOrDefault(key, field.Default));
                     entity.AddComponent(behaviour);
@@ -240,6 +267,8 @@ public static partial class Playback
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var fields = Registry(module).Entries;
+            var inactive = next.InactiveIds();
+            var priorInactive = previous.InactiveIds();
             var rollback = new Stack<Action>();
             try
             {
@@ -260,10 +289,11 @@ public static partial class Playback
                             rollback.Push(() => field.Set(instance, oldValue));
                             field.Set(instance, value);
                         }
-                        if (before.DisabledComponents.Contains(name) == node.DisabledComponents.Contains(name)) continue;
+                        var effective = !inactive.Contains(node.Id) && !node.DisabledComponents.Contains(name);
+                        if (effective == (!priorInactive.Contains(node.Id) && !before.DisabledComponents.Contains(name))) continue;
                         var enabled = instance.Enabled;
                         rollback.Push(() => instance.Enabled = enabled);
-                        instance.Enabled = !node.DisabledComponents.Contains(name);
+                        instance.Enabled = effective;
                     }
 
                     // A field edit must not rewind transforms that a running script has animated.

@@ -8,6 +8,7 @@ namespace Sandbox;
 /// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
 public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 {
+    public bool SupportsActivation => true;
     public Prefab[] Prefabs { get; } =
     [
         new("Cube","方块",.5f,2,Tint:"4DB6AF"),
@@ -55,8 +56,10 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         frame.Clear();
         if (!preview) frame.AddRange(floor);
         // The walked offset is in world space. Propagate it to descendants without editing the authored scene.
+        var inactive = scene.InactiveIds();
         foreach (var node in scene.Items)
         {
+            if (inactive.Contains(node.Id)) continue;
             var m = GizmoMatrix(scene, game, node);
             foreach (var v in models[node.Kind])
                 frame.Add(new Vertex(Vector3.Transform(v.Position, m), v.Color));
@@ -67,6 +70,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
     {
         var node = scene.Items[index];
+        if (scene.InactiveIds().Contains(node.Id)) return [];
         var matrix = GizmoMatrix(scene, game, node);
         return models[node.Kind].Select(v => new Vertex(Vector3.Transform(v.Position, matrix), v.Color)).ToArray();
     }
@@ -86,11 +90,13 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         public Vector2 Offset { get; private set; }
         public readonly HashSet<Guid> Moving = [];
         float speed;
+        bool active;
         readonly string? name;
         public Tour(Document doc)
         {
             var subject = Controlled(doc);
             if (subject == null) return;
+            active = !doc.InactiveIds().Contains(subject.Id);
             speed = VisitorSpeed.Read(subject);
             name = subject.Name;
             var children = doc.Items.ToLookup(n => n.Parent);
@@ -106,15 +112,17 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         {
             if (Controlled(next) is not { } visitor) return;
             speed = VisitorSpeed.Read(visitor);
+            active = !next.InactiveIds().Contains(visitor.Id);
             var prior = Controlled(previous)!;
             Offset = new(prior.X == visitor.X ? Offset.X : 0, prior.Z == visitor.Z ? Offset.Y : 0);
         }
 
         public string Hud => name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
-        public string Hint => name == null ? "添加访客后可使用 WASD 移动" : "WASD / 方向键    自由移动";
+        public string Hint => name != null && !active ? "访客已停用" : name == null ? "添加访客后可使用 WASD 移动" : "WASD / 方向键    自由移动";
         public string? Result => null;
         public void Step(Vector2 input)
         {
+            if (!active) return;
             if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
             Offset += input * (speed / 60f);
         }

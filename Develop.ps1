@@ -34,6 +34,7 @@ try {
     Copy-Item 'samples/Sandbox/Empty.scene' "$template/Main.scene"
     Copy-Item 'samples/Sandbox/GameModule.cs' "$template/Code"
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"
+    Copy-Item 'Templates/Orbit.cs.template' "$template/Code/Orbit.cs"
     Copy-Item 'Templates/Sway.cs.template' "$template/Code/Sway.cs"
     Copy-Item "$hostRoot/Maxy.*.dll" "$template/Code/SDK"
     Copy-Item 'src/Maxy.Generators/bin/Release/*/Maxy.Generators.dll' "$template/Code/SDK"

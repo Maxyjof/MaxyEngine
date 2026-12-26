@@ -2,9 +2,13 @@ using Maxy.Runtime;
 using System.Numerics;
 
 // Select an object, add Sway in the inspector and press F5.
+[EditorIcon("Motion")]
+[InspectorLabel("摆动")]
 public sealed class Sway : Behaviour, IGizmoDrawer
 {
+    [InspectorLabel("摆幅", "m")]
     public float Distance { get; set; } = 1;
+    [InspectorLabel("角频率", "rad/s")]
     public float Speed { get; set; } = 2;
     private float origin, time;
 

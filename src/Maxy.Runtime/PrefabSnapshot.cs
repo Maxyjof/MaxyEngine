@@ -29,6 +29,7 @@ public sealed class PrefabSnapshot
 
     static Node Copy(Node n) => n with
     {
+        SnapshotSource = null,
         Parameters = new(n.Parameters),
         DisabledComponents = new(n.DisabledComponents),
         Components = n.Components.ToDictionary(pair => pair.Key, pair => new Dictionary<string, float>(pair.Value))

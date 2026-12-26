@@ -82,7 +82,7 @@ sealed partial class Studio
             if (e.Key == Key.Escape) { search.Text = ""; view.Focus(); e.Handled = true; }
             if (e.Key == Key.Enter && visibleNodes.Count > 0) { Select([visibleNodes[0]], false); view.Focus(); e.Handled = true; }
         };
-        ToolTip.SetTip(search, "按名称、类型或组件搜索。输入 t:Sway 仅查找类型或组件。");
+        ToolTip.SetTip(search, "按名称、类型或组件搜索。输入 t:Sway 仅查找类型或组件。\nis:inactive 停用　is:prefab 快照　is:missing 来源缺失　is:script 脚本");
         var create = Btn("", () => { });
         var icons = Row(5);
         icons.Children.Add(VectorIcon("M1 8 H15 M8 1 V15", White, 13));
@@ -133,6 +133,7 @@ sealed partial class Studio
         tree.Children.Clear();
         visibleNodes.Clear();
         var nodes = view.Scene.Items;
+        var inactive = view.Scene.InactiveIds();
         var prefabs = project.Module.Prefabs.ToDictionary(p => p.Kind);
         var grouped = nodes.Select((n, i) => (n, i)).ToLookup(a => a.n.Parent);
         var query = search.Text?.Trim() ?? "";
@@ -143,10 +144,20 @@ sealed partial class Studio
         {
             var byId = nodes.ToDictionary(n => n.Id);
             bool typeOnly = query.StartsWith("t:", StringComparison.OrdinalIgnoreCase);
-            var term = typeOnly ? query[2..].Trim() : query;
+            var parts = query.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            var state = parts[0].ToLowerInvariant();
+            bool byState = state is "is:inactive" or "is:prefab" or "is:missing" or "is:script";
+            var term = typeOnly ? query[2..].Trim() : byState ? parts.ElementAtOrDefault(1)?.Trim() ?? "" : query;
             bool Hit(string s) => s.Contains(term, StringComparison.OrdinalIgnoreCase);
             foreach (var node in nodes)
             {
+                if (byState && !(state switch
+                {
+                    "is:inactive" => inactive.Contains(node.Id),
+                    "is:prefab" => node.SnapshotSource != null,
+                    "is:missing" => node.SnapshotSource is { } source && !SourceExists(source),
+                    _ => node.Components.Count > 0 || node.Script.Length > 0
+                })) continue;
                 if ((typeOnly || !Hit(node.Name)) && !Hit(node.Kind) && !Hit(prefabs[node.Kind].Title) &&
                     !Hit(node.Script) && !node.Components.Keys.Any(k => Hit(k) || Hit(Playback.Title(project.Module, k)))) continue;
                 matches.Add(node.Id);
@@ -198,15 +209,15 @@ sealed partial class Studio
                     prefix.Children.Add(toggle);
                 }
                 else prefix.Children.Add(new Border { Width = 14 });
-                var name = Label(node.Name, selected ? "FFFFFF" : filter && !matches.Contains(node.Id) ? "9A9A9A" : "D5D5D5", 12);
+                var name = Label(node.Name, selected ? "FFFFFF" : inactive.Contains(node.Id) || filter && !matches.Contains(node.Id) ? "9A9A9A" : "D5D5D5", 12);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var entry = Columns("23,*,Auto", ObjectGlyph(p), name);
+                var entry = Columns("23,*,Auto", ObjectGlyph(p, node, inactive.Contains(node.Id)), name);
                 if (node.Components.Count != 0 || !string.IsNullOrEmpty(node.Script))
                 {
                     var scripts = node.Components.Keys.Select(k => k + (node.DisabledComponents.Contains(k) ? "（已禁用）" : ""))
                         .Append(node.Script).Where(k => !string.IsNullOrEmpty(k));
                     var glyph = VectorIcon(CodeIcon,
-                        node.DisabledComponents.Count == node.Components.Count && string.IsNullOrEmpty(node.Script) ? "979797" : "A5D6A9", 13);
+                        inactive.Contains(node.Id) || node.DisabledComponents.Count == node.Components.Count && string.IsNullOrEmpty(node.Script) ? "808080" : "AAAAAA", 13);
                     ToolTip.SetTip(glyph, string.Join("  ·  ", scripts));
                     Put(entry, glyph, 2);
                 }

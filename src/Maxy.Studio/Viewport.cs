@@ -659,7 +659,8 @@ sealed partial class Viewport : Control, IDisposable
         if (ShowCenters) foreach (var index in Selection)
         {
             if (!Valid(index)) continue;
-            c.DrawEllipse(SelectionFill, SelectionPen, Screen(SceneCenter(index)), 5, 5);
+            var center = SceneCenter(index);
+            if (float.IsFinite(center.X)) c.DrawEllipse(SelectionFill, SelectionPen, Screen(center), 5, 5);
         }
         if (Gizmos && Tool != "平移" && Valid(Selected) && new Rect(Bounds.Size).Contains(Screen(SceneCenter(Selected))))
             Handles(Scene.Items[Selected], default, c);
