@@ -46,31 +46,37 @@ sealed partial class Studio
         return null;
     }
 
-    void OpenRider() => LaunchRider(null, 1);
-    void OpenSource(string path, int line = 1) => LaunchRider(path, line);
+    void OpenRider() => LaunchRider(null, 1, 0);
+    void OpenSource(string path, int line = 1) => LaunchRider(path, line, 0);
+    void OpenDiagnostic(string file, int line, int column) => LaunchRider(file, line, column);
 
-    void LaunchRider(string? source, int line)
+    void LaunchRider(string? source, int line, int column)
     {
-        if (!HasCodeProject) { Log("该项目未附 Code/Game.csproj，请新建一个空白项目来编写脚本。"); return; }
+        if (!HasCodeProject) { Log("该项目未附 Code/Game.csproj，请新建一个空白项目来编写脚本。", LogLevel.Warning); return; }
         try
         {
             var exe = preferences.RiderPath.Length == 0 ? FindRider() : preferences.RiderPath;
-            if (exe == null) { Log("未找到 Rider。请设置 MAXY_RIDER 为 rider64.exe 的完整路径，或手动打开 " + RiderProject); return; }
+            if (exe == null) { Log("未找到 Rider。请设置 MAXY_RIDER 为 rider64.exe 的完整路径，或手动打开 " + RiderProject, LogLevel.Warning); return; }
             var code = Path.GetDirectoryName(RiderProject)!;
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = code, ArgumentList = { RiderProject } };
             if (source != null)
             {
                 var file = Path.GetFullPath(source, code);
                 if (!File.Exists(file) && !Path.IsPathRooted(source)) file = Path.GetFullPath(source, project.Root);
-                if (!File.Exists(file)) { Log("找不到源码文件 " + file); return; }
+                if (!File.Exists(file)) { Log("找不到源码文件 " + file, LogLevel.Warning); return; }
                 start.ArgumentList.Add("--line");
                 start.ArgumentList.Add(Math.Max(1, line).ToString(CultureInfo.InvariantCulture));
+                if (column > 0)
+                {
+                    start.ArgumentList.Add("--column");
+                    start.ArgumentList.Add(column.ToString(CultureInfo.InvariantCulture));
+                }
                 start.ArgumentList.Add(file);
             }
             using var process = Process.Start(start);
             Log("已请求 Rider 打开 " + (source ?? RiderProject));
         }
-        catch (Exception ex) { Log("打开 Rider 失败   " + ex.Message); }
+        catch (Exception ex) { Log("打开 Rider 失败   " + ex.Message, LogLevel.Error, ex.ToString()); }
     }
 
     internal static string WriteBehaviour(string directory, string name)
@@ -113,7 +119,7 @@ sealed partial class Studio
 
     async void CreateBehaviour()
     {
-        if (!HasCodeProject) { Log("该项目未附源码。请新建一个空白项目来编写脚本。"); return; }
+        if (!HasCodeProject) { Log("该项目未附源码。请新建一个空白项目来编写脚本。", LogLevel.Warning); return; }
         var dialog = new Window
         {
             Title = "新建 C# 脚本", FontFamily = FontFamily, Icon = Icon,

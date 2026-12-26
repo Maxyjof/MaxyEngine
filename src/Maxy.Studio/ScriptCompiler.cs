@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Maxy.Generators;
 using Microsoft.CodeAnalysis;
@@ -9,14 +10,19 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Maxy.Studio;
 
-internal sealed record ScriptBuild(bool Success, bool Changed, string Message);
+internal sealed record ScriptIssue(bool Error, string Message, string Detail, string? File, int Line, int Column);
+internal sealed record ScriptBuild(bool Success, bool Changed, string Message)
+{
+    public ScriptIssue[] Issues { get; init; } = [];
+}
 
 /// <summary>One compiler per trusted project. Only the exact stock template takes the in-process path.</summary>
 internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
 {
     static readonly Lazy<XElement> Template = new(() =>
     {
-        using var stream = typeof(ScriptCompiler).Assembly.GetManifestResourceStream("Maxy.GameTemplate")!;
+        using var stream = typeof(ScriptCompiler).Assembly.GetManifestResourceStream("Maxy.GameTemplate")
+            ?? throw new InvalidDataException("编辑器缺少内置 C# 项目模板，请重新构建 Maxy.Studio。");
         return XElement.Load(stream);
     });
 
@@ -164,13 +170,60 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
         using var dll = new MemoryStream();
         var result = generated.Emit(dll, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded),
             cancellationToken: token);
-        var issues = diagnostics.Concat(result.Diagnostics).Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
-            .OrderByDescending(d => d.Severity).Take(20).ToArray();
-        var message = string.Join(Environment.NewLine, issues.Select(d => d.ToString()));
+        var issues = diagnostics.Concat(result.Diagnostics)
+            .Where(d => !d.IsSuppressed && d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+            .OrderBy(d => d.Severity)
+            .Select(d =>
+            {
+                var location = d.Location.GetLineSpan();
+                var detail = d.Location.SourceTree is { } tree && location.IsValid
+                    ? tree.GetText(token).Lines[location.StartLinePosition.Line].ToString().Trim()
+                    : d.ToString();
+                return Issue(d.Severity == DiagnosticSeverity.Error, $"{d.Id}: {d.GetMessage()}", detail,
+                    location.Path, location.StartLinePosition.Line + 1, location.StartLinePosition.Character + 1);
+            }).ToArray();
         if (!result.Success || diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
-            return cached = new(false, false, message);
-        var built = Install(dll.ToArray(), message.Length == 0 ? "脚本编译完成" : message, token);
-        return cached = built;
+            return cached = new(false, false, "脚本编译失败") { Issues = issues };
+        return cached = Install(dll.ToArray(), "脚本编译完成", token) with { Issues = issues };
+    }
+
+    ScriptIssue Issue(bool error, string message, string detail, string? path, int line, int column)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var file = Path.GetFullPath(path, code);
+            if (File.Exists(file))
+            {
+                string at = line <= 0 ? "" : column <= 0 ? $"({line})" : $"({line},{column})";
+                return new(error, $"{Path.GetFileName(file)}{at}  {message}", detail, file, line, column);
+            }
+        }
+        return new(error, message, detail, null, 0, 0);
+    }
+
+    // The fallback compiler also emits project-level NuGet and SDK diagnostics without a source span.
+    static readonly Regex Severity = new(@"(?:^|:)\s*(?<kind>warning|error|警告|错误)\s*(?<id>[\w.-]*)\s*[:：]\s*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    static readonly Regex Position = new(@"\((\d+)(?:,(\d+))?(?:,\d+,\d+)?\)$", RegexOptions.NonBacktracking);
+    internal IEnumerable<ScriptIssue> BuildIssues(string output)
+    {
+        foreach (var raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string text = raw.Trim();
+            var level = Severity.Match(text);
+            if (!level.Success) continue;
+            var source = text[..level.Index].Trim();
+            var position = Position.Match(source);
+            int.TryParse(position.Groups[1].Value, out var line);
+            int.TryParse(position.Groups[2].Value, out var column);
+            if (position.Success) source = source[..position.Index];
+            var error = level.Groups["kind"].Value.ToLowerInvariant() is "error" or "错误";
+            var id = level.Groups["id"].Value;
+            string message = text[(level.Index + level.Length)..];
+            int suffix = message.LastIndexOf(" [", StringComparison.Ordinal);
+            if (suffix > 0 && message.EndsWith(".csproj]", StringComparison.OrdinalIgnoreCase)) message = message[..suffix];
+            yield return Issue(error, id.Length == 0 ? message : $"{id}: {message}", text, source, line, column);
+        }
     }
 
     byte[]? previous;
@@ -217,7 +270,7 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
             {
                 WorkingDirectory = code, CreateNoWindow = true, UseShellExecute = false,
                 RedirectStandardOutput = true, RedirectStandardError = true,
-                ArgumentList = { "build", Project, "-c", "Release", "--nologo", "-v:q",
+                ArgumentList = { "build", Project, "-c", "Release", "--nologo", "-v:q", "--tl:off", "-clp:NoSummary;ForceNoAlign",
                     "-p:MaxyStagedBuild=true", "-o", staging.FullName }
             };
             using var process = Process.Start(start)!;
@@ -231,10 +284,11 @@ internal sealed class ScriptCompiler(string root, string moduleName = "Sandbox")
                 throw;
             }
             var log = (await output + Environment.NewLine + await errors).Trim();
-            if (process.ExitCode != 0) return new(false, false, log);
+            var issues = BuildIssues(log).Distinct().OrderBy(i => i.Error).ToArray();
+            if (process.ExitCode != 0) return new(false, false, log) { Issues = issues };
             var file = Path.Combine(staging.FullName, moduleName + ".dll");
             if (!File.Exists(file)) return new(false, false, $"请检查程序集名称，未生成 {moduleName}.dll");
-            return Install(File.ReadAllBytes(file), "dotnet build 编译完成", token);
+            return Install(File.ReadAllBytes(file), "dotnet build 编译完成", token) with { Issues = issues };
         }
         finally
         {

@@ -23,7 +23,11 @@ public sealed class Sway : Behaviour, IGizmoDrawer
         }
     }
 
-    public override void Start() => origin = Transform.Position.X;
+    public override void Start()
+    {
+        origin = Transform.Position.X;
+        Log("摆动组件已启动");
+    }
 
     public override void Update(float deltaSeconds)
     {

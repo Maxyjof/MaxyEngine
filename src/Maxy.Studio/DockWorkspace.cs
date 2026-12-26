@@ -33,7 +33,7 @@ sealed class DockWorkspace : UserControl
             new() { Side = Edge.Right },
             new() { Side = Edge.Bottom, Width = 810, Height = 320 }
         ];
-        public double[] Sizes { get; set; } = [240, 318, 221, 180];
+        public double[] Sizes { get; set; } = [246, 324, 230, 180];
     }
 
     static readonly string[] Names = ["层级", "检查器", "项目与控制台"];
@@ -79,7 +79,7 @@ sealed class DockWorkspace : UserControl
     {
         foreach (var i in Enumerable.Range(0, windows.Length)) ReleaseWindow(i);
         state = new Layout { Dual = enabled };
-        if (enabled) state.Sizes = [260, 300, 220, 180];
+        if (enabled) state.Sizes = [262, 324, 230, 180];
         Apply(); DualChanged?.Invoke(enabled); SaveLayout();
     }
 
@@ -131,6 +131,7 @@ sealed class DockWorkspace : UserControl
         Content = new Grid { Children = { grid, target } };
         Apply();
         SizeChanged += (_, _) => Limits();
+        centerFrame.SizeChanged += (_, _) => LimitProjectWidth();
         AttachedToVisualTree += (_, _) =>
         {
             attached = true;
@@ -160,19 +161,18 @@ sealed class DockWorkspace : UserControl
     Control Pane(int id, Control child)
     {
         bool shelf = id == 2;
-        var title = new StackPanel { Orientation = shelf ? Orientation.Vertical : Orientation.Horizontal, Spacing = 5 };
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var dots = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse("M1 1h2M6 1h2M1 6h2M6 6h2M1 11h2M6 11h2"),
-            StrokeThickness = 2,
+            StrokeThickness = 1.6,
             Stroke = Muted,
             Width = 10,
             Height = 13,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (shelf) title.Children.Add(dots);
-        else title.Children.Add(Studio.VectorIcon(id == 0
+        if (!shelf) title.Children.Add(Studio.VectorIcon(id == 0
             ? "M2 1H8V6H2Z M5 6V16H10 M5 10H10 M10 8H16V12H10Z M10 14H16V18H10Z"
             : "M1 4H5 M9 4H17 M5 2H9V6H5Z M1 10H11 M15 10H17 M11 8H15V12H11Z M1 16H5 M9 16H17 M5 14H9V18H5Z",
             "C8C8C8", 13));
@@ -187,26 +187,30 @@ sealed class DockWorkspace : UserControl
         var grip = new Border
         {
             Background = Surface,
-            HorizontalAlignment = shelf ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Left,
             Cursor = new Cursor(StandardCursorType.SizeAll),
-            BorderBrush = Brush.Parse("#65686B"),
+            BorderBrush = Brush.Parse("#6D7279"),
             BorderThickness = shelf ? default : new(0, 2, 0, 0),
-            Padding = shelf ? new(0, 9) : new(9, 0, 10, 2),
+            Padding = new(9, 0, 11, 2),
             Child = title
         };
-        title.VerticalAlignment = shelf ? VerticalAlignment.Top : VerticalAlignment.Center;
+        title.VerticalAlignment = VerticalAlignment.Center;
         if (!shelf)
         {
             var tabLine = grip.BorderBrush;
             child.GotFocus += (_, _) => grip.BorderBrush = Accent;
             child.LostFocus += (_, _) => grip.BorderBrush = tabLine;
         }
-        ToolTip.SetTip(grip, "拖到边缘停靠或交换面板，拖到中间浮动。右键选择位置。");
-        BindDrag(grip, id);
+        const string dragTip = "拖到边缘停靠或交换面板，拖到中间浮动。右键选择位置。";
+        if (!shelf)
+        {
+            ToolTip.SetTip(grip, dragTip);
+            BindDrag(grip, id);
+        }
 
         var toggle = floatButtons[id] = new Button
         {
-            Width = shelf ? 17 : 22,
+            Width = 22,
             Height = 21,
             Padding = default,
             Background = Brushes.Transparent,
@@ -217,7 +221,7 @@ sealed class DockWorkspace : UserControl
             Focusable = false,
             Foreground = Muted,
             FontSize = 15,
-            Margin = shelf ? new(0, 3) : new(3, 0)
+            Margin = new(0, 0, 2, 0)
         };
         toggle.Click += (_, _) => Move(id, state.Panes[id].Floating ? state.Panes[id].Side : null);
         var menu = new ContextMenu();
@@ -233,22 +237,26 @@ sealed class DockWorkspace : UserControl
         var reset = new MenuItem { Header = "重置全部布局" };
         reset.Click += (_, _) => ResetLayout();
         menu.Items.Add(reset);
-        grip.ContextMenu = menu;
-
-        var chrome = new DockPanel { Background = Brush.Parse("#292A2C") };
-        DockPanel.SetDock(toggle, shelf ? Dock.Top : Dock.Right);
-        chrome.Children.Add(toggle);
-        if (!shelf)
+        var drag = new Border
         {
-            dots.Cursor = grip.Cursor;
-            BindDrag(dots, id);
-            dots.Margin = new Thickness(5, 0);
-            DockPanel.SetDock(dots, Dock.Right);
-            chrome.Children.Add(dots);
+            Child = dots, Background = Brushes.Transparent, Cursor = grip.Cursor, Width = 22
+        };
+        ToolTip.SetTip(drag, dragTip);
+        BindDrag(drag, id);
+        var chrome = new DockPanel { Background = Brush.Parse("#2B2B2B"), Height = 25, ContextMenu = menu };
+        DockPanel.SetDock(toggle, Dock.Right);
+        chrome.Children.Add(toggle);
+        DockPanel.SetDock(drag, Dock.Right);
+        chrome.Children.Add(drag);
+        if (shelf)
+        {
+            // The project browser supplies its own tabs. Align its docking controls with the other pane headers.
+            chrome.HorizontalAlignment = HorizontalAlignment.Right;
+            chrome.VerticalAlignment = VerticalAlignment.Top;
+            return new Grid { Background = Surface, ClipToBounds = true, Children = { child, chrome } };
         }
         chrome.Children.Add(grip);
-        if (shelf) chrome.Width = 17; else chrome.Height = 24;
-        DockPanel.SetDock(chrome, shelf ? Dock.Left : Dock.Top);
+        DockPanel.SetDock(chrome, Dock.Top);
         return new DockPanel { Background = Surface, ClipToBounds = true, Children = { chrome, child } };
     }
 
@@ -345,6 +353,7 @@ sealed class DockWorkspace : UserControl
 
     void Apply()
     {
+        grid.ColumnDefinitions[2].MinWidth = state.Dual ? 488 : 365;
         centerFrame.Children.Remove(tools[2]);
         projectSplit.IsVisible = state.Dual;
         centerFrame.ColumnDefinitions[0].MinWidth = state.Dual ? 300 : 0;
@@ -389,14 +398,22 @@ sealed class DockWorkspace : UserControl
         Limits();
     }
 
+    void LimitProjectWidth()
+    {
+        if (!state.Dual || centerFrame.Bounds.Width <= 0) return;
+        // Reserve a usable viewport when the browser is wide and the window is resized.
+        var max = Math.Clamp(centerFrame.Bounds.Width - 303, 185, 550);
+        centerFrame.ColumnDefinitions[2].MaxWidth = max;
+    }
+
     void Limits()
     {
         foreach (var e in new[] { Edge.Left, Edge.Right })
         {
             var column = grid.ColumnDefinitions[e == Edge.Left ? 0 : 4];
             int tool = Array.FindIndex(state.Panes, p => p.Side == e && !p.Floating);
-            column.MinWidth = tool switch { -1 => 0, 0 => 185, _ => 245 };
-            column.MaxWidth = Math.Max(275, (Bounds.Width - 385) * .5);
+            column.MinWidth = tool switch { -1 => 0, 0 => 210, 1 => 282, _ => 245 };
+            column.MaxWidth = Math.Max(282, (Bounds.Width - grid.ColumnDefinitions[2].MinWidth - 6) * .5);
         }
         int count = state.Panes.Count(p => !p.Floating && p.Side is Edge.Top or Edge.Bottom);
         foreach (var e in new[] { Edge.Top, Edge.Bottom })
@@ -425,7 +442,7 @@ sealed class DockWorkspace : UserControl
             Content = tools[id],
             Width = Math.Clamp(p.Width, 285, 1800),
             Height = Math.Clamp(p.Height, 175, 1200),
-            MinWidth = 265,
+            MinWidth = id == 1 ? 282 : 265,
             MinHeight = 175,
             ShowInTaskbar = false,
             FontFamily = owner.FontFamily,

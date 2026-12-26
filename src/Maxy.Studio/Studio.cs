@@ -128,9 +128,14 @@ sealed partial class Studio : Window
         var logo = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M0 24 L6 1 L14 13 L23 1 L29 24 H22 L20 14 L14 23 L8 14 L6 24 Z"), Fill = Ink("91A4FF"), Width = 21, Height = 18, Stretch = Stretch.Uniform };
         var brand = Row(6);
         brand.Children.Add(logo); brand.Children.Add(Label("Maxy", White, 14, true)); brand.Children.Add(Divider());
-        var projects = Btn(project.Name + "   ▾", () => { });
+        var projects = Btn("", () => { });
+        var projectName = Label(project.Name, White, 12, true);
+        projectName.MaxWidth = 136;
+        projectName.TextTrimming = TextTrimming.CharacterEllipsis;
+        projects.Content = Columns("Auto,13", projectName, VectorIcon(ChevronIcon, Gray, 7));
+        projects.Background = Ink("414244");
         projects.MaxWidth = 170; projects.Height = 22; projects.Padding = new(7, 1);
-        ToolTip.SetTip(projects, "新建、打开或切换项目");
+        Describe(projects, $"{project.Name}    ·    新建、打开或切换项目");
         projects.Click += (_, _) =>
         {
             var menu = new ContextMenu();
@@ -147,35 +152,58 @@ sealed partial class Studio : Window
             menu.Open(projects);
         };
         brand.Children.Add(projects);
-        brand.Children.Add(fileState);
+        var stateBadge = Row(5);
+        stateBadge.Margin = new Thickness(5, 0, 0, 0);
+        stateBadge.Children.Add(stateLight);
+        stateBadge.Children.Add(fileState);
+        brand.Children.Add(stateBadge);
         var transport = Row(1);
         play = Command(PlayPath, "运行", "运行项目   F5", Toggle, true);
         pause = Command(PausePath, "暂停", "暂停或继续   空格", Pause);
         advance = Command("M2 2 L13 10 2 18 Z M17 2 V18", "", "单帧步进", OneStep);
-        play.Width = pause.Width = advance.Width = 32;
+        play.Width = pause.Width = advance.Width = 38;
+        play.Height = pause.Height = advance.Height = 23;
+        play.CornerRadius = new(3, 0, 0, 3);
+        pause.CornerRadius = default;
+        advance.CornerRadius = new(0, 3, 3, 0);
         Transport();
         transport.Children.Add(play); transport.Children.Add(pause); transport.Children.Add(advance);
         var actions = Row(2); actions.HorizontalAlignment = HorizontalAlignment.Right;
         back = Command("M7 3 L1 9 7 15 M1 9 H12 Q19 9 19 18", "", "撤销   Ctrl + Z", () => Restore(undo, redo));
         forward = Command("M13 3 L19 9 13 15 M19 9 H8 Q1 9 1 18", "", "重做   Ctrl + Y", () => Restore(redo, undo));
-        actions.Children.Add(back); actions.Children.Add(forward); actions.Children.Add(Divider());
+        back.CornerRadius = new(2, 0, 0, 2);
+        forward.CornerRadius = new(0, 2, 2, 0);
+        actions.Children.Add(back); actions.Children.Add(forward);
         actions.Children.Add(Command(DiskPath, "保存", "保存场景   Ctrl + S", () => Save()));
-        actions.Children.Add(Command(BookPath, "入门", "快速入门   F1", () => Guide(!tutorial.IsVisible)));
+        actions.Children.Add(Divider());
+        actions.Children.Add(Command(BookPath, "", "快速入门   F1", () => Guide(!tutorial.IsVisible)));
         actions.Children.Add(Command(GearIcon, "", "偏好设置   ·   场景导航、Rider、MCP", ShowPreferences));
         var export = Command(ExportPath, "构建设置", "构建设置和导出选项", Export);
-        export.Background = Ink("484848"); export.Margin = new Thickness(7, 0, 3, 0);
+        export.Background = Ink("454648"); export.Margin = new Thickness(0, 0, 4, 0);
         actions.Children.Add(export);
-        layoutChoice.Click += (_, _) => LayoutPopup(); layoutChoice.Height = 22; layoutChoice.Padding = new(7, 1); actions.Children.Add(layoutChoice);
+        layoutChoice.Click += (_, _) => LayoutPopup();
+        layoutChoice.Width = 102; layoutChoice.Padding = new(7, 1);
+        layoutChoice.Background = Ink("454648");
+        Describe(layoutChoice, "切换工作区布局");
+        actions.Children.Add(layoutChoice);
+        foreach (var b in actions.Children.OfType<Button>()) b.Height = 22;
 
         var tabs = Row(0);
         sceneTab = Command(SceneIcon, "场景", "编辑场景", () => Tab(false));
-        gameTab = Command("M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15", "游戏", "预览游戏相机", () => Tab(true));
+        gameTab = Command(GameIcon, "游戏", "预览游戏相机", () => Tab(true));
+        foreach (var tab in new[] { sceneTab, gameTab })
+        {
+            tab.Height = 25; tab.CornerRadius = default;
+            tab.BorderThickness = new Thickness(0, 2, 0, 0);
+            tab.Padding = new Thickness(9, 0, 9, 2);
+        }
         tabs.Children.Add(sceneTab); tabs.Children.Add(gameTab);
         var tools = Row(2); tools.HorizontalAlignment = HorizontalAlignment.Left;
         gridButton = Command(GridPath, "网格", "地面网格", () => { });
-        gridButton.Click += (_, _) => { view.GridVisible = !view.GridVisible; Describe(gridButton, view.GridVisible ? "隐藏地面网格" : "显示地面网格"); gridButton.Background = view.GridVisible ? Ink("416181") : Ink("484848"); view.InvalidateVisual(); };
+        gridButton.Click += (_, _) => { SetSceneGrid(!view.GridVisible); view.InvalidateVisual(); };
         var projection = Btn("透视   ▾", () => { });
         projection.Padding = new(8, 1); projection.Height = 21; projection.Background = Ink("484848");
+        Describe(projection, "场景投影与标准视角");
         projection.Click += (_, _) =>
         {
             var menu = new ContextMenu();
@@ -185,8 +213,7 @@ sealed partial class Studio : Window
                 {
                     view.Orthographic = name != "透视";
                     if (name is "顶视" or "前视" or "右视") { view.Pitch = name == "顶视" ? 1.569f : .08f; view.Yaw = name == "右视" ? MathF.PI / 2 : 0; }
-                    if (navigation.Child is TextBlock guide)
-                        guide.Text = view.Orthographic ? "正交环绕  右键     平移  中键     F1 帮助" : FlyHint;
+                    UpdateNavigationHint();
                     projection.Content = (view.Orthographic ? "正交" : "透视") + "   ▾"; view.InvalidateVisual();
                 }; menu.Items.Add(item);
             }
@@ -206,7 +233,7 @@ sealed partial class Studio : Window
             box.IsHitTestVisible = false; screen.Children.Add(box);
         }
         BuildRail(screen); SetTool("移动");
-        var center = new Grid { RowDefinitions = new("23,24,*") };
+        var center = new Grid { RowDefinitions = new("25,26,*") };
         Put(center, Box(tabs, "2B2B2B", 0), 0);
         var sceneActions = Row(2); sceneActions.HorizontalAlignment = HorizontalAlignment.Right;
         BuildSceneToolbar(tools, sceneActions);
@@ -225,13 +252,13 @@ sealed partial class Studio : Window
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.5      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
+        Put(root, StatusBar(), 0, 3);
         Put(root, tutorial, 0, 2);
         Content = root; SetupDual(left, middle);
         Select([], false); Tab(false);
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => { keys.Clear(); view.CancelNavigation(); };
-        timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message); } };
+        timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message, LogLevel.Error, e.ToString()); } };
         Opened += (_, _) => { timer.Start(); LoadPreferences(); StartScripts(); if (Program.Args.Contains("--verify")) Verify(); };
         Closed += (_, _) => { StopMcp(); projectLease.Dispose(); StopScripts(); timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
     }
@@ -245,9 +272,8 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.5";
-        fileState.Text = view.Game != null ? "● 试玩中 · 临时修改" : saved == view.Scene ? "已保存" : "● 未保存";
-        fileState.Foreground = Ink(view.Game != null ? "93C6FF" : saved == view.Scene ? Gray : "FFC271");
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.6";
+        SyncFileState();
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
         back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
         if (rebuild) { Tree(); Inspect(); }
@@ -256,13 +282,13 @@ sealed partial class Studio : Window
     bool Locked()
     {
         if (view.Game == null) return false;
-        Log("请先停止运行再编辑场景"); return true;
+        Log("请先停止运行再编辑场景", LogLevel.Warning); return true;
     }
     void Edit(Document next)
     {
         if (view.Scene.Items.SequenceEqual(next.Items)) return;
         try { ApplyChange(next); }
-        catch (Exception e) { Log(e.GetBaseException().Message); Refresh(); return; }
+        catch (Exception e) { Log(e.GetBaseException().Message, LogLevel.Warning); Refresh(); return; }
         if (numericStart != null)
         {
             view.Scene = next;
@@ -284,7 +310,7 @@ sealed partial class Studio : Window
         if (cancel || view.Scene.Items.SequenceEqual(start.Scene.Items))
         {
             try { ApplyChange(start.Scene); view.Scene = start.Scene; }
-            catch (Exception ex) { undo.Push(start); redo.Clear(); Log(ex.GetBaseException().Message); }
+            catch (Exception ex) { undo.Push(start); redo.Clear(); Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
         }
         else { undo.Push(start); redo.Clear(); }
         UpdateGameView();
@@ -301,7 +327,7 @@ sealed partial class Studio : Window
     {
         if (!source.TryPeek(out var doc)) return;
         try { ApplyChange(doc.Scene); }
-        catch (Exception ex) { Log(ex.GetBaseException().Message); return; }
+        catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); return; }
         source.Pop();
         destination.Push(CaptureEdit()); view.Scene = doc.Scene;
         Select(doc.Selected.Select(id => Array.FindIndex(view.Scene.Items, n => n.Id == id)).ToArray(), false);
@@ -310,7 +336,7 @@ sealed partial class Studio : Window
     {
         if (Locked()) return;
         var items = view.Scene.Items;
-        if (p.Unique && items.Any(n => n.Kind == p.Kind)) { Log(p.Title + " 只能有一个"); return; }
+        if (p.Unique && items.Any(n => n.Kind == p.Kind)) { Log(p.Title + " 只能有一个", LogLevel.Warning); return; }
         Tab(false); search.Text = "";
         var node = new Node(p.Title + " " + (items.Count(n => n.Kind == p.Kind) + 1), p.Kind);
         Edit(view.Scene with { Items = [.. items, node] }); Select([items.Length], false);
@@ -346,14 +372,14 @@ sealed partial class Studio : Window
     bool Save()
     {
         CommitInspectorEdit();
-        if (view.Game != null) { Log("试玩修改仅临时生效，停止后可保存编辑场景。"); return false; }
+        if (view.Game != null) { Log("试玩修改仅临时生效，停止后可保存编辑场景。", LogLevel.Warning); return false; }
         try
         {
             project.Module.Validate(view.Scene);
             Playback.ValidateComponents(project.Module, view.Scene);
             view.Scene.Save(project.ScenePath); saved = view.Scene; Refresh(); Log("场景已保存   ·   " + project.ScenePath); return true;
         }
-        catch (Exception e) { Log(e.Message); return false; }
+        catch (Exception e) { Log(e.Message, LogLevel.Error, e.ToString()); return false; }
     }
     void Export() => ShowSettings(true);
     void ExportNow()
@@ -363,14 +389,14 @@ sealed partial class Studio : Window
         {
             if (compiler != null && (failed || compiling || scriptsPending || reloadNeeded))
             {
-                Log("请先完成脚本更新并解决编译错误，再构建项目。");
+                Log("请先完成脚本更新并解决编译错误，再构建项目。", LogLevel.Warning);
                 return;
             }
             var file = ProjectFiles.Export(project, view.Scene, Program.Root);
             Log("已导出   ·   " + file);
             Process.Start(new ProcessStartInfo(Path.GetDirectoryName(file)!) { UseShellExecute = true });
         }
-        catch (Exception e) { Log(e.Message); }
+        catch (Exception e) { Log(e.Message, LogLevel.Error, e.ToString()); }
     }
     async Task<bool> CanLeave()
     {
@@ -402,7 +428,7 @@ sealed partial class Studio : Window
                 if (files.FirstOrDefault()?.TryGetLocalPath() is string file) Switch(file);
             }
         }
-        catch (Exception e) { Log(e.Message); }
+        catch (Exception e) { Log(e.Message, LogLevel.Error, e.ToString()); }
     }
     async void Switch(string manifest)
     {
@@ -421,7 +447,7 @@ sealed partial class Studio : Window
         catch (Exception e)
         {
             if (Program.Args.Contains("--verify")) { File.WriteAllText(Path.Combine(Program.Root, "verify-error.log"), e.ToString()); Environment.Exit(2); }
-            Log(e.GetBaseException().Message);
+            Log(e.GetBaseException().Message, LogLevel.Error, e.ToString());
         }
     }
     void Tab(bool game)
@@ -451,18 +477,20 @@ sealed partial class Studio : Window
         {
             try
             {
-                view.Game = Playback.Start(project.Module, view.Scene);
+                if (clearOnPlay) ClearConsole();
+                pauseRequested = false;
+                view.Game = Playback.Start(project.Module, view.Scene, OnScriptLog);
                 beforePlay = view.Scene;
                 playUndo.Clear(); playRedo.Clear();
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
                 Transport();
                 Log("试玩中   ·   可调整检查器，停止后还原   ·   Ctrl+P 停止"); Tab(true);
             }
-            catch (Exception e) { Log(e.GetBaseException().Message); return; }
+            catch (Exception e) { Log(e.GetBaseException().Message, LogLevel.Error, e.ToString()); return; }
         }
         else
         {
-            try { view.Game.Dispose(); } catch (Exception ex) { Log(ex.GetBaseException().Message); }
+            try { view.Game.Dispose(); } catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
             view.Game = null; keys.Clear(); view.ReleaseSession(); second?.ReleaseSession();
             view.Scene = beforePlay!; beforePlay = null; drag = null;
             playUndo.Clear(); playRedo.Clear();
@@ -485,6 +513,7 @@ sealed partial class Studio : Window
         if (e.Handled || view.IsFlying || drag != null || numericStart != null) return;
         var mods = e.KeyModifiers;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (e.Key == Key.C && mods == (ctrl | KeyModifiers.Shift)) { OpenConsole(); e.Handled = true; return; }
         if (e.Key == Key.F1) { Guide(!tutorial.IsVisible); e.Handled = true; return; }
         if (e.Key == Key.Escape && tutorial.IsVisible) { Guide(false); e.Handled = true; return; }
         if (e.Key == Key.F5 || (e.Key == Key.P && mods == ctrl)) { Toggle(); e.Handled = true; return; }
@@ -492,6 +521,7 @@ sealed partial class Studio : Window
         if (e.Key == Key.P && mods == (ctrl | KeyModifiers.Shift)) { CommitInspectorEdit(); Pause(); e.Handled = true; return; }
         if (e.Key == Key.P && mods == (ctrl | KeyModifiers.Alt)) { CommitInspectorEdit(); OneStep(); e.Handled = true; return; }
         if (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox) return;
+        if (e.Source is ListBoxItem or ListBox) return;
         if (mods == ctrl && e.Key == Key.Z) Restore(undo, redo);
         else if ((mods == ctrl && e.Key == Key.Y) || (mods == (ctrl | KeyModifiers.Shift) && e.Key == Key.Z)) Restore(redo, undo);
         else if (mods == ctrl && e.Key == Key.D) Duplicate();
@@ -517,6 +547,7 @@ sealed partial class Studio : Window
     {
         if (view.IsFlying || (dock.Dual && view.IsFocused) || activeInspectorField != null) keys.Clear();
         var now = clock.Elapsed.TotalSeconds;
+        if (logPending && now >= nextConsolePaint) { nextConsolePaint = now + .08; RefreshConsole(); }
         if (view.Game is { } session)
         {
             if (!paused && session.Result == null)
@@ -525,11 +556,17 @@ sealed partial class Studio : Window
                 int KeyState(Key a, Key b) => !view.IsFlying && (keys.Contains(a) || keys.Contains(b)) ? 1 : 0;
                 var input = new Vector2(KeyState(Key.D, Key.Right) - KeyState(Key.A, Key.Left), KeyState(Key.S, Key.Down) - KeyState(Key.W, Key.Up));
                 if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
-                while (delay >= 1d / 60 && session.Result == null)
+                while (delay >= 1d / 60 && session.Result == null && !pauseRequested)
                 {
                     Simulate(session, input); delay -= 1d / 60;
                 }
                 view.InvalidateVisual();
+            }
+            if (pauseRequested)
+            {
+                pauseRequested = false;
+                delay = 0;
+                if (!paused) Pause();
             }
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
@@ -561,6 +598,7 @@ sealed partial class Studio : Window
                 view.VerifyNavigation();
                 view.VerifyMeshSnap(name => { UpdateGameView(); Shot(name); });
                 view.VerifyOutline();
+                await VerifyToolbarSizing(Shot);
                 await VerifySceneToolbar(Shot);
                 await VerifyGizmos(Shot);
                 await VerifyPreferences(dir);

@@ -143,6 +143,11 @@ public static partial class Playback
     private static Document Snapshot(Document scene) => new(scene.Items.Select(CloneNode).ToArray());
 
     public static IPlaySession Start(IGameModule module, Document scene)
+        => Start(module, scene, null);
+
+    /// <summary>Route component messages to a session-local synchronous listener.
+    /// For example, Playback.Start(module, scene, e => Console.WriteLine(e.Message)).</summary>
+    public static IPlaySession Start(IGameModule module, Document scene, Action<ScriptLog>? logSink)
     {
         scene.Validate();
         ValidateComponents(module, scene);
@@ -150,7 +155,7 @@ public static partial class Playback
         module.Validate(copy);
         if (!copy.Items.Any(n => n.Components.Count > 0))
             return module.Start(copy);
-        var world = new World();
+        var world = new World(logSink);
         try
         {
             var entries = Registry(module).Entries;

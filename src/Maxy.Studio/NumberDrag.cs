@@ -155,7 +155,7 @@ sealed partial class Studio
                 sync();
                 refresh?.Invoke();
             }
-            catch (InvalidDataException ex) { Log(ex.Message); }
+            catch (InvalidDataException ex) { Log(ex.Message, LogLevel.Warning); }
         }
         var input = InspectorNumber(Read, value => Apply(value, false), current);
         input.IsEnabled = enabled;

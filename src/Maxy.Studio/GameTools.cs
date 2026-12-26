@@ -25,6 +25,11 @@ sealed partial class Studio
     Control WithGameTools(Control scene, Grid screen)
     {
         sceneStrip = scene;
+        sceneStrip.SizeChanged += (_, e) =>
+        {
+            sizeSceneToolbar(e.NewSize.Width);
+            CloseScenePopup();
+        };
         gameStrip = GameToolbar(false, screen);
         gameStrip.IsVisible = false;
         view.BindGameInput(z => { outputZoom = z; SyncGameControls(true); });
@@ -33,6 +38,8 @@ sealed partial class Studio
 
     void ShowGameTools(bool game)
     {
+        sceneTab.BorderBrush = game ? Brushes.Transparent : Ink(Mint);
+        gameTab.BorderBrush = game ? Ink(Mint) : Brushes.Transparent;
         sceneStrip.IsVisible = !game;
         gameStrip.IsVisible = game;
         SyncGameControls(true);
@@ -43,8 +50,8 @@ sealed partial class Studio
         if (view.GameTab)
         {
             overlay.IsVisible = help.IsVisible = showGameHud && view.Game != null;
-            overlay.HorizontalAlignment = showPerformance ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-            overlay.MaxWidth = Math.Max(100, view.Bounds.Width - (showPerformance ? 292 : 36));
+            overlay.HorizontalAlignment = showPerformance && view.Bounds.Width > 465 ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            overlay.MaxWidth = Math.Max(100, view.Bounds.Width - (showPerformance && view.Bounds.Width > 465 ? 292 : 36));
         }
         syncMainBar?.Invoke(view, immediate);
         if (second != null)
@@ -52,8 +59,10 @@ sealed partial class Studio
             if (dualBadge != null)
             {
                 dualBadge.IsVisible = showGameHud;
-                dualBadge.HorizontalAlignment = showPerformance ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-                dualBadge.MaxWidth = Math.Max(100, second.Bounds.Width - (showPerformance ? 282 : 28));
+                bool side = showPerformance && second.Bounds.Width > 465;
+                dualBadge.HorizontalAlignment = side ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+                dualBadge.MaxWidth = Math.Max(100, second.Bounds.Width - (side ? 282 : 28));
+                previewHud.TextTrimming = TextTrimming.CharacterEllipsis;
             }
             syncDualBar?.Invoke(second, immediate);
         }
@@ -148,14 +157,15 @@ sealed partial class Studio
         {
             var button = Btn(title, run);
             button.Padding = new(6, 0);
-            button.Height = 20;
+            button.Height = 21;
             button.MinHeight = 0;
             button.Background = Ink("494949");
             Describe(button, tip);
             destination.Children.Add(button);
             return button;
         }
-        var label = Caption("M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15", "游戏", White, 12);
+        var label = Caption(GameIcon, "游戏", White, 13);
+        label.Margin = new Thickness(3, 0, 6, 0);
         if (dual) left.Children.Add(label);
         var format = Small(left, "", "游戏宽高比或固定渲染像素", () => { });
         format.Click += (_, _) => FormatMenu(format);
@@ -190,9 +200,18 @@ sealed partial class Studio
         var profilerButton = Small(right, "分析", "打开性能分析器，查看历史采样与 GPU 时间", ShowProfiler);
         var rate = Label("", "A4D9FB", 12, true);
         rate.HorizontalAlignment = HorizontalAlignment.Right;
-        var lines = Label("", "E0E2E6", 12);
-        lines.LineHeight = 19;
-        var perf = Box(new StackPanel { Spacing = 5, Children = { Columns("*,Auto", heading, rate), lines } }, "EE23262B", 10, 3);
+        var keys = Label("", "B4BFCE", 12);
+        var values = Label("", "F0F3F8", 12);
+        keys.LineHeight = values.LineHeight = 19;
+        values.TextAlignment = TextAlignment.Right;
+        values.TextTrimming = TextTrimming.CharacterEllipsis;
+        var adapter = Label("", "AFC6DC", 11);
+        adapter.TextTrimming = TextTrimming.CharacterEllipsis;
+        var perf = Box(new StackPanel { Spacing = 4, Children = {
+            Columns("*,Auto", heading, rate),
+            new Border { Background = Ink("49525E"), Height = 1 },
+            Columns("78,*", keys, values), adapter
+        } }, "EF22272E", 10, 3);
         perf.BorderBrush = Ink("50555D"); perf.BorderThickness = new(1);
         perf.HorizontalAlignment = HorizontalAlignment.Right;
         perf.VerticalAlignment = VerticalAlignment.Top;
@@ -203,18 +222,21 @@ sealed partial class Studio
         var strip = Box(Columns("*,Auto", left, right), "393939", 0);
         strip.Padding = new(5, 0);
         strip.ClipToBounds = true;
+        var fullGraph = Caption(GraphIcon, "分析", White, 13);
+        var smallGraph = Caption(GraphIcon, "", White, 13);
         strip.SizeChanged += (_, e) =>
         {
             double w = e.NewSize.Width;
-            label.IsVisible = w >= 480;
-            resolution.IsVisible = w >= 525;
-            track.IsVisible = w >= 660;
-            profilerButton.IsVisible = w >= 360;
-            track.Width = Math.Clamp(w - 570, 80, 148);
+            label.IsVisible = w >= 430;
+            resolution.IsVisible = w >= 530;
+            track.IsVisible = w >= 610;
+            profilerButton.Content = w >= 385 ? fullGraph : smallGraph;
+            track.Width = Math.Clamp(w - 530, 80, 162);
             scale.Width = 2 * track.Width;
-            fit.IsVisible = w >= 420;
-            hudToggle.IsVisible = w >= 285;
-            zoom.IsVisible = w >= 242;
+            // "适配" is also available as the first zoom preset.
+            fit.IsVisible = w >= 385;
+            hudToggle.IsVisible = w >= 280;
+            zoom.IsVisible = w >= 245;
         };
 
         long previous = 0;
@@ -250,24 +272,28 @@ sealed partial class Studio
                 : $"{size.Width} × {size.Height}";
             if (!showPerformance) return;
             var state = camera.Game == null ? "预览" : paused ? "暂停" : camera.Game.Result != null ? "结束" : fps + " FPS";
-            var details = new List<string>
+            var details = new (string Name, string Value)[]
             {
-                $"渲染目标     {size.Width} × {size.Height} px",
-                $"视图总耗时  {camera.FrameMilliseconds:F2} ms",
-                $"GPU 绘制    {(camera.GpuMilliseconds is double gpu ? $"{gpu:F2} ms" : "不可用")}",
-                $"三角形         {camera.TriangleCount:N0}",
-                $"顶点数         {camera.TriangleCount * 3:N0}",
-                $"场景对象     {camera.Scene.Items.Length:N0}",
-                $"逻辑时间     {(camera.Game == null ? 0 : camera.Time):F2} s",
-                $"托管堆         {GC.GetTotalMemory(false) / 1048576d:F1} MiB",
-                $"GC 次数       {GC.CollectionCount(0)} / {GC.CollectionCount(1)} / {GC.CollectionCount(2)}",
-                camera.Adapter
+                ("渲染目标", $"{size.Width} × {size.Height} px"),
+                ("视图总耗时", $"{camera.FrameMilliseconds:F2} ms"),
+                ("GPU 绘制", camera.GpuMilliseconds is double gpu ? $"{gpu:F2} ms" : "不可用"),
+                ("三角形", $"{camera.TriangleCount:N0}"),
+                ("顶点数", $"{camera.TriangleCount * 3:N0}"),
+                ("场景对象", $"{camera.Scene.Items.Length:N0}"),
+                ("逻辑时间", $"{(camera.Game == null ? 0 : camera.Time):F2} s"),
+                ("托管堆", $"{GC.GetTotalMemory(false) / 1048576d:F1} MiB"),
+                ("GC 次数", $"{GC.CollectionCount(0)} / {GC.CollectionCount(1)} / {GC.CollectionCount(2)}")
             };
-            int count = Math.Clamp((int)((camera.Bounds.Height - 66) / 19), 2, details.Count);
+            bool stackHud = showGameHud && (dual || camera.Game != null) && camera.Bounds.Width <= 465;
+            perf.Margin = new Thickness(8, stackHud ? dual ? 36 : 52 : 8, 8, 8);
+            int capacity = (int)((camera.Bounds.Height - perf.Margin.Top - 60) / 19);
+            int count = Math.Clamp(capacity, 0, details.Length);
             rate.Text = state;
-            lines.Text = string.Join('\n', details.Take(count));
-            perf.Width = Math.Clamp(camera.Bounds.Width - 16, 175, 250);
-            lines.TextTrimming = TextTrimming.CharacterEllipsis;
+            keys.Text = string.Join('\n', details.Take(count).Select(row => row.Name));
+            values.Text = string.Join('\n', details.Take(count).Select(row => row.Value));
+            adapter.IsVisible = capacity > details.Length;
+            adapter.Text = camera.Adapter;
+            perf.Width = Math.Clamp(camera.Bounds.Width - 16, 190, 242);
         }
         if (dual) syncDualBar = Update;
         else syncMainBar = Update;

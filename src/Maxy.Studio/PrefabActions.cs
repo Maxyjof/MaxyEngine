@@ -11,7 +11,7 @@ sealed partial class Studio
     async void SavePrefab()
     {
         if (Locked()) return;
-        if (view.Selection.Count != 1 || view.Selected < 0) { Log("请选择一个对象作为预制体根节点。"); return; }
+        if (view.Selection.Count != 1 || view.Selected < 0) { Log("请选择一个对象作为预制体根节点。", LogLevel.Warning); return; }
         try
         {
             var root = view.Scene.Items[view.Selected];
@@ -33,7 +33,7 @@ sealed partial class Studio
             refreshFiles?.Invoke();
             Log($"已保存预制体快照（{snapshot.Count} 个对象）  {path}");
         }
-        catch (Exception ex) { Log("保存预制体失败  " + ex.Message); }
+        catch (Exception ex) { Log("保存预制体失败  " + ex.Message, LogLevel.Error, ex.ToString()); }
     }
 
     async void PickPrefab()
@@ -50,7 +50,7 @@ sealed partial class Studio
             using var file = files.FirstOrDefault();
             if (file?.TryGetLocalPath() is string path) InstantiatePrefab(path);
         }
-        catch (Exception ex) { Log("打开预制体失败  " + ex.Message); }
+        catch (Exception ex) { Log("打开预制体失败  " + ex.Message, LogLevel.Error, ex.ToString()); }
     }
 
     void InstantiatePrefab(string path)
@@ -74,6 +74,6 @@ sealed partial class Studio
             view.FrameSelection();
             Log($"已实例化 {root.Name}（{snapshot.Count} 个对象）  ·  Ctrl+Z 撤销");
         }
-        catch (Exception ex) { Log("实例化预制体失败  " + ex.Message); }
+        catch (Exception ex) { Log("实例化预制体失败  " + ex.Message, LogLevel.Error, ex.ToString()); }
     }
 }

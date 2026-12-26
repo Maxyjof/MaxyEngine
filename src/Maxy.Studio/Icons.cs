@@ -6,6 +6,9 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    const string GameIcon = "M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15";
+    const string ChevronIcon = "M0 0 L4 4 8 0";
+    const string GraphIcon = "M1 2 V18 H19 M4 12 L8 8 12 11 18 4";
     const string SceneIcon = "M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13";
     const string CodeIcon = "M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16";
     const string AxesIcon = "M9 10 V1 M6 4 L9 1 12 4 M9 10 L17 15 M17 11 V15 H13 M9 10 L1 15 M1 11 V15 H5";

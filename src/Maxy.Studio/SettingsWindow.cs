@@ -289,7 +289,7 @@ sealed partial class Studio
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             loadError = ex.Message + " 修复文件，或点击“恢复默认值”后保存以替换原配置。";
-            Log(loadError);
+            Log(loadError, LogLevel.Error);
             Populate(new());
         }
 
@@ -371,7 +371,7 @@ sealed partial class Studio
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException)
             {
                 Warn(ex.Message);
-                Log(ex.Message);
+                Log(ex.Message, LogLevel.Error, ex.ToString());
                 return;
             }
             Log("已保存项目设置   " + project.Name);

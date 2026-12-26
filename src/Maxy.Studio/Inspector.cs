@@ -84,7 +84,7 @@ sealed partial class Studio
         var field = InspectorInput(() => FormatNumber(read()), s =>
         {
             if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && float.IsFinite(value)) apply(value);
-            else Log("请输入有效数字");
+            else Log("请输入有效数字", LogLevel.Warning);
         }, current);
         field.PlaceholderText = "—";
         return field;
@@ -112,22 +112,27 @@ sealed partial class Studio
         bool Current() => generation == inspectionGeneration && (view.Game != null) == playing &&
             view.Selected == selected && ReferenceEquals(scene, view.Scene);
         inspector.Children.Clear();
-        var summary = new StackPanel { Margin = new Thickness(9, 8), Spacing = 5 };
+        var summary = new StackPanel { Margin = new Thickness(10, 9), Spacing = 6 };
         inspector.Children.Add(summary);
         var body = summary.Children;
         if (playing)
-            body.Add(Box(Label("运行中   ·   停止后还原临时修改", "BAD8FB", 11), "344A60", 5, 2));
+        {
+            var playMark = VectorIcon("M3 2L15 9L3 16Z", "AED7FF", 11);
+            var reminder = Label("试玩中   ·   停止后还原临时修改", "C4E1FF", 11);
+            body.Add(Box(Columns("19,*", playMark, reminder), "344A60", 5, 2));
+        }
 
         const string axes = AxesIcon;
         const string code = CodeIcon;
         const string sliders = "M0 4 H4 M8 4 H16 M4 2 H8 V6 H4 Z M0 12 H9 M13 12 H16 M9 10 H13 V14 H9 Z";
+        var sectionFolds = new List<Action<bool>>();
         void Section(string name, string icon, string? command = null, Action? execute = null, string? behaviour = null)
         {
             var key = icon + name;
             var fields = new StackPanel
             {
-                Margin = new Thickness(17, 5, 9, 7),
-                Spacing = 3,
+                Margin = new Thickness(15, 7, 10, 8),
+                Spacing = 4,
                 IsVisible = !foldedSections.Contains(key)
             };
             var title = Label(name, White, 12, true);
@@ -142,28 +147,44 @@ sealed partial class Studio
             };
             void DrawArrow() => arrow.Data = Geometry.Parse(fields.IsVisible ? "M0 2 L9 2 4.5 8 Z" : "M2 0 L8 4.5 2 9 Z");
             DrawArrow();
-            void ToggleFold()
+            void ShowFields(bool show)
             {
-                fields.IsVisible = !fields.IsVisible;
+                fields.IsVisible = show;
                 if (fields.IsVisible) foldedSections.Remove(key);
                 else foldedSections.Add(key);
                 DrawArrow();
             }
 
-            var heading = Columns("13,18,*", arrow, VectorIcon(icon, icon == code ? "A6D598" : Gray, 13), title);
-            Control header = heading;
+            sectionFolds.Add(ShowFields);
+            void ToggleFold() => ShowFields(!fields.IsVisible);
+            void FoldAll(bool show)
+            {
+                foreach (var toggle in sectionFolds) toggle(show);
+            }
+            var tint = icon == code ? "A6D598" : icon == axes ? "A0C7ED" : "C9CDD1";
+            var symbol = VectorIcon(icon, tint, 14);
+            var header = Columns("16,22,*", arrow, symbol, title);
             if (behaviour != null)
             {
                 var enabled = new CheckBox { IsChecked = !scene.Items[selected].DisabledComponents.Contains(behaviour), MinHeight = 0, MinWidth = 0, Padding = new Thickness(0) };
                 enabled.Click += (_, _) => { if (Current()) SetEnabled(behaviour, enabled.IsChecked == true); };
                 ToolTip.SetTip(enabled, "启用脚本");
-                var scaled = new Viewbox { Height = 16, Width = 16, Child = enabled };
-                header = Columns("20,*", scaled, heading);
+                var scaled = new Viewbox { Height = 18, Width = 18, Child = enabled, HorizontalAlignment = HorizontalAlignment.Left };
+                header.ColumnDefinitions[2].Width = new GridLength(20);
+                header.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+                Grid.SetColumn(title, 3);
+                Put(header, scaled, 2);
+                if (enabled.IsChecked != true) title.Foreground = Ink("A6ABB0");
             }
-            heading.Background = Brushes.Transparent;
-            heading.PointerPressed += (_, e) =>
+            header.Background = Brushes.Transparent;
+            ToolTip.SetTip(arrow, "折叠或展开组件   ·   Alt + 单击同时操作全部组件");
+            header.PointerPressed += (_, e) =>
             {
-                if (e.GetCurrentPoint(heading).Properties.IsLeftButtonPressed) ToggleFold();
+                if (e.Handled || !e.GetCurrentPoint(header).Properties.IsLeftButtonPressed) return;
+                if (e.Source is Visual v && v.GetVisualAncestors().OfType<CheckBox>().Any()) return;
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) FoldAll(!fields.IsVisible);
+                else ToggleFold();
+                e.Handled = true;
             };
             var dots = new StackPanel { Spacing = 2 };
             for (int i = 0; i < 3; i++)
@@ -181,7 +202,7 @@ sealed partial class Studio
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Focusable = false
             };
-            ToolTip.SetTip(more, "组件菜单");
+            Describe(more, name + " · 组件菜单");
             more.Click += (_, _) =>
             {
                 var menu = new ContextMenu();
@@ -207,6 +228,12 @@ sealed partial class Studio
                 var fold = new MenuItem { Header = fields.IsVisible ? "折叠" : "展开" };
                 fold.Click += (_, _) => ToggleFold();
                 menu.Items.Add(fold);
+                if (sectionFolds.Count > 1)
+                {
+                    var all = new MenuItem { Header = fields.IsVisible ? "全部折叠" : "全部展开" };
+                    all.Click += (_, _) => FoldAll(!fields.IsVisible);
+                    menu.Items.Add(all);
+                }
                 menu.Open(more);
             };
             inspector.Children.Add(new Border
@@ -214,8 +241,8 @@ sealed partial class Studio
                 Background = Ink("414141"),
                 BorderBrush = Ink("242424"),
                 BorderThickness = new Thickness(0, 1, 0, 1),
-                Padding = new Thickness(5, 0, 1, 0),
-                Height = 26,
+                Padding = new Thickness(6, 0, 4, 0),
+                Height = 27,
                 Child = Columns("*,22", header, more)
             });
             inspector.Children.Add(fields);
@@ -279,11 +306,13 @@ sealed partial class Studio
         }
 
         if (view.Selection.Count > 1) { InspectSelection(summary); return; }
-        var preview = Box(new Image { Source = AssetPreview(def.Kind), Width = 38, Height = 38 }, PanelColor, 0);
+        var preview = Box(new Image { Source = AssetPreview(def.Kind), Width = 39, Height = 39 }, "323232", 0, 3);
+        preview.BorderBrush = Ink("2A2A2A");
+        preview.BorderThickness = new Thickness(1);
         preview.ClipToBounds = true;
         var nameField = InspectorInput(() => node.Name, s =>
         {
-            if (s.Length is 0 or > 72) { Log("对象名称长度应为 1 至 72 个字符"); return; }
+            if (s.Length is 0 or > 72) { Log("对象名称长度应为 1 至 72 个字符", LogLevel.Warning); return; }
             Change(node with { Name = s });
         }, Current);
         nameField.IsReadOnly = playing;
@@ -294,7 +323,7 @@ sealed partial class Studio
         kind.TextTrimming = TextTrimming.CharacterEllipsis;
         kind.Margin = new Thickness(5, 0, 0, 0);
         var identity = new StackPanel { Spacing = 3, Children = { nameField, kind } };
-        body.Add(Columns("38,7,*", preview, new Border(), identity));
+        body.Add(Columns("41,9,*", preview, new Border(), identity));
 
 
         if (!def.RootOnly)
@@ -310,7 +339,7 @@ sealed partial class Studio
             }
             var parents = scene.Items.Where(a => !blocked.Contains(a.Id)).ToArray();
             var labels = parents.Select(n => n.Name).Prepend("无（场景根节点）").ToArray();
-            body.Add(Columns("45,*", Label("父级", Gray, 12), Choices(labels, Array.FindIndex(parents, a => a.Id == node.Parent) + 1,
+            body.Add(Columns("50,*", Label("父级", Gray, 12), Choices(labels, Array.FindIndex(parents, a => a.Id == node.Parent) + 1,
                 i => Change(node with { Parent = i == 0 ? null : parents[i - 1].Id }))));
         }
 
@@ -338,6 +367,7 @@ sealed partial class Studio
             foreach (var field in group)
             {
                 var label = Label(field.Label, Gray, 12);
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
                 var input = SelectionNumber(indices, Current, Sync, field.Read, field.Write, label, field.Label,
                     min: field.Min, max: field.Max);
                 input.Tag = field.Key;
@@ -381,7 +411,8 @@ sealed partial class Studio
                 foreach (var (key, initial) in defaults)
                 {
                     var unit = Playback.Unit(project.Module, type, key);
-                    var name = Label(Playback.Title(project.Module, type, key) + (unit.Length == 0 ? "" : " (" + unit + ")"), Gray, 12); name.TextTrimming = TextTrimming.CharacterEllipsis;
+                    var name = Label(Playback.Title(project.Module, type, key), Gray, 12);
+                    name.TextTrimming = TextTrimming.CharacterEllipsis;
                     var input = SelectionNumber(indices, Current, Sync,
                         n => n.Components[type].GetValueOrDefault(key, initial), (n, v) =>
                         {
@@ -389,7 +420,14 @@ sealed partial class Studio
                             return n with { Components = new(n.Components) { [type] = copy } };
                         }, name, key);
                     input.Tag = type + "." + key;
-                    body.Add(Columns("84,*", name, input));
+                    if (unit.Length == 0) body.Add(Columns("84,*", name, input));
+                    else
+                    {
+                        var suffix = Label("  " + unit, Gray, 11);
+                        suffix.TextTrimming = TextTrimming.CharacterEllipsis;
+                        ToolTip.SetTip(suffix, unit);
+                        body.Add(Columns("84,*,40", name, input, suffix));
+                    }
                 }
             }
             var available = catalog.Keys.Except(node.Components.Keys).Order(StringComparer.Ordinal).ToArray();
@@ -413,9 +451,10 @@ sealed partial class Studio
                     menu.Open(add!);
                 });
                 add.IsEnabled = available.Length > 0 || (node.Script.Length == 0 && project.Module.Scripts.Length > 0);
+                add.Content = Caption("M1 8H15M8 1V15", "添加组件", White, 11);
                 add.HorizontalAlignment = HorizontalAlignment.Center;
                 add.Width = 185;
-                add.Height = 24;
+                add.Height = 26;
                 add.MinHeight = 0;
                 add.Padding = new Thickness(0);
                 add.Background = Ink("585858");

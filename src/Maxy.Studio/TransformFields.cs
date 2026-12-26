@@ -61,12 +61,27 @@ sealed partial class Studio
                     scale ? min : float.MinValue, scale ? max : float.MaxValue, RefreshAxes, i == first ? titleLabel : null);
                 input.Tag = tag;
                 input.Padding = new Thickness(3, 0);
+                input.FontSize = 11.5;
+                input.TextAlignment = Avalonia.Media.TextAlignment.Left;
                 inputs[i] = input;
                 Avalonia.Automation.AutomationProperties.SetName(input, hint);
-                if (!enabled) ToolTip.SetTip(axis, fixedSize && scale ? FixedSizeReason : PlanarReason);
+                var reason = fixedSize && scale ? FixedSizeReason : PlanarReason;
+                if (!enabled) ToolTip.SetTip(axis, reason);
+                input.PointerEntered += (_, _) =>
+                {
+                    var value = input.Text is { Length: > 0 } text ? text : "多值";
+                    ToolTip.SetTip(input, enabled ? $"{hint}    {value}" : reason);
+                };
                 return Columns("16,*", axis, input);
             }
-            body.Add(Columns("56,*,*,*", heading, Axis(0), Axis(1), Axis(2)));
+            // The first input aligns with the single-value fields (68 + 16).
+            var row = Columns("68,*,*,*", heading, Axis(0), Axis(1), Axis(2));
+            row.SizeChanged += (_, _) =>
+            {
+                var width = new GridLength(row.Bounds.Width < 275 ? 52 : 68);
+                if (row.ColumnDefinitions[0].Width != width) row.ColumnDefinitions[0].Width = width;
+            };
+            body.Add(row);
         }
         RowField("位置", "Position", (n, i) => n.Translation[i], (n, i, v) => i switch
         {
@@ -96,7 +111,7 @@ sealed partial class Studio
         if (planar || fixedSize)
         {
             var message = Label((indices.Length > 1 ? "部分选中对象有限制。 " : "") +
-                (planar ? PlanarReason : "") + (fixedSize ? FixedSizeReason : ""), "ADAFB4", 11);
+                (planar ? PlanarReason : "") + (fixedSize ? FixedSizeReason : ""), "B7BBC2", 11);
             message.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
             body.Add(message);
         }

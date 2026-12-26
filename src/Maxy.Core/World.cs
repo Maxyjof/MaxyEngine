@@ -11,6 +11,13 @@ public sealed class World : IDisposable
     private bool disposed;
     private Entity? host;
 
+    public World() { }
+
+    /// <summary>Receives synchronous component messages through the last OnDestroy.
+    /// The sink must not throw, tick or dispose the world.</summary>
+    public World(Action<ScriptLog>? logSink) => LogSink = logSink;
+    internal Action<ScriptLog>? LogSink { get; private set; }
+
     public IReadOnlyCollection<Entity> Entities => entities.Values;
     public Entity? Find(Guid id) => entities.GetValueOrDefault(id);
 
@@ -142,6 +149,7 @@ public sealed class World : IDisposable
         }
         finally { dispatching = false; }
         host = null;
-        Drain();
+        try { Drain(); }
+        finally { LogSink = null; }
     }
 }

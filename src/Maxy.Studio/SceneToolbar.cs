@@ -36,6 +36,7 @@ sealed partial class Studio
     SceneSheet? openSheet;
     Button snapButton = null!, handlesButton = null!;
     bool linkSnap = true;
+    Action<double> sizeSceneToolbar = null!;
 
     void BuildSceneToolbar(StackPanel left, StackPanel right)
     {
@@ -54,7 +55,10 @@ sealed partial class Studio
         void More(StackPanel panel, SceneSheet sheet, string label)
         {
             var more = Btn("", () => ToggleSheet(sheet));
-            more.Content = VectorIcon("M0 0L4 4L8 0", "DBDCDF", 8);
+            more.Content = VectorIcon(ChevronIcon, "DBDCDF", 8);
+            if (panel.Children[^1] is Button toggle) toggle.CornerRadius = new(2, 0, 0, 2);
+            more.CornerRadius = new(0, 2, 2, 0);
+            more.Margin = new Thickness(-1, 0, 2, 0);
             more.Height = 21; more.Width = 18; more.Padding = default;
             more.Background = Ink("47484A");
             Describe(more, label);
@@ -62,6 +66,8 @@ sealed partial class Studio
             panel.Children.Add(more);
         }
 
+        left.Margin = new Thickness(4, 0, 0, 0);
+        right.Margin = new Thickness(0, 0, 4, 0);
         More(left, SceneSheet.Grid, "参考网格 · 自动密度与固定间距");
         snapButton = Add(left, MagnetGlyph, "吸附", "", () =>
         {
@@ -85,21 +91,25 @@ sealed partial class Studio
         More(right, SceneSheet.Gizmos, "Gizmos · 手柄、描边与辅助显示");
         SyncSceneToggles();
 
-        void Resize()
+        int density = -1;
+        sizeSceneToolbar = width =>
         {
-            bool compact = view.Bounds.Width < 568;
+            home.IsVisible = width >= 340;
+            focus.IsVisible = width >= 300;
+            int next = width < 405 ? 0 : width < 555 ? 1 : 2;
+            if (next == density) return;
+            density = next;
+            bool compact = density < 2;
             foreach (var (b, glyph, text, arrow) in responsive)
             {
-                b.Padding = new Thickness(compact ? 6 : 8, 1);
-                var content = Caption(glyph, compact ? "" : text, "E1E3E5", 13);
-                if (arrow) content.Children.Add(VectorIcon("M0 0L4 4L8 0", "DBDCDF", 8));
+                b.Padding = new Thickness(compact ? 5 : 7, 1);
+                bool showLabel = !compact || density == 1 && (arrow || b == handlesButton);
+                var content = Caption(glyph, showLabel ? text : "", "E1E3E5", 13);
+                if (arrow) content.Children.Add(VectorIcon(ChevronIcon, "DBDCDF", 8));
                 b.Content = content;
             }
-            home.IsVisible = view.Bounds.Width >= 365;
-            focus.IsVisible = view.Bounds.Width >= 330;
-        }
-        view.SizeChanged += (_, _) => { Resize(); CloseScenePopup(); };
-        Resize();
+        };
+        sizeSceneToolbar(0);
         AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (openSheet is not { } sheet || e.Source is not Visual source) return;
@@ -119,6 +129,7 @@ sealed partial class Studio
     void SyncSceneToggles()
     {
         snapButton.Background = Ink(view.SnapEnabled ? Blue : "484848");
+        sheetButtons[SceneSheet.Snap].Background = Ink(openSheet == SceneSheet.Snap || view.VertexSnap || view.SurfaceSnap ? Blue : "47484A");
         Describe(snapButton, (view.SnapEnabled ? "关闭" : "开启") + "增量吸附   ·   Ctrl 暂时反转");
         handlesButton.Background = Ink(view.Gizmos ? Blue : "484848");
         Describe(handlesButton, view.Gizmos ? "隐藏变换手柄" : "显示变换手柄");
@@ -129,6 +140,7 @@ sealed partial class Studio
         if (openSheet is not { } sheet) return;
         openSheet = null;
         sheetButtons[sheet].Background = Ink("484848");
+        SyncSceneToggles();
         if (scenePopup.IsKeyboardFocusWithin) view.Focus();
         if (scenePopup.Parent is Grid root) root.Children.Remove(scenePopup);
         scenePopup.Child = null;

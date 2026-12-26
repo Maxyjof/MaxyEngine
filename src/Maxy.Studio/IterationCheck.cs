@@ -1,5 +1,7 @@
 using Maxy.Runtime;
 using System.Diagnostics;
+using Avalonia;
+using Avalonia.Media.Imaging;
 
 namespace Maxy.Studio;
 
@@ -27,6 +29,11 @@ sealed partial class Studio
             File.WriteAllText(report, "Rider: " + FindRider() + Environment.NewLine);
             var file = Path.Combine(project.Root, "Code", "Sway.cs");
             var source = File.ReadAllText(file);
+            var fallback = compiler.BuildIssues(
+                $"Sway.cs(5,11): warning CS0219: unused [{RiderProject}]\n{file}(9,14): 错误 CS0103: missing [{RiderProject}]\nCSC : error CS5001: missing entry point").ToArray();
+            if (fallback is not [{ Error: false, Line: 5, Column: 11 }, { Error: true, Line: 9, Column: 14 }, { Error: true, File: null }]
+                || fallback[0].File != file || fallback[1].File != file)
+                throw new Exception("MSBuild locations and severity");
             var scene = new Document([new Node("Sway Test", "Cube")
                 { Components = new() { ["Sway"] = new() } }]);
             Edit(scene);
@@ -46,6 +53,35 @@ sealed partial class Studio
                 File.AppendAllText(report, $"F5 to first rendered game frame {elapsed.Elapsed.TotalMilliseconds:F1} ms\n");
                 Toggle();
             }
+            await VerifyConsolePanel(file, source, dir);
+            File.AppendAllText(report, "PASS console levels, search, collapse, source, error pause, clear and detach\n");
+            // A successful build with warnings must still load and keep its location in the console.
+            File.WriteAllText(file, "#warning 请检查移动速度是否适合当前关卡\n" + source);
+            RequestScripts(false);
+            await Until(() => !compiling && !scriptsPending && Speed() == 2);
+            bool HasDiagnostic(LogLevel level, string id, int line) => entries.Any(item =>
+                item.Level == level && item.Message.Contains(id) && item.File == file && item.Line == line && item.Column > 0);
+            if (failed || !HasDiagnostic(LogLevel.Warning, "CS1030", 1)) throw new Exception("Lost Roslyn warning");
+            RequestScripts(false);
+            await Until(() => !compiling && !scriptsPending);
+            if (entries.Count(item => item.Message.Contains("CS1030")) != 1) throw new Exception("Repeated warning on unchanged build");
+            var broken = source.Replace("time += deltaSeconds;", "time += missingDelta;");
+            int badLine = Array.FindIndex(broken.Split('\n'), line => line.Contains("missingDelta")) + 1;
+            File.WriteAllText(file, broken);
+            Toggle();
+            await Until(() => failed && !compiling && !scriptsPending);
+            if (!HasDiagnostic(LogLevel.Error, "CS0103", badLine) || view.Game != null)
+                throw new Exception("Lost Roslyn error location");
+            await Task.Delay(180);
+            using (var frame = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            {
+                frame.Render(this);
+                frame.Save(Path.Combine(dir, "console-diagnostics.png"), new PngBitmapEncoderOptions());
+            }
+            File.AppendAllText(report, "PASS compiler warning, unchanged check, error location, MSBuild parsing\n");
+            File.WriteAllText(file, source.Replace("Speed { get; set; } = 2;", "Speed { get; set; } = 4;"));
+            RequestScripts(false);
+            await Until(() => !failed && !compiling && !scriptsPending && Speed() == 4);
             File.WriteAllText(file, source.Replace("class Sway", "class Unlinked"));
             Toggle();
             await Until(() => failed && !compiling);

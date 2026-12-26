@@ -1,7 +1,4 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
-using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Threading;
 using Maxy.Runtime;
 
@@ -15,6 +12,22 @@ sealed partial class Studio
     FileSystemWatcher? watcher;
     bool scriptsPending, compiling, playRequested, reloadNeeded, failed;
     Action? refreshFiles, showErrors;
+    ScriptIssue[] lastIssues = [];
+
+    void PublishDiagnostics(ScriptBuild result)
+    {
+        // A window activation or F5 can check unchanged sources again. Keep the real occurrence count.
+        if (result.Issues.Length > 0 && (!result.Issues.SequenceEqual(lastIssues) ||
+            !entries.Any(e => e.File == result.Issues[^1].File && e.Message == result.Issues[^1].Message)))
+        {
+            foreach (var issue in result.Issues)
+                Log(issue.Message, issue.Error ? LogLevel.Error : LogLevel.Warning, issue.Detail,
+                    issue.File, issue.Line, issue.Column);
+        }
+        lastIssues = result.Issues;
+        if (!result.Success && !result.Issues.Any(i => i.Error))
+            Log(result.Message.Split('\n')[0].TrimEnd(), LogLevel.Error, result.Message);
+    }
 
     void StartScripts()
     {
@@ -33,7 +46,7 @@ sealed partial class Studio
             Activated += (_, _) => { if (view.Game == null) Dirty(); };
             RequestScripts(false);
         }
-        catch (Exception ex) { Log("脚本监视失败  " + ex.Message); }
+        catch (Exception ex) { Log("脚本监视失败  " + ex.Message, LogLevel.Error, ex.ToString()); }
     }
 
     static bool IsSource(string? name) => name != null &&
@@ -81,11 +94,10 @@ sealed partial class Studio
                 if (scriptLifetime.IsCancellationRequested) return;
                 reloadNeeded |= result.Changed && result.Success;
                 if (scriptsPending) continue;
+                PublishDiagnostics(result);
                 if (!result.Success)
                 {
                     failed = true;
-                    foreach (var line in result.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(30))
-                        Log(line.TrimEnd());
                     showErrors?.Invoke();
                     return;
                 }
@@ -107,7 +119,7 @@ sealed partial class Studio
             if (!scriptLifetime.IsCancellationRequested)
             {
                 failed = true;
-                Log("脚本更新失败，已保留当前场景   " + ex.GetBaseException().Message);
+                Log("脚本更新失败，已保留当前场景   " + ex.GetBaseException().Message, LogLevel.Error, ex.ToString());
                 showErrors?.Invoke();
             }
         }
@@ -144,17 +156,6 @@ sealed partial class Studio
             candidate.Dispose();
             throw;
         }
-        try { old.Dispose(); } catch (Exception ex) { Log("旧模块释放失败  " + ex.Message); }
-    }
-
-    void LinkDiagnostic(Control line, string message)
-    {
-        var match = Regex.Match(message, @"^(.+?\.cs)\((\d+),\d+\):", RegexOptions.IgnoreCase);
-        if (!match.Success || !int.TryParse(match.Groups[2].Value, out var number)) return;
-        var path = match.Groups[1].Value;
-        if (!File.Exists(path)) return;
-        line.Cursor = new Cursor(StandardCursorType.Hand);
-        ToolTip.SetTip(line, "双击在 Rider 中定位");
-        line.DoubleTapped += (_, _) => OpenSource(path, number);
+        try { old.Dispose(); } catch (Exception ex) { Log("旧模块释放失败  " + ex.Message, LogLevel.Warning, ex.ToString()); }
     }
 }

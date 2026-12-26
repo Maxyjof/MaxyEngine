@@ -54,6 +54,19 @@ sealed partial class Studio
         Describe(button, tip);
         return button;
     }
+    void SyncFileState()
+    {
+        bool running = view.Game != null;
+        bool dirty = saved != EditableScene;
+        fileState.Text = running ? paused ? "已暂停  ·  临时修改" : "运行中  ·  临时修改" : dirty ? "未保存" : "已保存";
+        var color = running ? paused ? "FFD084" : "AFD8FF" : dirty ? "FFD084" : "B6BBC1";
+        fileState.Foreground = Ink(color);
+        stateLight.Fill = Ink(color);
+        Describe(fileState, running ? "停止试玩时将还原临时修改" : dirty ? "场景尚未保存，按 Ctrl+S 保存" : "场景已保存");
+    }
+
+    readonly Avalonia.Controls.Shapes.Ellipse stateLight = new() { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center };
+
     void Transport()
     {
         bool running = view.Game != null;
@@ -62,9 +75,12 @@ sealed partial class Studio
             Data = Geometry.Parse(data), Stretch = Stretch.Fill, Width = width, Height = height, Fill = Ink("F0F0F0")
         };
         play.Content = running ? Symbol("M0 0 H10 V10 H0 Z", 10, 10) : Symbol(PlayPath, 10, 12);
-        play.Background = Ink(running ? "336C9E" : "494949");
+        SyncFileState();
+        play.Background = Ink(running ? "326FAD" : "505153");
         pause.IsEnabled = running;
-        pause.Opacity = running ? 1 : .42; pause.Background = Ink(paused ? Blue : "494949");
+        pause.Opacity = running ? 1 : .52;
+        pause.Background = Ink(paused ? "336C9E" : "48494B");
+        advance.Background = Ink("48494B");
         pause.Content = paused ? Symbol(PlayPath, 10, 12) : Symbol("M0 0 H3 V11 H0 Z M7 0 H10 V11 H7 Z", 10, 11);
         advance.Content = Symbol("M0 0 L9 6 L0 12 Z M10 0 H12 V12 H10 Z", 12, 12);
 
@@ -72,6 +88,52 @@ sealed partial class Studio
         Describe(pause, (paused ? "继续" : "暂停") + "    Ctrl + Shift + P");
         Describe(advance, (running ? "前进一帧并暂停" : "启动并步进一帧") + "    Ctrl + Alt + P");
     }
+    async Task VerifyToolbarSizing(Action<string> screenshot)
+    {
+        if (view.GameTab || project.ModuleName != "Sandbox") return;
+        var dual = dock.Dual;
+        var game = dual ? liveGame.Children.OfType<Border>().First() : gameStrip;
+        var sceneWidth = sceneStrip.MaxWidth;
+        var gameWidth = game.MaxWidth;
+        static void Validate(Control strip)
+        {
+            var grid = (Grid)((Border)strip).Child!;
+            var left = (StackPanel)grid.Children[0];
+            var right = (StackPanel)grid.Children[1];
+            double edge = left.Bounds.Left + left.Children.Where(c => c.IsVisible).Max(c => c.Bounds.Right);
+            if (edge > right.Bounds.Left + 1 || right.Bounds.Right > grid.Bounds.Width + 1)
+                throw new Exception($"Toolbar overlap at {strip.Bounds.Width}: {edge} / {right.Bounds.Left}");
+        }
+        try
+        {
+            foreach (var width in new[] { 300, 410, 555, 610 })
+            {
+                sceneStrip.MaxWidth = game.MaxWidth = width;
+                await Task.Delay(100);
+                Validate(sceneStrip);
+                if (dual) Validate(game);
+            }
+            if (!dual)
+            {
+                Tab(true);
+                foreach (var width in new[] { 300, 410, 555, 610 })
+                {
+                    game.MaxWidth = width;
+                    await Task.Delay(100);
+                    Validate(game);
+                }
+            }
+        }
+        finally
+        {
+            sceneStrip.MaxWidth = sceneWidth;
+            game.MaxWidth = gameWidth;
+            Tab(false);
+        }
+        await Task.Delay(100);
+        screenshot("toolbar");
+    }
+
     void Guide(bool visible)
     {
         tutorial.IsVisible = visible;
@@ -119,7 +181,7 @@ sealed partial class Studio
         {
             var item = Command(icon, "", (shortcut == "Q" ? "手形工具" : name) + "   " + shortcut, () => toolShortcut(name));
             item.Content = VectorIcon(icon, "EBEDF0", 16);
-            item.Tag = name; item.Height = 25; item.Width = 30; item.Padding = new(4, 2);
+            item.Tag = name; item.Height = 26; item.Width = 29; item.Padding = new(4, 2);
             rail.Children.Add(item);
         }
         palette = Box(rail, "282A2D", 2, 4); palette.Margin = new(8);
@@ -127,15 +189,25 @@ sealed partial class Studio
         palette.VerticalAlignment = VerticalAlignment.Top; palette.HorizontalAlignment = HorizontalAlignment.Left;
         screen.Children.Add(palette);
         navigation = Box(Label(FlyHint, White, 11), "DC272B30", 0, 3);
-        navigation.Padding = new(9, 5);
+        navigation.Padding = new(8, 4);
         navigation.IsHitTestVisible = false; navigation.Margin = new(9); navigation.VerticalAlignment = VerticalAlignment.Bottom;
         navigation.HorizontalAlignment = HorizontalAlignment.Left; screen.Children.Add(navigation);
+        screen.SizeChanged += (_, _) => UpdateNavigationHint();
 
     }
+    void UpdateNavigationHint()
+    {
+        var width = view.Bounds.Width;
+        navigation.Opacity = view.Bounds.Height >= 155 ? 1 : 0;
+        if (navigation.Child is TextBlock guide)
+            guide.Text = width < 360 ? "F1  操作指南" :
+                view.Orthographic ? "右键环绕    中键平移    F1 帮助" : FlyHint;
+    }
+
     void SetTool(string name)
     {
         view.Tool = name;
-        foreach (var item in rail.Children.OfType<Button>()) item.Background = Equals(item.Tag, name) ? Ink("376C9C") : Ink("414347");
+        foreach (var item in rail.Children.OfType<Button>()) item.Background = Equals(item.Tag, name) ? Ink("356A9D") : Ink("434548");
         view.InvalidateVisual();
     }
 }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Maxy;
 using Maxy.Rendering;
 using Maxy.Runtime;
 
@@ -159,6 +160,36 @@ try
 }
 catch (InvalidDataException) { }
 Console.WriteLine("PASS project-only reflection, inspector cache, explicit registration, lifecycle and isolated dictionaries");
+
+var diagnosticNode = root with { Components = new() { [nameof(DiagnosticExample)] = new() } };
+var diagnosticScene = new Document([diagnosticNode]);
+List<ScriptLog> firstLogs = [], secondLogs = [];
+using (var first = Playback.Start(module, diagnosticScene, firstLogs.Add))
+{
+    using (var second = Playback.Start(module, diagnosticScene, secondLogs.Add))
+    {
+        second.Step(default);
+        if (firstLogs.Count != 0 || secondLogs.Count != 4 ||
+            secondLogs[0] is not { Level: ScriptLogLevel.Info, Message: "开始", Detail: "" } ||
+            secondLogs[1].Level != ScriptLogLevel.Warning || secondLogs[2].Level != ScriptLogLevel.Error ||
+            secondLogs[3] is not { Level: ScriptLogLevel.Error, Message: "命令失败" } ||
+            !secondLogs[3].Detail.Contains("参数无效") || !secondLogs[3].Detail.Contains(nameof(InvalidOperationException)))
+            throw new Exception("Script log levels, exception text or isolation");
+        if (secondLogs.Any(e => e.EntityId != root.Id || e.EntityName != root.Name ||
+            e.Component != nameof(DiagnosticExample) || Path.GetFileName(e.File) != "DiagnosticExample.cs" ||
+            e.Member != "Start" || e.Line <= 0) || secondLogs.Select(e => e.Line).Distinct().Count() != 4)
+            throw new Exception("Script log entity or source metadata");
+    }
+    if (secondLogs.Count != 5 || secondLogs[^1] is not { Member: "OnDestroy", Message: "停止" })
+        throw new Exception("Teardown logs");
+    first.Step(default);
+    first.Step(default);
+    if (firstLogs.Count != 5 || firstLogs[^1].Component != "DynamicScript" || secondLogs.Count != 5)
+        throw new Exception("Dynamic script or cross-session leakage");
+}
+using (var silent = Playback.Start(module, diagnosticScene)) silent.Step(default);
+if (firstLogs.Count != 6 || secondLogs.Count != 5) throw new Exception("Headless listener leakage");
+Console.WriteLine("PASS component log levels, caller metadata, dynamic scripts, teardown and isolated sinks");
 
 public sealed class Drift : Behaviour
 {

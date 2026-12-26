@@ -10,8 +10,8 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
-    readonly Grid consoleRows = new() { RowDefinitions = new("23,*") };
-    readonly Grid liveGame = new() { RowDefinitions = new("23,*") };
+    readonly Grid consoleRows = new() { RowDefinitions = new("25,*") };
+    readonly Grid liveGame = new() { RowDefinitions = new("26,*") };
     readonly TextBlock previewHud = Label("", White, 12, true);
     readonly Button layoutChoice = Btn("布局  ▾", () => { });
     Viewport? second;
@@ -55,14 +55,14 @@ sealed partial class Studio
         {
             if (Locked()) return;
             var i = view.Selected;
-            if (i < 0 || view.Selection.Count != 1) { Log("请只选择一个对象"); return; }
+            if (i < 0 || view.Selection.Count != 1) { Log("请只选择一个对象", LogLevel.Warning); return; }
             var n = view.Scene.Items[i];
-            if (!project.Module.Prefabs.First(p => p.Kind == n.Kind).Scriptable || n.Components.ContainsKey(pair.Key)) { Log("此对象不可添加该组件"); return; }
+            if (!project.Module.Prefabs.First(p => p.Kind == n.Kind).Scriptable || n.Components.ContainsKey(pair.Key)) { Log("此对象不可添加该组件", LogLevel.Warning); return; }
             var nodes = view.Scene.Items.ToArray();
             nodes[i] = n with { Components = new(n.Components) { [pair.Key] = new(pair.Value) } };
             Edit(view.Scene with { Items = nodes });
         }))).ToArray());
-        Group("窗口", ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
+        Group("窗口", ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
         Group("帮助", ("快速入门      F1", () => Guide(true)));
         return menu;
     }
@@ -83,19 +83,12 @@ sealed partial class Studio
     }
     void SetupDual(Grid left, Grid center)
     {
-        var log = new StackPanel();
-        Put(consoleRows, Box(Label("  ▤  控制台", White, 12), Inset, 3), 0);
-        Put(consoleRows, new ScrollViewer { Content = log }, 0, 1);
-        consoleChanged = () =>
-        {
-            if (!consoleRows.IsVisible) return;
-            log.Children.Clear();
-            foreach (var line in ConsoleLines().Reverse().Take(40))
-            {
-                var label = Label(line, White, 12); label.TextTrimming = TextTrimming.CharacterEllipsis;
-                ToolTip.SetTip(label, line); log.Children.Add(Box(label, log.Children.Count % 2 == 0 ? "393939" : "414141", 6));
-            }
-        };
+        var header = Caption(ConsoleIcon, "控制台", White, 14);
+        header.Margin = new(7, 0);
+        var expand = Command(ExpandConsoleIcon, "", "独立控制台   Ctrl+Shift+C", OpenConsole);
+        expand.Background = Brushes.Transparent;
+        Put(consoleRows, Box(Columns("*,Auto", header, expand), Inset, 0), 0);
+        Put(consoleRows, BuildConsole(), 0, 1);
         var dualScreen = new Grid { ClipToBounds = true };
         var host = new Grid { ClipToBounds = true };
         dualScreen.Children.Add(host);
@@ -124,8 +117,10 @@ sealed partial class Studio
                 second.BindGameInput(z => { outputZoom = z; view.SetOutput(outputFormat, z); SyncGameControls(true); });
                 second.SetOutput(outputFormat, outputZoom);
                 host.Children.Add(second); host.Children.Add(badge);
-                consoleChanged();
+
             }
+            arrangeAssetTabs?.Invoke(dual);
+            RefreshConsole();
             Tab(view.Game != null && !dual);
         }
         dock.StoreRatios = () =>

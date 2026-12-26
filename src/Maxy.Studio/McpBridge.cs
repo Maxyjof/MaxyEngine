@@ -83,7 +83,7 @@ sealed partial class Studio
             {
                 if (bridge != owner) return;
                 bridge = null;
-                Log("MCP 连接失败  " + ex.Message);
+                Log("MCP 连接失败  " + ex.Message, LogLevel.Error, ex.ToString());
             });
         }
         finally { owner.Dispose(); }

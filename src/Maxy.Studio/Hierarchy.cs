@@ -19,13 +19,16 @@ sealed partial class Studio
     static Control SearchField(TextBox input, string placeholder)
     {
         input.PlaceholderText = placeholder;
-        input.Height = 19;
+        input.Height = 20;
         input.MinHeight = 0;
         input.Padding = new Thickness(22, 0, 20, 0);
         input.BorderThickness = new Thickness(1);
         input.BorderBrush = Ink("262626");
         input.Background = Ink("303134");
-        input.CornerRadius = new CornerRadius(8);
+        input.CornerRadius = new CornerRadius(5);
+        input.Foreground = Ink(White);
+        input.GotFocus += (_, _) => input.BorderBrush = Ink("5E9BDC");
+        input.LostFocus += (_, _) => input.BorderBrush = Ink("262626");
         input.VerticalContentAlignment = VerticalAlignment.Center;
         var magnifier = VectorIcon("M13 13 L18 18 M8 1 A7 7 0 1 1 7.99 1", "B4B4B4", 11);
         magnifier.HorizontalAlignment = HorizontalAlignment.Left;
@@ -41,7 +44,8 @@ sealed partial class Studio
         clear.MinHeight = clear.MinWidth = 0;
         clear.IsVisible = !string.IsNullOrEmpty(input.Text);
         input.TextChanged += (_, _) => clear.IsVisible = !string.IsNullOrEmpty(input.Text);
-        ToolTip.SetTip(clear, "清空搜索");
+        Describe(clear, "清空搜索");
+        Avalonia.Automation.AutomationProperties.SetName(input, placeholder);
         return new Grid { Margin = new(5, 0, 6, 0), Children = { input, magnifier, clear } };
     }
 
@@ -54,8 +58,6 @@ sealed partial class Studio
         VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center
     };
-
-
 
     void HierarchyMenu(Control anchor, bool row)
     {
@@ -91,7 +93,7 @@ sealed partial class Studio
 
     Control Hierarchy()
     {
-        var panel = new Grid { Background = Ink(PanelColor), RowDefinitions = new("25,*"), ClipToBounds = true };
+        var panel = new Grid { Background = Ink(PanelColor), RowDefinitions = new("26,*"), ClipToBounds = true };
         var filter = SearchField(search, "搜索对象或组件");
         search.TextChanged += (_, _) => Tree();
         search.KeyDown += (_, e) =>
@@ -111,7 +113,7 @@ sealed partial class Studio
         create.Content = icons;
         ToolTip.SetTip(create, "添加对象");
         create.Click += (_, _) => { if (!Locked()) HierarchyMenu(create, false); };
-        var toolbar = Box(Columns("36,*", create, filter), "404040", 0);
+        var toolbar = Box(Columns("36,*", create, filter), "3C3C3C", 0);
         toolbar.BorderBrush = Ink("222222");
         toolbar.BorderThickness = new Thickness(0, 0, 0, 1);
         Put(panel, toolbar, 0);
@@ -134,7 +136,7 @@ sealed partial class Studio
         b.Padding = new Thickness(0);
         b.Background = Brushes.Transparent;
         b.Content = TreeArrow(folded);
-        ToolTip.SetTip(b, folded ? "展开" : "折叠");
+        Describe(b, folded ? "展开" : "折叠");
         return b;
     }
 
@@ -164,15 +166,23 @@ sealed partial class Studio
             }
         }
 
-        var root = Label(Path.GetFileNameWithoutExtension(project.ScenePath) + (view.Game != null ? "    试玩" : saved == view.Scene ? "" : "*"), White, 12, true);
+        var root = Label(Path.GetFileNameWithoutExtension(project.ScenePath) + (view.Game == null && saved != view.Scene ? " *" : ""), White, 12, true);
+        ToolTip.SetTip(root, project.ScenePath);
         root.TextTrimming = TextTrimming.CharacterEllipsis;
         var counter = Label(filter ? $"{matches.Count}/{nodes.Length}" : nodes.Length.ToString(), "A9A9A9", 11);
         var toggleScene = Twist(sceneFolded && !filter, () => { sceneFolded = !sceneFolded; Tree(); });
         toggleScene.IsEnabled = !filter;
-        var heading = Columns("16,20,*,Auto", toggleScene, VectorIcon(SceneIcon, White, 13), root, counter);
-        heading.Height = 20;
-        heading.Margin = new Thickness(5, 0, 8, 0);
-        tree.Children.Add(Box(heading, "424242", 0));
+        ToolTip.SetTip(counter, filter ? "匹配数 / 场景对象总数" : "场景对象总数");
+        var mode = Label("试玩", "A6D3FF", 11);
+        mode.IsVisible = view.Game != null;
+        mode.Margin = new Thickness(6, 0, 8, 0);
+        var heading = Columns("16,22,*,Auto,Auto", toggleScene, VectorIcon(SceneIcon, White, 14), root, mode, counter);
+        heading.Height = 23;
+        heading.Margin = new Thickness(5, 0, 9, 0);
+        var sceneRow = Box(heading, "424242", 0);
+        sceneRow.BorderThickness = new Thickness(0, 0, 0, 1);
+        sceneRow.BorderBrush = Ink("303030");
+        tree.Children.Add(sceneRow);
         if (!filter && sceneFolded) return;
         if (nodes.Length == 0 || (filter && matches.Count == 0))
         {
@@ -202,7 +212,7 @@ sealed partial class Studio
                 else prefix.Children.Add(new Border { Width = 14 });
                 var name = Label(node.Name, selected ? "FFFFFF" : filter && !matches.Contains(node.Id) ? "9A9A9A" : "D5D5D5", 12);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var entry = Columns("21,*,Auto", ObjectGlyph(p), name);
+                var entry = Columns("23,*,Auto", ObjectGlyph(p), name);
                 if (node.Components.Count != 0 || !string.IsNullOrEmpty(node.Script))
                 {
                     var scripts = node.Components.Keys.Select(k => k + (node.DisabledComponents.Contains(k) ? "（已禁用）" : ""))
@@ -212,11 +222,12 @@ sealed partial class Studio
                     ToolTip.SetTip(glyph, string.Join("  ·  ", scripts));
                     Put(entry, glyph, 2);
                 }
-                entry.Margin = new Thickness(2, 0, 6, 0);
+                entry.Margin = new Thickness(0, 0, 8, 0);
                 entry.Background = Brushes.Transparent;
                 ToolTip.SetTip(entry, $"{node.Name}  ·  {p.Title}    双击聚焦");
-                var cell = Box(Columns("Auto,*", prefix, entry), selected ? "2B5D87" : PanelColor, 0);
-                cell.Height = 20;
+                var cell = Box(Columns("Auto,*", prefix, entry), selected ? "2D5E8B" : PanelColor, 0);
+                cell.Height = 21;
+                Avalonia.Automation.AutomationProperties.SetName(cell, $"{node.Name} · {p.Title}");
                 if (!selected)
                 {
                     cell.PointerEntered += (_, _) => cell.Background = Ink("444444");
@@ -228,9 +239,9 @@ sealed partial class Studio
                     if (!view.Selection.Contains(index)) Select([index], false);
                     HierarchyMenu(tree, true);
                 };
-                entry.PointerPressed += (_, e) =>
+                cell.PointerPressed += (_, e) =>
                 {
-                    if (!e.GetCurrentPoint(entry).Properties.IsLeftButtonPressed) return;
+                    if (e.Handled || !e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) return;
                     int start = selectionAnchor.HasValue ? visibleNodes.FindIndex(i => nodes[i].Id == selectionAnchor.Value) : -1;
                     if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && start >= 0)
                     {

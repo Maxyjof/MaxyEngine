@@ -71,7 +71,7 @@ sealed partial class Studio
         {
             preferences = new();
             preferenceError = "偏好设置无法读取。点击「恢复默认值」后保存可修复。";
-            Log(preferenceError + "  " + ex.Message);
+            Log(preferenceError + "  " + ex.Message, LogLevel.Error, ex.ToString());
         }
         ApplyPreferences(null);
     }
