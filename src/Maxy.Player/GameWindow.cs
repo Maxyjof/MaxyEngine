@@ -56,6 +56,7 @@ sealed partial class GameWindow : Window
     public GameWindow(GameProject game, PlayerOptions launch)
     {
         project = game;
+        gameUI.ProjectRoot = game.Root;
         verifyDirectory = launch.Verify ? launch.VerificationDirectory ?? project.Root : null;
         settings = BuildSettings.Load(game.Root);
         settings.EnsureSupported();
@@ -110,6 +111,16 @@ sealed partial class GameWindow : Window
         }
         surface.PointerPressed += (_, e) =>
         {
+            if (!paused && play.Result == null && surface.PresentedCamera != default &&
+                e.GetCurrentPoint(surface).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed &&
+                Playback.VisualState(project.Scene, play).Game is IUiSurfaceInput handler)
+            {
+                var point = e.GetPosition(surface);
+                var uv = new Vector2((float)(point.X / surface.Bounds.Width), (float)(point.Y / surface.Bounds.Height));
+                try { e.Handled = handler.PressSurface(uv, surface.PresentedCamera); }
+                catch (Exception ex) { gameUI.CallbackError?.Invoke(ex); }
+                return;
+            }
             if (paused || !e.GetCurrentPoint(surface).Properties.IsRightButtonPressed ||
                 GameCamera.LookTarget(project.Scene, play) == null) return;
             last = e.GetPosition(surface);

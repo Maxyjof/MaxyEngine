@@ -33,7 +33,7 @@ public void OnUiEvent(string id, GameUI.Element element)
 }
 ```
 
-布局可与 [C# 创建的 UI](55-GameUI.md) 共存。Studio 和桌面播放器共享布局加载与控件展示。保存会校验文件并原子替换，导出时仅包含项目实际存在的有效布局。当前每项目一个布局，尚未支持运行时热编辑、任意子控件自由定位和世界空间画布。
+布局可与 [C# 创建的 UI](55-GameUI.md) 共存。Studio 和桌面播放器共享布局加载与控件展示。保存会校验文件并原子替换，导出时仅包含项目实际存在的有效布局。[多布局与共享样式](62-UIAssets.md)支持按文件编辑和合并加载，尚未支持运行时热编辑、任意子控件自由定位和世界空间画布。
 
 ## 验证
 
@@ -43,4 +43,4 @@ dotnet run -c Release --file tests/Verify-UiDocument.cs --artifacts-path work/ui
 & "$dir/Maxy.exe" --verify --verify-iteration
 ```
 
-文档与导出检查通过 25 项。Studio 迭代检查覆盖缩放画布上的拖动、撤销重做、预览和保存重载。另在有游戏回调的 UIPlayground 项目使用 `--verify --verify-game-ui --verify-ui-events --project "<项目目录>/Game.maxy"` 验证速度滑条、指示器、开始按钮及双视图状态。可通过[模板与实例](60-UITemplates.md)复用控件。下一步完善多分辨率布局和画布缩放手柄。
+文档与导出检查通过 25 项。Studio 迭代检查覆盖缩放画布上的拖动、撤销重做、预览和保存重载。另在有游戏回调的 UIPlayground 项目使用 `--verify --verify-game-ui --verify-ui-events --project "<项目目录>/Game.maxy"` 验证速度滑条、指示器、开始按钮及双视图状态。可通过[模板与实例](60-UITemplates.md)复用控件。选中根面板后可拖动八向手柄，Alt 暂停智能吸附。

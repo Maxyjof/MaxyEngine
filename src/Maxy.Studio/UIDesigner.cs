@@ -92,12 +92,13 @@ sealed partial class Studio
         readonly GuideGrid guides = new();
         readonly ComboBox resolution;
         readonly HashSet<string> collapsed = [];
-        readonly string path;
+        string path;
+        string activeFile = UiDocument.FileName;
         string? disk;
         UiDocument document, full, saved;
         string? selected;
         bool interactive, confirming;
-        (UiNode Panel, Point Start, IPointer Pointer)? drag;
+        Manipulation? drag;
         UI.Root? layout;
         readonly Studio Window;
         internal Grid Surface { get; }
@@ -114,9 +115,10 @@ sealed partial class Studio
         public LayoutEditor(Studio owner)
         {
             root = owner.project.Root;
+            canvas.ProjectRoot = root;
             path = Path.Combine(root, UiDocument.FileName);
             disk = ReadDisk();
-            document = full = saved = UiDocument.Load(root) ?? new();
+            document = full = saved = UiDocument.Load(root, activeFile) ?? new();
             selected = document.Panels.FirstOrDefault()?.Id;
             Window = owner;
             var shell = new Grid { RowDefinitions = new("46,1,*,1,33") };
@@ -131,6 +133,7 @@ sealed partial class Studio
             tools.Children.Add(undoButton); tools.Children.Add(redoButton);
             templates = Tool(StackIcon, "模板 ▾", "将当前面板设为模板、添加实例或编辑共享内容。", TemplateMenu);
             tools.Children.Add(templates);
+            AddAssetTools(tools);
             var modes = Row(7);
             resolution = new ComboBox
             {
@@ -173,12 +176,13 @@ sealed partial class Studio
             bar.Margin = new(12,0,8,0);
             Put(middle, Box(bar, "303135", 0), 0);
             stage.Children.Add(guides); stage.Children.Add(canvas); stage.Children.Add(outline);
+            BuildHandles();
             var fit = new Viewbox { Child = stage, Stretch = Stretch.Uniform, Margin = new(16) };
             fit.SizeChanged += (_, _) => UpdateSize(fit);
             Put(middle, fit, 0, 1);
             welcome = StartPanel();
             Put(middle, welcome, 0, 1);
-            var tips = Label("单击选择控件    ·    拖动画布面板或层级控件    ·    Shift 对齐 8 px 网格", Gray, 12);
+            var tips = Label("拖动面板边点缩放    ·    Shift 网格    ·    Alt 暂停吸附", Gray, 12);
             tips.Margin = new(12,0); tips.TextTrimming = TextTrimming.CharacterEllipsis;
             Put(middle, tips, 0, 2);
             Put(shell, Columns("225,1,*,1,280", left, new Border(), middle, new Border(), right), 0, 2);
@@ -203,7 +207,9 @@ sealed partial class Studio
             ("文本", "M3 5V2H17V5M10 2V18M6 18H14"), ("按钮", "M1 4H19V16H1Z M6 10H14"),
             ("开关", "M2 2H18V18H2Z M5 10L9 14L15 6"),
             ("滑动条", "M1 10H9M15 10H19M9 6H15V14H9Z"), ("进度条", "M1 6H19V14H1Z M4 10H11"),
-            ("输入框", "M1 4H19V16H1Z M5 7V13"), ("下拉框", "M1 4H19V16H1Z M11 9L14 12L17 9")
+            ("输入框", "M1 4H19V16H1Z M5 7V13"), ("下拉框", "M1 4H19V16H1Z M11 9L14 12L17 9"),
+            ("图片", "M2 3H18V17H2Z M2 15L8 9L12 13L15 10L18 13 M13 6H15V8H13Z"),
+            ("滚动视图", "M2 2H18V18H2Z M5 6H12 M5 10H12 M5 14H12 M15 5V11")
         ];
 
         static UiNode Make(UiKind kind)
@@ -215,6 +221,7 @@ sealed partial class Studio
                 Text = kind is UiKind.Label or UiKind.Button or UiKind.Toggle ? name : "",
                 Value = kind is UiKind.Slider or UiKind.Progress ? 60 : 0,
                 Width = kind == UiKind.Panel ? 256 : null,
+                Height = kind switch { UiKind.Scroll => 160, UiKind.Image => 96, _ => null },
                 Placeholder = kind == UiKind.Input ? "请输入内容" : "",
                 Anchor = UI.Anchor.Center
             };
@@ -227,7 +234,7 @@ sealed partial class Studio
             buttons.Children.Add(Tool(GridPath, "示例布局", "添加可编辑的任务与设置面板", Example, true));
             var box = new StackPanel { Spacing = 14, Margin = new(18) };
             box.Children.Add(Label("创建项目界面", White, 18, true));
-            box.Children.Add(Label("布局保存在项目根目录的 UI.layout.json", Gray, 12));
+            box.Children.Add(Label("使用上方布局菜单切换项目中的界面文件", Gray, 12));
             box.Children.Add(buttons);
             var card = Box(box, Body, 5, 5);
             card.HorizontalAlignment = HorizontalAlignment.Center;
@@ -331,7 +338,7 @@ sealed partial class Studio
         {
             var item = Current();
             var parent = kind == UiKind.Panel ? null :
-                item?.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column ? item.Value.Node : item?.Parent;
+                item?.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column or UiKind.Scroll ? item.Value.Node : item?.Parent;
             var n = Make(kind);
             if (parent?.TemplateId != null) { Notify("请在模板菜单中编辑共享内容。", true); return; }
             if (parent != null) collapsed.Remove(parent.Id);
@@ -391,9 +398,17 @@ sealed partial class Studio
 
         void Edit(Entry old, UiNode node, bool fromInspector)
         {
+            var next = ReplaceNode(old, node);
+            if (node.Style != null)
+                next = next with { Styles = next.Styles.Select(s => s.Id == node.Style ? UiStyle.Capture(s.Id, node) : s).ToArray() };
+            Change(next, node.Id, fromInspector);
+        }
+
+        UiDocument ReplaceNode(Entry old, UiNode node)
+        {
             var siblings = (old.Parent?.Children ?? document.Panels).ToArray();
             siblings[old.Index] = node;
-            Change(Replace(old.Parent?.Id, siblings), node.Id, fromInspector);
+            return Replace(old.Parent?.Id, siblings);
         }
 
         void History(Stack<Snapshot> from, Stack<Snapshot> to)
@@ -429,6 +444,8 @@ sealed partial class Studio
             templates.Content = editing == null ? "模板 ▾" : "← 返回布局";
             Select(selected, inspector);
         }
+
+        UiNode Styled(UiNode n) => n.Style == null ? n : document.Styles.First(s => s.Id == n.Style).Apply(n);
 
         void Select(string? id, bool inspector = true)
         {
@@ -471,7 +488,7 @@ sealed partial class Studio
             down.IsEnabled = entry is { } x && x.Index + 1 < (x.Parent?.Children ?? document.Panels).Length;
             if (inspector)
                 properties.Child = entry == null ? Box(Label("选择一个控件以编辑属性",Gray,12),Body,16)
-                    : BuildUIInspector(entry.Value.Node, Window.view.Scene.Items, n =>
+                    : BuildUIInspector(Styled(entry.Value.Node), Window.view.Scene.Items, PickImage, n =>
                     {
                         if (Current() is { } prior) Edit(prior, n, prior.Node.WorldTarget == n.WorldTarget);
                     });
@@ -484,9 +501,10 @@ sealed partial class Studio
         {
             if (interactive || selected == null || canvas.ElementBounds(selected) is not { } rect)
             {
-                outline.IsVisible = false;
+                outline.IsVisible = handles.IsVisible = false;
                 return;
             }
+            PositionHandles(rect);
             outline.IsVisible = true;
             outline.Margin = new(rect.X - 2, rect.Y - 2, 0, 0);
             outline.Width = rect.Width + 4;
@@ -504,7 +522,8 @@ sealed partial class Studio
                 document.Panels.LastOrDefault(p => canvas.ElementBounds(p.Id)?.Contains(point) == true)?.Id;
             Select(id);
             if (Current() is not { } item) return;
-            drag = (item.Panel, point, e.Pointer);
+            if (canvas.ElementBounds(item.Panel.Id) is not { } box) return;
+            StartManipulation(item.Panel, box, point, e.Pointer, 0, 0);
             e.Pointer.Capture(canvas);
             e.Handled = true;
         }
@@ -512,27 +531,18 @@ sealed partial class Studio
         void MoveDrag(object? sender, PointerEventArgs e)
         {
             if (drag is not { } d || d.Pointer != e.Pointer || layout?.Find<UI.Panel>(d.Panel.Id) is not { } panel) return;
-            var offset = e.GetPosition(canvas) - d.Start;
-            if (offset.X * offset.X + offset.Y * offset.Y < 4) offset = default;
-            int snap = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 8 : 1;
-            double Snap(double value) => Math.Clamp(Math.Round(value / snap) * snap,-32768,32768);
-            panel.X = Snap(d.Panel.X + offset.X);
-            panel.Y = Snap(d.Panel.Y + offset.Y);
-            canvas.Refresh();
-            Locate();
-            Notify($"{d.Panel.Name}    X {panel.X:0}    Y {panel.Y:0}    ·    Esc 取消移动");
+            UpdateManipulation(d, panel, e.GetPosition(canvas), e.KeyModifiers);
         }
 
         void EndDrag(bool commit)
         {
             if (drag is not { } d) return;
             drag = null;
+            horizontalGuide.IsVisible = verticalGuide.IsVisible = false;
             if (d.Pointer.Captured == canvas) d.Pointer.Capture(null);
-            if (layout?.Find<UI.Panel>(d.Panel.Id) is not { } panel) return;
-            var updated = d.Panel with { X = panel.X, Y = panel.Y };
-            if (updated == d.Panel) return;
+            if (d.Next == d.Panel) return;
             if (!commit) { Refresh(); return; }
-            Change(document with { Panels = document.Panels.Select(p => p == d.Panel ? updated : p).ToArray() }, selected);
+            Change(document with { Panels = document.Panels.Select(p => p == d.Panel ? d.Next : p).ToArray() }, selected);
         }
 
         void TogglePreview()
@@ -567,7 +577,9 @@ sealed partial class Studio
             e.Handled = true;
         }
 
-        string? ReadDisk()
+        string? ReadDisk() => ReadDisk(path);
+
+        static string? ReadDisk(string path)
         {
             var info = new FileInfo(path);
             if (!info.Exists) return null;
@@ -582,7 +594,8 @@ sealed partial class Studio
             {
                 stage.Focus();
                 if (disk != ReadDisk()) throw new IOException("文件已在外部修改。请先重载以防覆盖。");
-                full.Save(root);
+                UiDocument.LoadProject(root, activeFile, full);
+                full.Save(root, activeFile);
                 disk = ReadDisk();
                 saved = full;
                 file.Text = DocumentTitle;
@@ -663,7 +676,7 @@ sealed partial class Studio
             {
                 if (Dirty && !await Confirm(false)) return;
                 var next = ReadDisk();
-                document = full = saved = UiDocument.Load(root) ?? new();
+                document = full = saved = UiDocument.Load(root, activeFile) ?? new();
                 disk = next;
                 editing = null;
                 undo.Clear(); redo.Clear(); collapsed.Clear();
@@ -673,6 +686,23 @@ sealed partial class Studio
                 Notify("已重新加载布局");
             }
             catch (Exception ex) { Notify(ex.GetBaseException().Message, true); }
+        }
+
+        internal async Task VerifyAssets(Action<string> shot)
+        {
+            OpenLayout("Guide.ui.json");
+            await Task.Delay(260);
+            if (canvas.ControlFor("routes") is not ScrollViewer || canvas.ControlFor("banner") == null)
+                throw new Exception("Secondary layout did not load");
+            shot("assets-design");
+            Select("guideTitle");
+            var entry = Current()!.Value;
+            Edit(entry, Styled(entry.Node) with { FontSize = 21 }, false);
+            if (layout!.Find<UI.Label>("secondary")?.FontSize != 21) throw new Exception("Style propagation");
+            History(undo, redo);
+            if (Dirty) throw new Exception("Style undo");
+            OpenLayout(UiDocument.FileName);
+            await Task.Delay(160);
         }
 
         internal async Task VerifyPlacement()
@@ -732,6 +762,7 @@ sealed partial class Studio
             canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, pointer, Window, b, 0, new(), KeyModifiers.None, MouseButton.Left));
             if (document.Panels.Last().X != 36) throw new Exception("Scaled panel drag failed");
             await Task.Delay(300);
+            await VerifyHandles();
             if (canvas.ElementBounds("apply") is not { } r || canvas.HitElement(r.Center)?.Id != "apply")
                 throw new Exception("UI designer hit test failed");
             TogglePreview();

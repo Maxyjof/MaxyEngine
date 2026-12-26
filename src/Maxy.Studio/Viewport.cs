@@ -347,6 +347,18 @@ sealed partial class Viewport : Control, IDisposable
         return axis;
     }
 
+    internal bool PressSurface(Point point)
+    {
+        if (!GameTab || !drawnTab || !drawnGame || Game is not { Result: null } ||
+            TopLevel.GetTopLevel(this) is Studio { GamePaused: true } ||
+            Playback.VisualState(Scene, Game).Game is not IUiSurfaceInput handler) return false;
+        var rect = GameImageBounds(GameRenderSize);
+        if (!rect.Contains(point) || rect.Width <= 0 || rect.Height <= 0) return false;
+        var uv = new Vector2((float)((point.X - rect.X) / rect.Width), (float)((point.Y - rect.Y) / rect.Height));
+        try { return handler.PressSurface(uv, drawnCamera); }
+        catch (Exception e) { System.Diagnostics.Trace.TraceError(e.ToString()); return false; }
+    }
+
     enum Gesture { None, Drag, Orbit, Pan, Marquee, Fly, Zoom, GameLook }
 
     ILookInput? LookTarget => GameTab && TopLevel.GetTopLevel(this) is not Studio { GamePaused: true }
@@ -451,6 +463,7 @@ sealed partial class Viewport : Control, IDisposable
             var props = e.GetCurrentPoint(this).Properties;
             if (GameTab)
             {
+                if (props.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed) { e.Handled = PressSurface(origin); return; }
                 if (!props.IsRightButtonPressed || LookTarget == null) return;
                 gesture = Gesture.GameLook;
                 captured = e.Pointer;

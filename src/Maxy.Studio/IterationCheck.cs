@@ -55,7 +55,8 @@ sealed partial class Studio
                     await designer!.VerifyPlacement();
                     VerifyMarkerTargets();
                 }
-                if (Program.Args.Contains("--verify-templates"))
+                if (Program.Args.Contains("--verify-assets")) await designer!.VerifyAssets(shot);
+                else if (Program.Args.Contains("--verify-templates"))
                 {
                     shot("templates-layout");
                     await designer!.VerifyTemplateView(shot);
@@ -64,7 +65,7 @@ sealed partial class Studio
             }
             Toggle();
             await Wait(() => view.Game != null && view.Time > .2);
-            bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI || UiDocument.Load(project.Root)?.Panels.Length > 0;
+            bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI || UiDocument.LoadProject(project.Root)?.Panels.Length > 0;
             if (mainUI.IsVisible != custom || overlay.IsVisible || help.IsVisible)
                 throw new Exception("Unexpected default game overlays");
             shot("project-ui");
@@ -113,6 +114,33 @@ sealed partial class Studio
                 if (Value("valley") != 70) throw new Exception("Recreated view lost callback");
                 await Task.Delay(200);
                 shot("templates-restored");
+            }
+            if (Program.Args.Contains("--verify-assets"))
+            {
+                var panel = mainUI.ControlFor("guide")!;
+                var routes = (Avalonia.Controls.ScrollViewer)mainUI.ControlFor("routes")!;
+                await Wait(() => panel.Opacity >= .99);
+                if (routes.Extent.Height <= routes.Viewport.Height || panel.Opacity < .99) throw new Exception("Scroll or fade in");
+                routes.Offset = new Vector(0, 60);
+                await Task.Delay(200);
+                if (routes.Offset.Y < 10) throw new Exception("Scroll failed");
+                shot("assets-scrolled");
+                var toggle = (Avalonia.Controls.Button)mainUI.ControlFor("openGuide")!;
+                void Click() => toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                Click();
+                if (panel.IsHitTestVisible) throw new Exception("Fade out still interactive");
+                await Wait(() => !panel.IsVisible);
+                Click();
+                await Wait(() => panel.IsVisible && panel.Opacity >= .999);
+                if (!panel.IsHitTestVisible) throw new Exception("Restored panel lost input");
+                var image = view.GameImageBounds(view.GameRenderSize);
+                if (!WorldUI.TryProject(new(-2.1f, .83f, 4.25f), GameCamera.Projection(project.Module, view.Scene, view.Game,
+                        view.PreviewAspect), out var uv)) throw new Exception("Sign not visible");
+                var point = new Point(image.X + image.Width * uv.X, image.Y + image.Height * uv.Y);
+                if (view.PressSurface(image.TopLeft) || !view.PressSurface(point)) throw new Exception("Sign hit target");
+                await Wait(() => !panel.IsVisible);
+                await Task.Delay(160);
+                shot("assets-console");
             }
             if (Program.Args.Contains("--verify-counter"))
             {

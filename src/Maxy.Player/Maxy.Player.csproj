@@ -33,6 +33,7 @@
     <None Remove="DebugWeb/**" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/GameCanvasMotion.cs" Link="GameCanvasMotion.cs" />
     <Compile Include="../Shared/GameCanvas.cs" Link="GameCanvas.cs" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />

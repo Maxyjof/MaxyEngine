@@ -1,0 +1,30 @@
+        // A small physical sign with an open-book symbol. Its click target and its
+        // rendered quads share the same local frame, even at oblique camera angles.
+        private static readonly UiSurface Sign = new(
+            Matrix4x4.CreateRotationX(-.82f) * Matrix4x4.CreateRotationY(.25f) *
+            Matrix4x4.CreateTranslation(-2.1f, .83f, 4.25f), new(1.55f, 1.06f), new(310, 212));
+
+        public bool PressSurface(Vector2 viewportUv, Matrix4x4 camera)
+        {
+            if (!Sign.TryPick(viewportUv, camera, out _)) return false;
+            toggle.Clicked();
+            return true;
+        }
+
+        public void DrawSign(List<Vertex> output)
+        {
+            var normal = Vector3.TransformNormal(Vector3.UnitZ, Sign.World);
+            void Quad(float x, float y, float w, float h, float depth, Vector3 tint)
+            {
+                Vertex V(float u, float v) => new(Sign.Point(new(u, v)) + normal * depth, tint, Normal: normal);
+                var a = V(x,y); var b = V(x+w,y); var c = V(x+w,y+h); var d = V(x,y+h);
+                output.Add(a); output.Add(d); output.Add(c);
+                output.Add(c); output.Add(b); output.Add(a);
+            }
+            Quad(0,0,1,1,0,new(.06f,.12f,.19f));
+            Quad(.045f,.07f,.91f,.86f,.012f,guide.Visible ? new(.08f,.59f,.55f) : new(.19f,.32f,.55f));
+            Quad(.21f,.26f,.26f,.5f,.025f,new(1,.94f,.77f));
+            Quad(.53f,.26f,.26f,.5f,.025f,new(1,.94f,.77f));
+            for (int i = 0; i < 3; i++)
+                Quad(.57f,.36f + .11f * i,.16f,.035f,.034f,new(.1f,.27f,.3f));
+        }

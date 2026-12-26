@@ -14,9 +14,10 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
 {
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
+    private Matrix4x4 camera;
+    internal Matrix4x4 PresentedCamera => camera;
 #if MAXY_NETWORK
     private NetworkSession? network;
-    private Matrix4x4 camera;
     private static readonly Typeface TagFont = new("Microsoft YaHei UI", FontStyle.Normal, FontWeight.Bold);
     private static readonly IBrush LocalTag = Brush.Parse("#F0156580");
     private static readonly IBrush RemoteTag = Brush.Parse("#E61B253A");
@@ -69,13 +70,13 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
         ui.ProjectMarkers(project.Module, scene, play, matrix);
 #if MAXY_NETWORK
         network = play as NetworkSession;
-        camera = matrix;
         var mesh = network?.Build() ?? Playback.Build(project.Module, scene, play, seconds);
 #else
         var mesh = Playback.Build(project.Module, scene, play, seconds);
 #endif
         using (var frame = bitmap!.Lock())
             renderer.Draw(CollectionsMarshal.AsSpan(mesh), MotionMesh.Ranges(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
+        camera = matrix;
         SourceTriangles = mesh.Count / 3;
         PageUploads += Geometry.Uploads;
         PageMisses += Geometry.Misses;

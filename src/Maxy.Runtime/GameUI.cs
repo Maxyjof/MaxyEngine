@@ -50,8 +50,10 @@ public static class GameUI
         public double Height { get => height; init => height = value; }
         public string? Tooltip { get => tooltip; init => tooltip = value; }
 
+        public int FadeMs { get; private set; }
         internal void Apply(UiNode node)
         {
+            FadeMs = node.FadeMs;
             id = node.Id;
             Visible = node.Visible;
             Enabled = node.Enabled;
@@ -84,6 +86,16 @@ public static class GameUI
 
     public sealed class Row(params Element[] children) : Layout(children);
     public sealed class Column(params Element[] children) : Layout(children);
+
+    /// <summary>Vertical scroll viewport. Set Height explicitly or use the 160 DIP default.</summary>
+    public sealed class Scroll(params Element[] children) : Layout(children);
+
+    /// <summary>PNG under UI/. Slice is a uniform border thickness in source pixels, or zero to preserve aspect.</summary>
+    public sealed class Image(string imagePath, int slice = 0) : Element
+    {
+        public string ImagePath { get; } = imagePath;
+        public int Slice { get; } = slice;
+    }
 
     public sealed class Label(string text) : Element
     {

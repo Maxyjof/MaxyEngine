@@ -4,7 +4,7 @@ using UI = Maxy.Runtime.GameUI;
 
 namespace Maxy.Runtime;
 
-public enum UiKind { Panel, Row, Column, Label, Button, Toggle, Slider, Progress, Input, Dropdown }
+public enum UiKind { Panel, Row, Column, Label, Button, Toggle, Slider, Progress, Input, Dropdown, Image, Scroll }
 
 /// <summary>Authored data only. Changing the display name or moving a control does not affect its ID.</summary>
 public sealed record UiNode(
@@ -33,6 +33,10 @@ public sealed record UiNode(
     public double Min { get; init; }
     public string[] Options { get; init => field = value ?? []; } = ["选项 1", "选项 2"];
     public int Index { get; init; }
+    public string ImagePath { get; init => field = value ?? ""; } = "";
+    public int Slice { get; init; }
+    public int FadeMs { get; init; }
+    public string? Style { get; init; }
 }
 
 /// <summary>Optional callback target implemented by the game's IPlaySession. No method-name reflection.</summary>
@@ -55,7 +59,7 @@ public sealed class SessionUI
     public SessionUI(string projectRoot, IPlaySession session)
     {
         source = session as IGameUI;
-        var document = UiDocument.Load(projectRoot);
+        var document = UiDocument.LoadProject(projectRoot);
         combined = layout = document?.Build(session as IUiController);
         if (document is { Templates.Length: > 0 } && session is IUiController controller)
         {
@@ -82,7 +86,7 @@ public sealed class SessionUI
     }
 }
 
-public sealed record UiDocument
+public sealed partial record UiDocument
 {
     public const string FileName = "UI.layout.json";
     const int MaxBytes = 4 * 1024 * 1024;
@@ -101,30 +105,31 @@ public sealed record UiDocument
         }
     });
 
-    public static UiDocument? Load(string projectRoot)
+    public static UiDocument? Load(string projectRoot, string file = FileName)
     {
-        var path = Path.Combine(projectRoot, FileName);
+        var path = LayoutPath(projectRoot, file);
         try
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException($"{FileName} 不能是链接。");
-            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            CheckSize(file.Length);
-            var document = JsonSerializer.Deserialize(file, Json.UiDocument)
+                throw new InvalidDataException($"{file} 不能是链接。");
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            CheckSize(stream.Length);
+            var document = JsonSerializer.Deserialize(stream, Json.UiDocument)
                 ?? throw new InvalidDataException($"{FileName} 不能为空。");
             document.Validate();
             return document;
         }
         catch (FileNotFoundException) { return null; }
-        catch (JsonException e) { throw new InvalidDataException($"{FileName} 格式错误，请检查 {e.Path}。", e); }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException e) { throw new InvalidDataException($"{file} 格式错误，请检查 {e.Path}。", e); }
     }
 
-    public void Save(string projectRoot)
+    public void Save(string projectRoot, string file = FileName)
     {
         Validate();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(this, Json.UiDocument);
         CheckSize(bytes.Length);
-        var path = Path.Combine(projectRoot, FileName);
+        var path = LayoutPath(projectRoot, file, true);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -141,6 +146,7 @@ public sealed record UiDocument
 
     public void Validate()
     {
+        ValidateStyles();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         if (Panels == null) throw new InvalidDataException("面板列表不能为空值。");
         if (Templates.Length > 256) throw new InvalidDataException("模板数量超过 256 个。");
@@ -182,7 +188,10 @@ public sealed record UiDocument
 
             Require(Enum.IsDefined(n.Kind) && Enum.IsDefined(n.Anchor), "类型或锚点无效。");
             Require((depth == 0) == (n.Kind == UiKind.Panel), "面板只能放在顶层，其他控件必须属于面板。");
-            Require(n.Kind is UiKind.Panel or UiKind.Row or UiKind.Column || n.Children.Length == 0, "不能包含子控件。");
+            UiImages.Validate(n);
+            Require(n.FadeMs is >= 0 and <= 5000, "过渡时间超出范围。");
+            if (n.Style != null) Require(Styles.Any(s => s.Id == n.Style && s.Kind == n.Kind), "共享样式不存在或类型不匹配。");
+            Require(n.Kind is UiKind.Panel or UiKind.Row or UiKind.Column or UiKind.Scroll || n.Children.Length == 0, "不能包含子控件。");
             Require(n.Text != null && n.Name != null && n.Placeholder != null && n.Tooltip != null, "文字不能为空值。");
             Require(n.Width == null || In(n.Width.Value, 1, 32768), "宽度应为 1–32768 或自动。");
             Require(n.Height == null || In(n.Height.Value, 1, 32768), "高度应为 1–32768 或自动。");
@@ -220,7 +229,7 @@ public sealed record UiDocument
             ?? throw new ArgumentException($"找不到 UI 模板「{templateId}」。", nameof(templateId));
         UiInstances.ValidateId(instanceId);
         if (target == Guid.Empty) throw new ArgumentException("目标 ID 不能为空。", nameof(target));
-        new UiDocument { Templates = [source] }.Validate();
+        new UiDocument { Templates = [source], Styles = Styles }.Validate();
         var panel = source with { Id = instanceId, WorldTarget = target ?? source.WorldTarget };
         return BuildPanel(panel, controller, true);
     }
@@ -237,6 +246,7 @@ public sealed record UiDocument
         UI.Element Create(UiNode node)
         {
             if (scoped && !ReferenceEquals(node, panel)) node = node with { Id = $"{panel.Id}/{node.Id}" };
+            if (node.Style != null) node = Styles.First(s => s.Id == node.Style).Apply(node);
             UI.Element element = null!;
             void Notify() => controller?.OnUiEvent(node.Id, element);
             UI.Element[] Children() => node.Children.Select(Create).ToArray();
@@ -249,6 +259,8 @@ public sealed record UiDocument
                     Radius = node.Radius, Background = node.Background
                 },
                 UiKind.Column => new UI.Column(Children()) { Spacing = node.Spacing },
+                UiKind.Scroll => new UI.Scroll(Children()) { Spacing = node.Spacing },
+                UiKind.Image => new UI.Image(node.ImagePath, node.Slice),
                 UiKind.Row => new UI.Row(Children()) { Spacing = node.Spacing },
                 UiKind.Label => new UI.Label(node.Text) { Bold = node.Bold, Color = node.Color, FontSize = node.FontSize },
                 UiKind.Button => new UI.Button(node.Text, Notify),

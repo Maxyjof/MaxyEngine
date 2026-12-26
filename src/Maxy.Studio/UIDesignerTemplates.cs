@@ -11,18 +11,18 @@ sealed partial class Studio
         readonly Button templates;
         string? editing;
 
-        string DocumentTitle => (editing == null ? UiDocument.FileName : $"共享模板  /  {editing}") +
+        string DocumentTitle => (editing == null ? activeFile : $"共享模板  /  {editing}") +
             (Dirty ? "    •    未保存" : "");
 
         UiDocument ActiveDocument() => editing == null ? full :
-            new UiDocument { Panels = [full.Templates.Single(t => t.Id == editing)] };
+            new UiDocument { Panels = [full.Templates.Single(t => t.Id == editing)], Styles = full.Styles };
 
         UiDocument ApplyDocument(UiDocument next)
         {
             if (editing == null) return next;
             if (next.Panels.Length != 1 || next.Panels[0].Id != editing)
                 throw new InvalidDataException("共享模板只有一个根面板，根 ID 用于引用，不能修改。请在面板内添加控件。");
-            return full with { Templates = full.Templates.Select(t => t.Id == editing ? next.Panels[0] : t).ToArray() };
+            return full with { Styles = next.Styles, Templates = full.Templates.Select(t => t.Id == editing ? next.Panels[0] : t).ToArray() };
         }
 
         internal async Task VerifyTemplateView(Action<string> shot)

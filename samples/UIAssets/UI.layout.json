@@ -1,0 +1,20 @@
+{
+  "Panels": [
+    {
+      "Id": "hud",
+      "Kind": "Panel",
+      "Name": "操作",
+      "Anchor": "TopLeft",
+      "Width": 142,
+      "Children": [
+        {
+          "Id": "openGuide",
+          "Name": "指南开关",
+          "Kind": "Button",
+          "Text": "收起指南",
+          "FadeMs": 110
+        }
+      ]
+    }
+  ]
+}

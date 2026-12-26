@@ -26,7 +26,7 @@ sealed partial class Studio
         void MoveTo(Entry source, UiNode? parent, int index)
         {
             if ((parent == null) != (source.Node.Kind == UiKind.Panel) ||
-                parent != null && (parent.Kind is not (UiKind.Panel or UiKind.Column or UiKind.Row) ||
+                parent != null && (parent.Kind is not (UiKind.Panel or UiKind.Column or UiKind.Row or UiKind.Scroll) ||
                                     ContainsNode(source.Node, parent))) return;
             if (ReferenceEquals(source.Parent, parent))
             {
@@ -92,7 +92,7 @@ sealed partial class Studio
             }
 
             var y = (point.Y - line.Bounds.Y) / line.Bounds.Height;
-            var inside = target.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column &&
+            var inside = target.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column or UiKind.Scroll &&
                          press.Source.Node.Kind != UiKind.Panel && y is >= .23 and <= .77;
             var parent = inside ? target.Node : target.Parent;
             if ((parent == null) != (press.Source.Node.Kind == UiKind.Panel) ||

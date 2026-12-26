@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using UI = Maxy.Runtime.GameUI;
 using Maxy.Runtime;
 using System.Numerics;
@@ -11,7 +12,7 @@ using System.Numerics;
 namespace Maxy.Presentation;
 
 /// <summary>Shared retained UI presenter for Studio and Player. The empty grid does not intercept input.</summary>
-public sealed class GameCanvas : Grid
+public sealed partial class GameCanvas : Grid
 {
     static readonly IBrush TextColor = Brush.Parse("#F1F4F8");
     static readonly IBrush Surface = Brush.Parse("#181D25");
@@ -33,6 +34,7 @@ public sealed class GameCanvas : Grid
     readonly List<Marker> markers = [];
     readonly Dictionary<Guid, Node> targets = [];
     Document? indexedScene;
+    public string? ProjectRoot { get; set; }
     public bool HasMarkers => markers.Count != 0;
     UI.Root? current;
 
@@ -127,6 +129,7 @@ public sealed class GameCanvas : Grid
         {
             if (BoundsOf(view) is not Rect bounds || !bounds.Contains(canvasPoint)) return null;
             if (view is Border { Child: { } content } && Hit(content) is { } child) return child;
+            if (view is ScrollViewer { Content: Control body } && Hit(body) is { } scrolled) return scrolled;
             if (view is StackPanel stack)
                 for (int i = stack.Children.Count - 1; i >= 0; i--)
                     if (Hit(stack.Children[i]) is { } item) return item;
@@ -233,6 +236,13 @@ public sealed class GameCanvas : Grid
         Control view = element switch
         {
             UI.Panel panel => CreatePanel(panel, state),
+            UI.Scroll scroll => new ScrollViewer
+            {
+                Height = 160, Content = CreateLayout(scroll, state),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
+            UI.Image image => CreateImage(image),
             UI.Layout layout => CreateLayout(layout, state),
             UI.Label label => CreateLabel(label, state),
             UI.Button button => CreateButton(button, state),
@@ -248,9 +258,11 @@ public sealed class GameCanvas : Grid
         if (!double.IsNaN(element.Width)) view.Width = element.Width;
         if (!double.IsNaN(element.Height)) view.Height = element.Height;
         if (element.Tooltip != null) ToolTip.SetTip(view, element.Tooltip);
+        var motion = Motion(view, element);
         state.Bindings.Add(() =>
         {
-            if (element is not UI.Panel { WorldTarget: not null } && view.IsVisible != element.Visible) view.IsVisible = element.Visible;
+            if (motion != null) motion();
+            else if (element is not UI.Panel { WorldTarget: not null } && view.IsVisible != element.Visible) view.IsVisible = element.Visible;
             if (view.IsEnabled != element.Enabled) view.IsEnabled = element.Enabled;
         });
         return view;
@@ -300,6 +312,96 @@ public sealed class GameCanvas : Grid
             _ => VerticalAlignment.Center
         }
     };
+
+    // Shared between all instances in this canvas, released with the last attached control.
+    readonly Dictionary<string, (Bitmap Bitmap, int Users)> images = new(StringComparer.OrdinalIgnoreCase);
+
+    Control CreateImage(UI.Image image)
+    {
+        var view = new ImageView(image.Slice);
+        var path = image.ImagePath;
+        view.AttachedToVisualTree += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(path) || ProjectRoot == null) return;
+            try
+            {
+                if (!images.TryGetValue(path, out var cached))
+                {
+                    using var file = UiImages.Open(ProjectRoot, path, image.Slice);
+                    cached = (new Bitmap(file), 0);
+                }
+                var pixels = cached.Bitmap.PixelSize;
+                if (image.Slice < 0 || image.Slice > (Math.Min(pixels.Width, pixels.Height) - 1) / 2)
+                    throw new InvalidDataException("九宫格边宽必须小于图片短边的一半。");
+                images[path] = (cached.Bitmap, cached.Users + 1);
+                view.Source = cached.Bitmap;
+                view.InvalidateMeasure();
+                view.InvalidateVisual();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+            {
+                ToolTip.SetTip(view, ex.Message);
+                CallbackError?.Invoke(ex);
+            }
+        };
+        view.DetachedFromVisualTree += (_, _) =>
+        {
+            if (view.Source == null || !images.TryGetValue(path, out var cached)) return;
+            view.Source = null;
+            if (cached.Users > 1) images[path] = (cached.Bitmap, cached.Users - 1);
+            else { images.Remove(path); cached.Bitmap.Dispose(); }
+        };
+        return view;
+    }
+
+    sealed class ImageView(int slice) : Control
+    {
+        public Bitmap? Source;
+        protected override Size MeasureOverride(Size available)
+        {
+            if (Source == null) return new Size(80, 60);
+            var size = Source.PixelSize;
+            var scale = Math.Min(1, Math.Min(available.Width / size.Width, available.Height / size.Height));
+            return new Size(size.Width * scale, size.Height * scale);
+        }
+
+        public override void Render(DrawingContext context)
+        {
+            var size = Bounds.Size;
+            if (size.Width <= 0 || size.Height <= 0) return;
+            if (Source is not { } bitmap)
+            {
+                var pen = new Pen(Stroke, 1);
+                var rect = new Rect(size);
+                context.DrawRectangle(Surface, pen, rect);
+                context.DrawLine(pen, rect.TopLeft, rect.BottomRight);
+                context.DrawLine(pen, rect.BottomLeft, rect.TopRight);
+                return;
+            }
+            var src = bitmap.Size;
+            if (slice == 0)
+            {
+                var scale = Math.Min(size.Width / src.Width, size.Height / src.Height);
+                double w = src.Width * scale, h = src.Height * scale;
+                context.DrawImage(bitmap, new Rect(src), new Rect((size.Width - w) / 2, (size.Height - h) / 2, w, h));
+                return;
+            }
+            // Source rectangles use DIPs, but authored borders use source pixels.
+            double x = src.Width * slice / bitmap.PixelSize.Width, y = src.Height * slice / bitmap.PixelSize.Height;
+            double edge = Math.Min(slice, Math.Min(size.Width, size.Height) / 2);
+            ReadOnlySpan<double> sx = [0, x, src.Width - x, src.Width];
+            ReadOnlySpan<double> sy = [0, y, src.Height - y, src.Height];
+            ReadOnlySpan<double> dx = [0, edge, size.Width - edge, size.Width];
+            ReadOnlySpan<double> dy = [0, edge, size.Height - edge, size.Height];
+            for (int j = 0; j < 3; j++)
+                for (int i = 0; i < 3; i++)
+                {
+                    var dst = new Rect(dx[i], dy[j], dx[i+1] - dx[i], dy[j+1] - dy[j]);
+                    if (dst.Width <= 0 || dst.Height <= 0) continue;
+                    context.DrawImage(bitmap, new Rect(sx[i], sy[j], sx[i+1] - sx[i], sy[j+1] - sy[j]), dst);
+                }
+        }
+    }
 
     StackPanel CreateLayout(UI.Layout group, PanelState state)
     {

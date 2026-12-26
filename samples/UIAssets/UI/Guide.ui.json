@@ -1,0 +1,119 @@
+{
+  "Styles": [
+    {
+      "Id": "section",
+      "Kind": "Label",
+      "FontSize": 16,
+      "Bold": true,
+      "Color": "#8BE5D5"
+    }
+  ],
+  "Panels": [
+    {
+      "Id": "guide",
+      "Kind": "Panel",
+      "Name": "海岸指南",
+      "Width": 282,
+      "Anchor": "CenterRight",
+      "Background": "#F219242F",
+      "Padding": 16,
+      "Radius": 9,
+      "Spacing": 10,
+      "FadeMs": 180,
+      "Children": [
+        {
+          "Id": "guideTitle",
+          "Kind": "Label",
+          "Text": "海岸探索指南",
+          "Name": "海岸探索指南",
+          "Style": "section"
+        },
+        {
+          "Id": "banner",
+          "Name": "海岸插画",
+          "Kind": "Image",
+          "ImagePath": "UI/coast.png",
+          "Height": 76
+        },
+        {
+          "Id": "secondary",
+          "Kind": "Label",
+          "Text": "展厅路线",
+          "Name": "展厅路线",
+          "Style": "section"
+        },
+        {
+          "Id": "routes",
+          "Name": "滚动路线",
+          "Kind": "Scroll",
+          "Height": 113,
+          "Spacing": 11,
+          "Children": [
+            {
+              "Id": "route0",
+              "Kind": "Label",
+              "Text": "01      沿海岸入口出发",
+              "Name": "01      沿海岸入口出发"
+            },
+            {
+              "Id": "route1",
+              "Kind": "Label",
+              "Text": "02      观察珊瑚日晷",
+              "Name": "02      观察珊瑚日晷"
+            },
+            {
+              "Id": "route2",
+              "Kind": "Label",
+              "Text": "03      寻找山谷落日",
+              "Name": "03      寻找山谷落日"
+            },
+            {
+              "Id": "route3",
+              "Kind": "Label",
+              "Text": "04      从石拱门返回",
+              "Name": "04      从石拱门返回"
+            },
+            {
+              "Id": "route4",
+              "Kind": "Label",
+              "Text": "05      在长椅旁休息",
+              "Name": "05      在长椅旁休息"
+            },
+            {
+              "Id": "route5",
+              "Kind": "Label",
+              "Text": "06      探索东侧版画",
+              "Name": "06      探索东侧版画"
+            },
+            {
+              "Id": "route6",
+              "Kind": "Label",
+              "Text": "07      回到中央展台",
+              "Name": "07      回到中央展台"
+            },
+            {
+              "Id": "route7",
+              "Kind": "Label",
+              "Text": "08      完成海岸之旅",
+              "Name": "08      完成海岸之旅"
+            }
+          ]
+        },
+        {
+          "Id": "line",
+          "Name": "九宫格分隔条",
+          "Kind": "Image",
+          "Height": 12,
+          "ImagePath": "UI/frame.png",
+          "Slice": 6
+        },
+        {
+          "Id": "tips",
+          "Kind": "Label",
+          "Text": "W A S D  移动    ·    滚轮浏览路线",
+          "Name": "W A S D  移动    ·    滚轮浏览路线"
+        }
+      ]
+    }
+  ]
+}

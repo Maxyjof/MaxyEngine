@@ -14,8 +14,9 @@ sealed partial class Studio
     readonly Maxy.Presentation.GameCanvas mainUI = new() { ClipToBounds = true, IsVisible = false };
     readonly Maxy.Presentation.GameCanvas dualUI = new() { ClipToBounds = true, IsVisible = false };
 
-    static void PresentUI(Maxy.Presentation.GameCanvas canvas, Viewport? viewport, GameUI.Root? root)
+    void PresentUI(Maxy.Presentation.GameCanvas canvas, Viewport? viewport, GameUI.Root? root)
     {
+        canvas.ProjectRoot = project.Root;
         canvas.Bind(viewport == null ? null : root);
         canvas.IsVisible = viewport != null && root != null;
         if (viewport == null || root == null) return;

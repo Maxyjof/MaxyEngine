@@ -12,7 +12,7 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
-    static Control BuildUIInspector(UiNode node, Node[] objects, Action<UiNode> change)
+    static Control BuildUIInspector(UiNode node, Node[] objects, Action pickImage, Action<UiNode> change)
     {
         var root = new Grid { RowDefinitions = new("*,Auto") };
         var content = new StackPanel();
@@ -264,7 +264,7 @@ sealed partial class Studio
             UiKind.Panel => "面板", UiKind.Row => "水平布局", UiKind.Column => "垂直布局",
             UiKind.Label => "文本", UiKind.Button => "按钮", UiKind.Toggle => "开关",
             UiKind.Input => "输入框", UiKind.Slider => "滑动条", UiKind.Progress => "进度条",
-            UiKind.Dropdown => "下拉列表", _ => node.Kind.ToString()
+            UiKind.Dropdown => "下拉列表", UiKind.Scroll => "滚动视图", UiKind.Image => "图片", _ => node.Kind.ToString()
         });
         TextField("名称", "层级中的控件名称。", () => node.Name, s => node with { Name = s.Trim() });
         TextField("绑定 ID", "供 C# 脚本查找控件。布局内必须唯一，更名后请同步更新绑定代码。", () => node.Id, s => node with { Id = s.Trim() });
@@ -272,6 +272,8 @@ sealed partial class Studio
         Toggle("可交互", "关闭后仍显示控件，但不响应用户操作。", node.Enabled, v => node with { Enabled = v });
         TextField("悬停提示", "玩家将鼠标停在控件上时显示的帮助文字。", () => node.Tooltip, s => node with { Tooltip = s });
 
+        if (node.Style is { } style)
+            fields.Children.Add(Label($"共享样式 · {style}", Mint, 12));
         if (node.TemplateId is { } template)
         {
             var link = Label($"模板  ·  {template}\n子项绑定  {node.Id}/控件ID", Mint, 12);
@@ -279,6 +281,9 @@ sealed partial class Studio
             Help(link, "共享控件", "在顶部模板菜单中编辑共享内容。面板外观和位置由当前实例单独保存。");
             fields.Children.Add(link);
         }
+        if (node.Kind == UiKind.Button || node.Kind == UiKind.Panel && node.WorldTarget == null)
+            Number("过渡时间", "毫秒，0 关闭。屏幕面板淡入淡出，按钮悬停与按压时过渡。", () => node.FadeMs,
+                v => node with { FadeMs = (int)Math.Round(v) });
         Section("布局");
         if (node.Kind == UiKind.Panel)
         {
@@ -288,7 +293,7 @@ sealed partial class Studio
         }
         Number("宽度", "固定宽度，清空后自动布局。", () => node.Width, v => node with { Width = v }, () => node with { Width = null });
         Number("高度", "固定高度，清空后自动布局。", () => node.Height, v => node with { Height = v }, () => node with { Height = null });
-        if (node.Kind is UiKind.Row or UiKind.Column or UiKind.Panel)
+        if (node.Kind is UiKind.Row or UiKind.Column or UiKind.Scroll or UiKind.Panel)
             Number("子项间距", "相邻子控件之间的距离。", () => node.Spacing, v => node with { Spacing = v });
         const string colorHelp = "输入 #RRGGBB 或 #AARRGGBB。前两位 AA 表示透明度，00 全透明，FF 不透明。";
         if (node.Kind == UiKind.Panel)
@@ -300,12 +305,24 @@ sealed partial class Studio
             Number("圆角", "背景圆角半径，设为 0 使用直角。", () => node.Radius, v => node with { Radius = v });
             TextField("背景色", colorHelp, () => node.Background, s => node with { Background = s.Trim() }, color: true);
         }
-        if (node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column) return root;
+        if (node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column or UiKind.Scroll) return root;
         Section("内容");
         if (node.Kind is UiKind.Label or UiKind.Button or UiKind.Toggle)
             TextField("文本", "玩家在游戏中看到的文字。", () => node.Text, s => node with { Text = s });
         switch (node.Kind)
         {
+            case UiKind.Image:
+                Add("项目图片", "从项目 UI 目录选择 PNG 文件。", Btn("选择 PNG…", pickImage));
+                TextField("图片路径", "项目 UI 目录下的 PNG 文件，导出时自动复制布局引用的图片。",
+                    () => node.ImagePath, s => node with { ImagePath = s.Trim().Replace('\\', '/') }, placeholder: "UI/health.png");
+                TextField("九宫格", "四边相同的源像素宽度。0 等比缩放，正值保留四角并拉伸边框和中心。",
+                    () => node.Slice.ToString(CultureInfo.InvariantCulture), s =>
+                    {
+                        if (!NumericExpression.TryDouble(s, node.Slice, out var value) || value != Math.Truncate(value) ||
+                            value < 0 || value > 2047) throw new InvalidDataException("请使用 0–2047 的整数边宽。");
+                        return node with { Slice = (int)value };
+                    }, number: true, integer: true);
+                break;
             case UiKind.Label:
                 Number("字号", "字体大小，支持 6 到 512。", () => node.FontSize, v => node with { FontSize = v });
                 Toggle("加粗", "突出显示文字。", node.Bold, v => node with { Bold = v });

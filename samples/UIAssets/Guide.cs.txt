@@ -1,0 +1,11 @@
+partial class Tour : ILiveEditSession, ILookInput, IUiController, IUiSurfaceInput
+    {
+        [BindUI("guide")] private GameUI.Panel guide = null!;
+        [BindUI("openGuide")] private GameUI.Button toggle = null!;
+        public void OnUiReady(GameUI.Root root) => BindUI(root);
+        public void OnUiEvent(string id, GameUI.Element element)
+        {
+            if (id != "openGuide") return;
+            guide.Visible = !guide.Visible;
+            toggle.Text = guide.Visible ? "收起指南" : "展开指南";
+        }

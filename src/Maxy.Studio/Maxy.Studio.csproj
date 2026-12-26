@@ -15,6 +15,7 @@
     <ProjectReference Include="../Maxy.Debugging/Maxy.Debugging.csproj" />
     <ProjectReference Include="../Maxy.Editor/Maxy.Editor.csproj" />
     <ProjectReference Include="../Maxy.Automation/Maxy.Automation.csproj" />
+    <Compile Include="../Shared/GameCanvasMotion.cs" Link="GameCanvasMotion.cs" />
     <Compile Include="../Shared/GameCanvas.cs" Link="GameCanvas.cs" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Generators/Maxy.Generators.csproj" />

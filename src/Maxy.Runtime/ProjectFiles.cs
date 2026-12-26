@@ -18,7 +18,8 @@ public static class ProjectFiles
     {
         var settings = BuildSettings.Load(project.Root);
         settings.EnsureSupported();
-        ui = UiDocument.Load(project.Root);
+        ui = UiDocument.LoadProject(project.Root);
+        if (ui != null) UiImages.ValidateAssets(project.Root, ui);
         string name = ExecutableName(settings, project);
         BuildSettings.ValidateExecutable(name);
         scene.Validate();
@@ -82,8 +83,10 @@ public static class ProjectFiles
         File.WriteAllLines(Path.Combine(folder, "Packages.txt"),
             [$"Player={plan.Variant}", $"Network={plan.Network}", $"WebDebug={plan.WebDebug}", plan.Reason, ..plan.Assets,
              ..(ui == null ? Array.Empty<string>() : [UiDocument.FileName]),
+             ..(ui == null ? Array.Empty<string>() : UiImages.Assets(ui).Select(a => a.Path)),
              ..modules.Select(m => $"Bin/{m}.dll")]);
         ui?.Save(folder);
+        if (ui != null) UiImages.CopyAssets(project.Root, folder, ui);
         settings.Save(folder);
         // Leave no launchable executable in an incomplete export.
         File.Copy(Path.Combine(player, host), exe);
