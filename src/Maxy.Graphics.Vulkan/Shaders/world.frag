@@ -8,7 +8,11 @@ layout(binding=1) uniform sampler2D shadow;
 layout(std430,binding=2) readonly buffer Geometry { uint cells[]; };
 layout(std430,binding=3) readonly buffer Volume { Irradiance field[]; };
 
-bool visibleProbe(vec3 biasedPoint,ivec3 probe){
+// One cascade contains voxels, the active count, probe indices and block distances.
+const int probeCount=32*16*32;
+const int cellStride=128*64*128+1+2*probeCount;
+
+bool visibleProbe(vec3 biasedPoint,ivec3 probe,int level){
     // Adjacent probes are four voxels apart. Four samples along the segment
     // advance at most one cell per axis and include the probe itself.
     // Start from the normal-biased receiver, outside its own surface voxel.
@@ -18,15 +22,20 @@ bool visibleProbe(vec3 biasedPoint,ivec3 probe){
         vec3 v=mix(from,to,float(k)*.25);
         if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) return false;
         ivec3 c=ivec3(v);
-        if(cells[c.x+128*(c.y+64*c.z)]!=0u) return false;
+        if(cells[level*cellStride+c.x+128*(c.y+64*c.z)]!=0u) return false;
     }
     return true;
 }
 
-vec4 indirect(vec3 n) {
-    vec3 p=world+vec3(16,4,16)+n*.38;
-    vec3 edge=min(p,vec3(32,16,32)-p);
-    float fade=smoothstep(.5,2.,min(edge.x,min(edge.y,edge.z)));
+vec4 sampleCascade(vec3 n,int level,float spacing,out float fade) {
+    // Work in probe units so visibility and normal bias scale with the voxel size.
+    vec3 origin=clipInfo.xyz-vec3(16,8,16)*spacing;
+    vec3 p=(world-origin)/spacing+n*.38;
+    // Blend in continuous focus space. Keep the two-metre snap margin
+    // and a half-probe interpolation footprint inside the valid volume.
+    vec3 edge=vec3(16,8,16)-abs((world-blendCenter.xyz)/spacing+n*.38);
+    float margin=.5+2./spacing;
+    fade=smoothstep(margin,margin+1.5,min(edge.x,min(edge.y,edge.z)));
     if(fade==0.) return vec4(0);
     vec3 f=fract(p-.5);
     ivec3 cell=ivec3(floor(p-.5));
@@ -39,12 +48,19 @@ vec4 indirect(vec3 n) {
         // Bias interpolation toward probes on the visible side of a surface.
         float front=smoothstep(-.21,.18,dot(vec3(c)+.5-p,n)+.38);
         float contribution=front*w.x*w.y*w.z;
-        if(contribution<=0. || !visibleProbe(p,c)) continue;
-        Irradiance a=field[c.x+32*(c.y+16*c.z)];
+        if(contribution<=0. || !visibleProbe(p,c,level)) continue;
+        Irradiance a=field[level*probeCount+c.x+32*(c.y+16*c.z)];
         weight+=contribution;
         value+=(a.base+2.*(a.dx*n.x+a.dy*n.y+a.dz*n.z))*contribution;
     }
-    return clamp(value/max(.01,weight),vec4(0),vec4(3,3,3,1))*fade;
+    return clamp(value/max(.01,weight),vec4(0),vec4(3,3,3,1));
+}
+vec4 indirect(vec3 n) {
+    float nearWeight, farWeight;
+    vec4 localGI=sampleCascade(n,0,1.,nearWeight);
+    if(nearWeight>=1.) return localGI;
+    vec4 distantGI=sampleCascade(n,1,4.,farWeight);
+    return mix(distantGI*farWeight,localGI,nearWeight);
 }
 void main() {
     vec3 normal=normalize(cross(dFdy(world),dFdx(world)));

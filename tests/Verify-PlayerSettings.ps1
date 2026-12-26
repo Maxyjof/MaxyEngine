@@ -14,14 +14,15 @@ function Test-PlayerSettings([string]$name, [string]$json) {
     Get-Content -LiteralPath "$dir/performance.json" -Raw | ConvertFrom-Json
 }
 
-$custom = Test-PlayerSettings 'Custom' '{"TargetFrameRate":30,"MaxRenderHeight":540,"Resizable":false,"AllowFullscreenSwitch":false,"ShowHints":false,"RunInBackground":true,"Width":1280,"Height":720}'
+$custom = Test-PlayerSettings 'Custom' '{"Lighting":{"RealtimeGI":false},"TargetFrameRate":30,"MaxRenderHeight":540,"Resizable":false,"AllowFullscreenSwitch":false,"ShowHints":false,"RunInBackground":true,"Width":1280,"Height":720}'
 if ($custom.TargetFrameRate -ne 30 -or $custom.target -notmatch '^960,\s*540$' -or
     $custom.CanResize -or $custom.AllowFullscreenSwitch -or $custom.showHints -or !$custom.RunInBackground) {
     throw 'The Player did not apply project settings.'
 }
-$legacy = Test-PlayerSettings 'Legacy' '{"Width":1280,"Height":800,"ShowHud":true}'
-if ($legacy.TargetFrameRate -ne 60 -or $legacy.MaxRenderHeight -ne 1080 -or
-    !$legacy.CanResize -or !$legacy.AllowFullscreenSwitch -or !$legacy.showHints -or $legacy.RunInBackground) {
-    throw 'Existing project settings did not retain the default player behavior.'
+$lit = Test-PlayerSettings 'Cascades' '{"Width":1280,"Height":720,"MaxRenderHeight":720,"Lighting":{"RealtimeGI":true,"SkyPreset":1,"SunElevation":24,"Exposure":1.2}}'
+if (!$lit.RealtimeGI -or $lit.NearProbeWrites -lt 16384 -or $lit.FarProbeWrites -lt 16384 -or
+    $custom.RealtimeGI -or $custom.NearProbeWrites -ne 0 -or $custom.FarProbeWrites -ne 0) {
+    throw 'Expected two active GI levels and no probe work in lightweight mode on a compute-capable Vulkan device.'
 }
-Write-Output "PASS Player quality settings and legacy defaults. Mean scheduling intervals $($custom.timerInterval.meanMs) ms and $($legacy.timerInterval.meanMs) ms."
+Write-Output "PASS Player GI near $($lit.NearProbeWrites), far $($lit.FarProbeWrites), p95 $($lit.meshVulkanAndReadback.p95Ms) ms"
+Write-Output "PASS Player quality settings. Mean scheduling intervals $($custom.timerInterval.meanMs) ms and $($lit.timerInterval.meanMs) ms."

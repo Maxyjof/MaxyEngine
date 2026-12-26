@@ -133,7 +133,7 @@ public sealed unsafe partial class Renderer : IDisposable
                 QueryPoolCreateInfo qc = new() { SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2 };
                 if (vk.CreateQueryPool(device, in qc, null, out var queries) == Result.Success) timestamps = queries;
             }
-            uniforms = NewBuffer(272, BufferUsageFlags.UniformBufferBit);
+            uniforms = NewBuffer(304, BufferUsageFlags.UniformBufferBit);
             lightMap = NewTexture(ShadowSize, ShadowSize, true, true);
             SetupBindings();
             fallback = NewBuffer(64, BufferUsageFlags.StorageBufferBit);

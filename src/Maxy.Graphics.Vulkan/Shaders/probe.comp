@@ -4,25 +4,49 @@ layout(local_size_x=64) in;
 layout(std430,binding=2) readonly buffer Geometry { uint cells[]; };
 layout(std430,binding=3) writeonly buffer Volume { Irradiance field[]; };
 
-// Match the CPU invalidation bounds: one voxel normal bias, up to 12 m toward the sun.
+const uint voxelCount=128u*64u*128u;
+const uint probeCount=32u*16u*32u;
+const uint distanceOffset=voxelCount+1u+probeCount;
+const uint levelStride=distanceOffset+probeCount;
+
+// A positive Chebyshev distance D guarantees at least 4*(D-1) voxels
+// to the first potentially occupied block. Both rays advance at most one
+// voxel per axis per sample. Keep the original sample lattice and falloff.
+uint sampleCell(ivec3 c,out int advance){
+    uint origin=gl_WorkGroupID.y*levelStride;
+    advance=1;
+    if(clipInfo.w>.5){
+        ivec3 b=c/4;
+        int dist=int(cells[origin+distanceOffset+uint(b.x+32*(b.y+16*b.z))]);
+        if(dist>0){
+            advance=max(1,4*(dist-1));
+            return 0u;
+        }
+    }
+    return cells[origin+uint(c.x+128*(c.y+64*c.z))];
+}
+
+// Match the CPU invalidation bounds: 1.04 voxels of bias and 48 sun steps.
 float sunVisibility(ivec3 cell,vec3 n){
     vec3 start=vec3(cell)+.5+1.04*n;
-    for(int j=1;j<=48;j++){
+    int advance=1;
+    for(int j=1;j<=48;j+=advance){
         vec3 v=start+sun.xyz*float(j);
         if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) break;
         ivec3 c=ivec3(v);
-        if(cells[c.x+128*(c.y+64*c.z)]!=0u) return 0.;
+        if(sampleCell(c,advance)!=0u) return 0.;
     }
     return 1.;
 }
 
 // RGB stores incoming bounced light, alpha the fraction of the sky blocked.
 vec4 trace(vec3 p,vec3 d){
-    for(int i=1;i<=24;i++){
+    int advance=1;
+    for(int i=1;i<=24;i+=advance){
         vec3 v=p+d*(float(i)*.92);
         if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) break;
         ivec3 c=ivec3(v);
-        uint voxel=cells[c.x+128*(c.y+64*c.z)];
+        uint voxel=sampleCell(c,advance);
         if(voxel==0u) continue;
         vec3 albedo=unpackUnorm4x8(voxel).rgb;
         float falloff=1.-float(i)/26.;
@@ -42,11 +66,14 @@ vec4 trace(vec3 p,vec3 d){
     return vec4(0);
 }
 void main(){
-    const uint countOffset=128u*64u*128u;
+    uint level=gl_WorkGroupID.y;
+    if(level>=2u) return;
+    uint countOffset=level*levelStride+voxelCount;
     uint slot=gl_GlobalInvocationID.x;
     uint count=cells[countOffset];
-    if(slot>=count) return;
-    uint index=count==16384u ? slot : cells[countOffset+1u+slot];
+    if(slot>=count || slot>=probeCount) return;
+    uint index=count==probeCount ? slot : cells[countOffset+1u+slot];
+    if(index>=probeCount) return;
     uvec3 id=uvec3(index%32u,(index/32u)%16u,index/512u);
     vec3 p=vec3(id)*4.+2.;
     vec4 base=vec4(0),dx=base,dy=base,dz=base;
@@ -59,5 +86,5 @@ void main(){
         base+=sampleLight;
         dx+=sampleLight*d.x; dy+=sampleLight*d.y; dz+=sampleLight*d.z;
     }
-    field[id.x+32*(id.y+16*id.z)]=Irradiance(base,dx,dy,dz);
+    field[level*probeCount+index]=Irradiance(base,dx,dy,dz);
 }

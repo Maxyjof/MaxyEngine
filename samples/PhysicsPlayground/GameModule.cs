@@ -16,7 +16,7 @@ public sealed class GameModule : IGameModule, ISceneGeometry, IColliderGizmos
         new("Violet", "紫箱 × 4", 1.8f, 4.7f, Scriptable: false, Tint: "C591FC") { RootOnly = true, MinScale = .1f, MaxScale = 5f }
     ];
     public string[] Scripts => [];
-    internal static readonly ObjectField DriverSpeed = new("装卸车控制", "MoveSpeed", "行驶速度", 8, 1, 12, "m/s", "Speed") { Tooltip = "控制装卸车的行驶速度。" };
+    internal static readonly ObjectField DriverSpeed = new("装卸车控制", "MoveSpeed", "行驶速度", 8, 1, 12, "m/s") { Tooltip = "控制装卸车的行驶速度。" };
     public ObjectField[] Fields(Document scene, Node node) => node.Kind == "Driver" ? [DriverSpeed] : [];
 
     internal static readonly Vector3 DriverHalf = new(.62f, .48f, .62f);

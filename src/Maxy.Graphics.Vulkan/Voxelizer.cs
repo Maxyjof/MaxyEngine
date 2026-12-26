@@ -5,19 +5,20 @@ namespace Maxy.Rendering;
 /// <summary>Rebuild the local GI volume from the same world-space triangles as the geometry pass.</summary>
 internal static class Voxelizer
 {
-    private static readonly Vector3 Origin = new(-16, -4, -16);
     private static readonly Vector3 Size = new(128, 64, 128);
     private static readonly Vector3 Stride = new(1, 128, 128 * 64);
 
-    internal static void Fill(ReadOnlySpan<Vertex> mesh, Span<uint> cells)
+    internal static void Fill(ReadOnlySpan<Vertex> mesh, Span<uint> cells, Vector3 center, float scale)
     {
         cells = cells[..(128 * 64 * 128)];
         cells.Clear();
+        Vector3 origin = center - new Vector3(16,8,16) * scale;
+        float density = 4 / scale;
         for (int i = 0; i <= mesh.Length - 3; i += 3)
         {
-            Vector3 a = (mesh[i].Position - Origin) * 4;
-            Vector3 b = (mesh[i + 1].Position - Origin) * 4;
-            Vector3 c = (mesh[i + 2].Position - Origin) * 4;
+            Vector3 a = (mesh[i].Position - origin) * density;
+            Vector3 b = (mesh[i + 1].Position - origin) * density;
+            Vector3 c = (mesh[i + 2].Position - origin) * density;
             var min = Vector3.Min(a, Vector3.Min(b, c));
             var max = Vector3.Max(a, Vector3.Max(b, c));
             if (max.X < 0 || max.Y < 0 || max.Z < 0 || min.X >= 128 || min.Y >= 64 || min.Z >= 128) continue;

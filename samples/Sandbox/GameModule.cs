@@ -23,7 +23,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         new("Bench","木椅",.3f,3.5f)
     ];
     public string[] Scripts => [];
-    private static readonly ObjectField VisitorSpeed = new("访客控制", "MoveSpeed", "步行速度", 4.5f, 1, 12, "m/s", "Speed") { Tooltip = "控制访客步行时每秒移动的距离。" };
+    private static readonly ObjectField VisitorSpeed = new("访客控制", "MoveSpeed", "步行速度", 4.5f, 1, 12, "m/s") { Tooltip = "控制访客步行时每秒移动的距离。" };
     private static Node? Controlled(Document scene) => scene.Items.FirstOrDefault(n => n.Kind == "Visitor");
     public ObjectField[] Fields(Document scene, Node node) =>
         node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed] : [];

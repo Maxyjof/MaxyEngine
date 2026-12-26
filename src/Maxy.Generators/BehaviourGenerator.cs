@@ -63,8 +63,6 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
             }
         }
         AddTip(type, "null");
-        // Studio can compile projects that still reference the older, float-only SDK.
-        bool supportsTyped = syntax.SemanticModel.Compilation.GetTypeByMetadataName("Maxy.Runtime.TypedField") != null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var owner in Bases(type).TakeWhile(t => t.ToDisplayString() != "Maxy.Runtime.Behaviour"))
         foreach (var member in owner.GetMembers())
@@ -74,16 +72,15 @@ public sealed class BehaviourGenerator : IIncrementalGenerator
             {
                 IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
                     SetMethod: { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } } p => p.Type,
-                IFieldSymbol { IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } f when supportsTyped &&
+                IFieldSymbol { IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } f when
                     !f.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.NonSerializedAttribute") => f.Type,
                 _ => null
             };
             if (valueType == null) continue;
             bool scalar = valueType.SpecialType == SpecialType.System_Single;
-            if (!scalar && (!supportsTyped ||
-                !(valueType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Boolean or SpecialType.System_String ||
+            if (!scalar && !(valueType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Boolean or SpecialType.System_String ||
                   valueType.TypeKind == TypeKind.Enum ||
-                  valueType.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4"))) continue;
+                  valueType.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4")) continue;
             if (!seen.Add(member.Name)) continue;
             AddTip(member, Quote(member.Name));
             var (title, unit) = Label(member);

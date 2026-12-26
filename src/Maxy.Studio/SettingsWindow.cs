@@ -289,7 +289,7 @@ sealed partial class Studio
             NumberSetting("阳光强度", "调节太阳直射光。设为 0 时不再有直射光，环境光仍可保留。", sun, "倍", .01f, 0, 4, 150),
             Setting("实时阴影", "让物体遮挡太阳直射光。可在轻量和高画质模式下独立切换。", shadows));
         lightingPage.Children.Add(Note(view.SupportsRealtimeGI
-            ? "实时 GI 覆盖原点附近 32 × 16 × 32 米，范围外使用基础光照。取消会恢复原值。"
+            ? "实时 GI 随视图焦点移动，近场宽 32 米，远场宽 128 米。取消会恢复原值。"
             : "当前 Vulkan 队列不支持计算着色器，实时 GI 将回退到轻量光照。"));
 
         var suffix = Label(" .exe", Gray, 12);

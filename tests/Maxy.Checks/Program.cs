@@ -66,15 +66,11 @@ using (IGameModule module = new GameModule())
         if (!SameScene(Document.Load(file), changed)) throw new Exception("Invalid save overwrote file");
         var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
         if (json.ContainsKey("Speed")) throw new Exception("Unexpected global speed");
-        json["Speed"] = 9;
+        json["Items"]![0]!["Parameters"]![speed.Key] = speed.Max + 1;
         File.WriteAllText(file, json.ToJsonString());
-        if (!SameScene(Document.Load(file, module), changed)) throw new Exception("Legacy value overrode object speed");
-        json["Items"]![0]!.AsObject().Remove("Parameters");
-        File.WriteAllText(file, json.ToJsonString());
-        var migrated = Document.Load(file, module);
-        if (speed.Read(migrated.Items[0]) != 9 || migrated.Items.Skip(1).Any(n => n.Parameters.ContainsKey("MoveSpeed")))
-            throw new Exception("Legacy speed migration");
-        Console.WriteLine("PASS scene save / reload / reject overlap / player speed / legacy migration");
+        try { Document.Load(file, module); throw new Exception("Invalid player speed accepted"); }
+        catch (InvalidDataException) { }
+        Console.WriteLine("PASS scene save / reload / reject overlap / player speed bounds");
     }
     finally { File.Delete(file); }
 

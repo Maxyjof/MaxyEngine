@@ -30,7 +30,7 @@ public interface IPlaySession : IDisposable
 }
 
 /// <summary>Project-owned scalar controls. Only the module defines their target and meaning.</summary>
-public sealed record ObjectField(string Group, string Key, string Label, float Default, float Min, float Max, string Unit = "", string? LegacyKey = null)
+public sealed record ObjectField(string Group, string Key, string Label, float Default, float Min, float Max, string Unit = "")
 {
     public string Tooltip { get; init; } = "";
     public float Read(Node node)
@@ -126,23 +126,13 @@ public record Document(Node[] Items)
     private static readonly ProjectJson Codec = new(new JsonSerializerOptions(Json));
     public static Document Load(string path, IGameModule? module = null)
     {
-        using var source = JsonDocument.Parse(File.ReadAllBytes(path));
-        var doc = source.RootElement.Deserialize(Codec.Document) ?? throw new InvalidDataException("场景为空");
+        using var source = File.OpenRead(path);
+        var doc = JsonSerializer.Deserialize(source, Codec.Document) ?? throw new InvalidDataException("场景为空");
         doc.Validate();
-        if (module != null)
-        {
-            for (int i = 0; i < doc.Items.Length; i++)
-            {
-                var node = doc.Items[i];
-                foreach (var field in module.Fields(doc, node))
-                {
-                    if (!node.Parameters.ContainsKey(field.Key) && field.LegacyKey is string legacy && source.RootElement.TryGetProperty(legacy, out var previous))
-                        node = field.Write(node, previous.GetSingle());
-                    _ = field.Read(node);
-                }
-                doc.Items[i] = node;
-            }
-        }
+        if (module == null) return doc;
+        foreach (var node in doc.Items)
+            foreach (var field in module.Fields(doc, node))
+                _ = field.Read(node);
         return doc;
     }
     public void Save(string path)

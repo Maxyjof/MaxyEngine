@@ -20,7 +20,10 @@ try
     var restored = Document.Load(path, module);
     if (Playback.Icon(module, "Spin")?.Key != "Rotate" || restored.Items[index] is not { EditorIcon: "Star", SnapshotSource: "Prefabs/Ring.prefab" })
         throw new Exception("AOT icon metadata roundtrip");
-    var settings = new BuildSettings { Backend = BuildBackend.NativeAot, WindowTitle = "原生检查" };
+    var settings = new BuildSettings(Backend: BuildBackend.NativeAot, WindowTitle: "原生检查")
+    {
+        Lighting = new(RealtimeGI: true, SunElevation: 24, Exposure: 1.2f)
+    };
     settings.Save(dir.FullName);
     if (BuildSettings.Load(dir.FullName) != settings) throw new Exception("Settings roundtrip");
     using var run = Playback.Start(module, restored);

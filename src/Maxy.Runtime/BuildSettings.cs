@@ -14,7 +14,6 @@ public sealed record BuildSettings(
 {
     public Maxy.Rendering.LightingSettings Lighting { get; init; } = new();
 
-    // Constructor defaults preserve legacy JSON with source-generated deserialization.
     [JsonIgnore] public int MaxRenderWidth => MaxRenderHeight * 16 / 9;
     const string FileName = "ProjectSettings.json";
     static readonly JsonSerializerOptions Json = new(Document.Json)

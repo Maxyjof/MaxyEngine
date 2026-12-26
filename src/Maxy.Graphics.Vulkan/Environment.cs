@@ -12,7 +12,17 @@ public sealed unsafe partial class Renderer
     private LightingSettings? lastLighting;
     private const int CellCount = 128 * 64 * 128;
     public const int ProbeCount = 32 * 16 * 32;
-    private uint[]? occupancy, nextOccupancy, dirtyIndices;
+    // Per-level layout shared with probe.comp and world.frag.
+    private const int LevelWords = CellCount + 1 + ProbeCount * 2;
+    private readonly uint[]?[] occupancy = new uint[2][];
+    private uint[]? nextOccupancy, dirtyIndices;
+    private int[]? distances;
+    private Vector3 lastCenter;
+    private bool lastAcceleration;
+    public Vector3 GiFocus { get; set; }
+    public bool UseDistanceField { get; set; } = true;
+    public int LastFarUpdatedProbes { get; private set; }
+    public int LastFarVoxelBytes { get; private set; }
     public int LastUpdatedProbes { get; private set; }
     public int LastVoxelBytes { get; private set; }
     public LightingSettings Lighting { get; set; } = new();
@@ -40,8 +50,8 @@ public sealed unsafe partial class Renderer
         var module = Shader("probe.comp");
         try
         {
-            if (voxels.Handle.Handle == 0) voxels = NewBuffer((CellCount + ProbeCount + 1)*4, BufferUsageFlags.StorageBufferBit);
-            if (probes.Handle.Handle == 0) probes = NewBuffer(32*16*32*64, BufferUsageFlags.StorageBufferBit, true);
+            if (voxels.Handle.Handle == 0) voxels = NewBuffer(LevelWords * 2 * 4, BufferUsageFlags.StorageBufferBit);
+            if (probes.Handle.Handle == 0) probes = NewBuffer(ProbeCount * 2 * 64, BufferUsageFlags.StorageBufferBit, true);
             BindStorage(voxels, probes);
             fixed (byte* main = "main\0"u8)
             {
@@ -79,50 +89,77 @@ public sealed unsafe partial class Renderer
             2 => new(.55f, .58f, .64f, 0),
             _ => new(1, .89f, .75f, 0)
         };
-        LastUpdatedProbes = LastVoxelBytes = 0;
+        LastUpdatedProbes = LastVoxelBytes = LastFarUpdatedProbes = LastFarVoxelBytes = 0;
         if (!active) return false;
-        // Cache geometry independently of camera movement. Never read back the GPU field.
+        // Snapping to a far-probe cell keeps both lattices world-aligned.
+        if (!float.IsFinite(GiFocus.X) || !float.IsFinite(GiFocus.Y) || !float.IsFinite(GiFocus.Z))
+            throw new InvalidDataException("GI 焦点必须是有限坐标。");
+        Vector3 center = Vector3.Round(GiFocus * .25f) * 4 + new Vector3(0, 4, 0);
+        u[17] = new(center, UseDistanceField ? 1 : 0);
+        u[18] = new(GiFocus + new Vector3(0, 4, 0), 0);
+        bool shifted = center != lastCenter;
         bool changed = lastLighting == null || !MemoryMarshal.AsBytes(mesh).SequenceEqual(MemoryMarshal.AsBytes(lastMesh.AsSpan()));
-        bool sameLight = lastLighting is { } prior &&
+        bool sameLight = !shifted && UseDistanceField == lastAcceleration && lastLighting is { } prior &&
             prior.SunElevation == l.SunElevation && prior.SunAzimuth == l.SunAzimuth &&
             prior.SunIntensity == l.SunIntensity && prior.Shadows == l.Shadows &&
             prior.Ambient == l.Ambient && prior.SkyPreset == l.SkyPreset;
         if (!changed && sameLight) return false;
         EnsureProbes();
-        var mapped = new Span<uint>(voxels.Address, CellCount + ProbeCount + 1);
-        LastUpdatedProbes = ProbeCount;
+        LastUpdatedProbes = PrepareLevel(0, mesh, center, sun, changed || shifted, sameLight, out int nearBytes);
+        LastFarUpdatedProbes = PrepareLevel(1, mesh, center, sun, changed || shifted, sameLight, out int farBytes);
+        LastVoxelBytes = nearBytes;
+        LastFarVoxelBytes = farBytes;
         if (changed)
         {
-            nextOccupancy ??= new uint[CellCount];
-            Voxelizer.Fill(mesh, nextOccupancy);
-            if (sameLight)
-            {
-                dirtyIndices ??= new uint[ProbeCount];
-                LastUpdatedProbes = ProbeChanges.Collect(occupancy!, nextOccupancy, sun,
-                    l.Shadows && l.SunIntensity > 0, dirtyIndices, mapped, out var bytes);
-                LastVoxelBytes = bytes;
-                if (LastUpdatedProbes is > 0 and < ProbeCount)
-                    dirtyIndices.AsSpan(0, LastUpdatedProbes).CopyTo(mapped[(CellCount + 1)..]);
-            }
-            else
-            {
-                nextOccupancy.AsSpan().CopyTo(mapped);
-                LastVoxelBytes = CellCount * sizeof(uint);
-            }
-            (occupancy, nextOccupancy) = (nextOccupancy, occupancy);
             if (lastMesh.Length != mesh.Length) lastMesh = new Vertex[mesh.Length];
             mesh.CopyTo(lastMesh);
         }
         lastLighting = l;
-        mapped[CellCount] = (uint)LastUpdatedProbes;
-        return LastUpdatedProbes != 0;
+        lastCenter = center;
+        lastAcceleration = UseDistanceField;
+        return LastUpdatedProbes != 0 || LastFarUpdatedProbes != 0;
+    }
+
+    private int PrepareLevel(int level, ReadOnlySpan<Vertex> mesh, Vector3 center, Vector3 sun,
+        bool changed, bool sameLight, out int bytes)
+    {
+        var mapped = new Span<uint>((uint*)voxels.Address + level * LevelWords, LevelWords);
+        int count = ProbeCount;
+        bytes = 0;
+        if (changed)
+        {
+            nextOccupancy ??= new uint[CellCount];
+            Voxelizer.Fill(mesh, nextOccupancy, center, level == 0 ? 1 : 4);
+            if (sameLight)
+            {
+                dirtyIndices ??= new uint[ProbeCount];
+                count = ProbeChanges.Collect(occupancy[level]!, nextOccupancy, sun,
+                    Lighting.Shadows && Lighting.SunIntensity > 0, dirtyIndices, mapped, out bytes);
+                if (count is > 0 and < ProbeCount)
+                    dirtyIndices.AsSpan(0, count).CopyTo(mapped[(CellCount + 1)..]);
+            }
+            else
+            {
+                nextOccupancy.AsSpan().CopyTo(mapped);
+                bytes = CellCount * sizeof(uint);
+            }
+            if (count != 0)
+            {
+                distances ??= new int[ProbeCount];
+                BlockDistance.Build(nextOccupancy, distances);
+                distances.AsSpan().CopyTo(MemoryMarshal.Cast<uint, int>(mapped[(CellCount + 1 + ProbeCount)..]));
+            }
+            (occupancy[level], nextOccupancy) = (nextOccupancy, occupancy[level]);
+        }
+        mapped[CellCount] = (uint)count;
+        return count;
     }
 
     private void TraceProbes()
     {
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, probePipeline);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, layout, 0, 1, in set, 0, null);
-        vk.CmdDispatch(cmd, (uint)(LastUpdatedProbes + 63) / 64, 1, 1);
+        vk.CmdDispatch(cmd, (uint)(Math.Max(LastUpdatedProbes, LastFarUpdatedProbes) + 63) / 64, 2, 1);
         MemoryBarrier barrier = new()
         {
             SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.ShaderWriteBit,

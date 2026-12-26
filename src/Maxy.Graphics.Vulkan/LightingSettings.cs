@@ -1,19 +1,11 @@
 namespace Maxy.Rendering;
 
 /// <summary>One environment shared by all views. Angles in degrees, azimuth from +Z towards +X.</summary>
-public sealed record LightingSettings
+public sealed record LightingSettings(
+    bool RealtimeGI = false, bool Sky = true, bool Shadows = true, int SkyPreset = 0,
+    float SunElevation = 54, float SunAzimuth = 238, float SunIntensity = 1,
+    float Ambient = 1, float Bounce = 1, float Fog = 1, float Exposure = 1)
 {
-    public bool RealtimeGI { get; init; }
-    public bool Sky { get; init; } = true;
-    public bool Shadows { get; init; } = true;
-    public int SkyPreset { get; init; }
-    public float SunElevation { get; init; } = 54;
-    public float SunAzimuth { get; init; } = 238;
-    public float SunIntensity { get; init; } = 1;
-    public float Ambient { get; init; } = 1;
-    public float Bounce { get; init; } = 1;
-    public float Fog { get; init; } = 1;
-    public float Exposure { get; init; } = 1;
 
     public void Validate()
     {
