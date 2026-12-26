@@ -21,7 +21,7 @@ public sealed partial class NetworkPawn : Component
     internal void SyncTransform() => Transform.Position = new(Position.X, 0, Position.Y);
 }
 
-internal enum Packet : byte { Join, Welcome, Move, Action, Snapshot, State, Destroy, Rpc, Expired }
+internal enum Packet : byte { Join, Welcome, Move, Action, Snapshot, State, Destroy, Rpc, Expired, MapOffer = 32, MapReady, MapCommit }
 
 internal static class Protocol
 {
@@ -29,7 +29,7 @@ internal static class Protocol
     {
         if (room.Length is < 1 or > 24 || room.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '-')))
             throw new ArgumentException("房间名须为 1–24 个字母、汉字、数字、短横线或下划线。", nameof(room));
-        return $"Maxy/arena/1/{NetworkPawn.NetworkSchema:X16}/{room}";
+        return $"Maxy/arena/2/{NetworkPawn.NetworkSchema:X16}/{room}";
     }
 
     public static NetDataWriter Start(Packet kind)

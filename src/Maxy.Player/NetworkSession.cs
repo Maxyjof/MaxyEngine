@@ -11,10 +11,18 @@ namespace Maxy.Player;
 sealed class NetworkSession : IPlaySession
 {
     private readonly GameClient client;
+    private Document scene;
+    private readonly GameProject project;
+    private string? mapError;
+    private Document? stagedScene;
+    private int stagedRevision;
     private readonly INetworkGame? hooks;
     private readonly Process? parent;
-    private readonly Vertex[] visitor, coin, backdrop;
-    private readonly List<Vertex> frame;
+    private readonly Vertex[] visitor, coin;
+    private readonly NetworkScene replicas = new();
+    private Vertex[] backdrop = [];
+    private ObjectMotion[] backdropMotion = [];
+    private readonly MotionMesh frame;
     private readonly Stopwatch connection = Stopwatch.StartNew();
     private static readonly Vector3[] Palette =
     [
@@ -24,6 +32,8 @@ sealed class NetworkSession : IPlaySession
     private bool pickup, notified;
     private int peakPlayers, pickupAttempts, testTicks;
     private float nextReconnect;
+    internal Document? DisplayScene { get; private set; }
+    internal string? MapName => client.MapName;
     public NetworkOptions Options { get; }
     public IReadOnlyList<PlayerView> Players => client.Players;
     public bool Attached => client.Connected && client.Owner != Guid.Empty && Players.Any(p => p.Id == client.Owner);
@@ -43,14 +53,43 @@ sealed class NetworkSession : IPlaySession
         visitor = module.WorldVertices(new Document([model]), null, 0, 0);
         coin = module.WorldVertices(new Document([new Node("金币", "Cylinder", Y:.07f, Scale:.6f, ScaleY:.13f)]), null, 0, 0);
         // Deactivate the original avatars and their children without changing the project.
-        var scene = new Document(project.Scene.Items.Select(n => n.Kind == "Visitor" ? n with { Inactive = true } : n).ToArray());
-        backdrop = project.Module.Build(scene, null, 0, false).ToArray();
-        frame = new List<Vertex>(backdrop.Length + 4 * visitor.Length + coin.Length);
+        this.project = project;
+        scene = EnvironmentScene(project.Scene);
+        frame = new MotionMesh(4 * visitor.Length + coin.Length);
         if (options.ParentPid != 0) parent = Process.GetProcessById(options.ParentPid);
         hooks = project.Module as INetworkGame;
         var types = new NetworkTypes();
         hooks?.Register(types);
+        if (project.Module.SupportsNetworkObjects) types.AddSceneSync();
         client = new GameClient(options.Host, options.Port, options.Room, options.Latency, options.Loss, types);
+    }
+
+    static Document EnvironmentScene(Document source) =>
+        new(source.Items.Select(n => n.Kind == "Visitor" ? n with { Inactive = true } : n).ToArray());
+
+    void UpdateMap()
+    {
+        if (client.PendingMap is { } map && stagedRevision != map.Revision)
+        {
+            try
+            {
+                var local = ProjectMap.Load(project, map.Name);
+                stagedScene = EnvironmentScene(local.Scene);
+                client.ReadyMap(map.Revision, local.Digest);
+                stagedRevision = map.Revision;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                mapError = $"无法加载地图 {map.Name} · {ex.Message}";
+                client.Disconnect();
+                return;
+            }
+        }
+        if (client.MapReady && stagedScene != null && client.MapRevision == stagedRevision)
+        {
+            scene = stagedScene;
+            stagedScene = null;
+        }
     }
 
     public string Hud
@@ -60,17 +99,21 @@ sealed class NetworkSession : IPlaySession
             var local = Players.FirstOrDefault(p => IsOwner(p.Id));
             string who = Attached ? $"P{local.Number}  ·  {local.Score} 分" : "等待加入";
             var status = Attached ? hooks?.Status(client) : null;
-            return $"{Options.Room}    /    {who}    /    {Players.Count} 人{(string.IsNullOrEmpty(status) ? "" : "    ·    " + status)}\n" +
+            var mapLabel = client.MapName is { } name ? $" · {name}" : "";
+            return $"{Options.Room}{mapLabel}    /    {who}    /    {Players.Count} 人{(string.IsNullOrEmpty(status) ? "" : "    ·    " + status)}\n" +
                 $"{client.Ping} ms   ·   ↑ {client.SentBytes/1024d:0.0} KB   ↓ {client.ReceivedBytes/1024d:0.0} KB   ·   校正 {client.Corrections}";
         }
     }
     public string Hint => "WASD 移动    E 拾取    R 重连    Esc 退出";
-    public string? ConnectionMessage => Attached ? null : client.Connected ? "正在同步玩家…" :
-        connection.Elapsed.TotalSeconds < 4 ? "正在连接房间…" : "未连接    /    R 重试";
+    public string? ConnectionMessage => mapError ?? (client.PendingMap is { } pending ? $"正在同步地图 {pending.Name}…" : Attached ? null : client.Connected ? "正在同步玩家…" :
+        connection.Elapsed.TotalSeconds < 4 ? "正在连接房间…" : "未连接    /    R 重试");
 
     public void Reconnect()
     {
         if (connection.Elapsed.TotalSeconds < nextReconnect) return;
+        stagedRevision = 0;
+        stagedScene = null;
+        mapError = null;
         client.Reconnect();
         connection.Restart();
         nextReconnect = 1;
@@ -83,6 +126,7 @@ sealed class NetworkSession : IPlaySession
     {
         if (pickup) pickupAttempts++;
         client.Step(input, pickup);
+        UpdateMap();
         if (client.Connected) hooks?.ClientStep(client, pickup);
         pickup = false;
         peakPlayers = Math.Max(peakPlayers, Players.Count);
@@ -119,12 +163,23 @@ sealed class NetworkSession : IPlaySession
 
     public List<Vertex> Build()
     {
-        frame.Clear();
+        frame.BeginFrame();
+        if (replicas.Update(scene, client.Objects, out var display))
+        {
+            DisplayScene = display;
+            var source = project.Module.Build(display, null, 0, false);
+            if (backdrop.Length != source.Count) backdrop = new Vertex[source.Count];
+            source.CopyTo(backdrop);
+            backdropMotion = MotionMesh.Ranges(source).ToArray();
+        }
         frame.AddRange(backdrop);
+        frame.Objects.AddRange(backdropMotion);
         foreach (var p in Players)
         {
             var tint = Palette[(p.Number - 1) % Palette.Length];
             var offset = new Vector3(p.Position.X, 0, p.Position.Y);
+            if (visitor.Length != 0)
+                frame.Objects.Add(new(p.Id, frame.Count, visitor.Length, Matrix4x4.CreateTranslation(offset)));
             foreach (var v in visitor)
             {
                 bool shell = v.Color.X > .65f && v.Color.Z < .55f;
@@ -143,6 +198,9 @@ sealed class NetworkSession : IPlaySession
     public object Report() => new
     {
         projectStatus = hooks?.Status(client),
+        poses = replicas.PoseCount, animators = replicas.AnimatorCount,
+        rigidbodies = client.Objects.Entities.Count(e => e.GetComponent<NetworkRigidbody>() != null),
+        map = client.MapName, mapRevision = client.MapRevision, mapReady = client.MapReady,
         owner = client.Owner, tick = client.Tick, connected = client.Connected,
         players = Players.Select(p => new { id=p.Id, number=p.Number, x=p.Position.X, z=p.Position.Y, score=p.Score }).ToArray(),
         coinAvailable = client.CoinAvailable, corrections = client.Corrections, ping = client.Ping,

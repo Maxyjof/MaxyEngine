@@ -1,4 +1,5 @@
 #version 450
+#define OBJECT_MOTION
 #include "environment.glsl"
 layout(local_size_x=8, local_size_y=8) in;
 layout(binding=1) uniform sampler2D sceneColor;
@@ -27,7 +28,19 @@ vec3 projectDelta(vec3 d,vec3 ndc){
     return v.xyz-ndc*v.w;
 }
 
-vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent){
+vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent,uint slot){
+    uint expectedSlot=slot;
+    if(slot<255u){
+        if(slot>=uint(motionInfo.x) || spans[slot].z<0) return vec4(0);
+        expectedSlot=uint(spans[slot].z);
+        if(spans[slot].w!=0){
+            // Object-space motion at the visible point, before camera reprojection.
+            mat4 relative=toPrevious[slot];
+            vec3 velocity=(relative*vec4(p,1.)).xyz-p;
+            p+=velocity;
+            n=normalize(transpose(inverse(mat3(relative)))*n);
+        }
+    }
     vec4 clip=prevCamera*vec4(p,1.);
     if(clip.w<=0.) return vec4(0);
     vec3 ndc=clip.xyz/clip.w;
@@ -58,6 +71,7 @@ vec4 reproject(vec3 p,vec3 n,ivec2 size,ivec2 extent){
         float weight=w.x*w.y;
         if(weight<.0001) continue;
         uvec4 tap=history[q.y*extent.x+q.x];
+        if((tap.z>>24)!=expectedSlot) continue;
         float depth=uintBitsToFloat(tap.w);
         if(depth>=1. || dot(n,unpackSnorm4x8(tap.z).xyz)<.93) continue;
         float expected=ndc.z-dot(plane.xy,ndcAt(q,size)-ndc.xy);
@@ -92,6 +106,7 @@ void main(){
         ivec2 q=pixel+ivec2(x,y);
         if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,extent))) continue;
         uvec4 tap=raw[q.y*extent.x+q.x];
+        if((tap.z>>24)!=(center.z>>24)) continue;
         float z=uintBitsToFloat(tap.w);
         float alignment=dot(n,unpackSnorm4x8(tap.z).xyz);
         if(z>=1. || alignment<.85) continue;
@@ -110,7 +125,7 @@ void main(){
     vec3 result=sum/weights;
     float samples=1.;
     if(screenInfo.y>.5){
-        vec4 old=reproject(p,n,size,extent);
+        vec4 old=reproject(p,n,size,extent,center.z>>24);
         // Only accumulate indirect radiance. A vanished signal collapses the
         // neighborhood range to zero, removing stale light immediately.
         vec3 clipped=clamp(old.rgb,low,high);

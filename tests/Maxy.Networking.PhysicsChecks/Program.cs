@@ -39,6 +39,8 @@ Advance(new(-2,0),60);
 Compare("moved away");
 if (body.Position.X > -2.7f) throw new Exception("No movement");
 
+Prediction.Run(host);
+
 public partial class BodyPose : Maxy.Component
 {
     [Replicated] public Vector2 Position;

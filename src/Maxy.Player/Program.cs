@@ -9,6 +9,7 @@ sealed class Program : Application
     private static string manifest = Path.Combine(AppContext.BaseDirectory, "Game.maxy");
     private static bool verify;
     private static NetworkOptions? network;
+    private static DebugWebOptions? debug;
     private static GameProject? project;
 
     [STAThread]
@@ -18,6 +19,7 @@ sealed class Program : Application
         {
             verify = args.Contains("--verify");
             network = NetworkOptions.Parse(args);
+            debug = DebugWebOptions.Parse(args);
             int i = Array.IndexOf(args, "--project");
             if (i >= 0)
             {
@@ -42,7 +44,7 @@ sealed class Program : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime life && project != null)
-            life.MainWindow = new GameWindow(project, verify ? network?.Verification ?? project.Root : null, network);
+            life.MainWindow = new GameWindow(project, verify ? network?.Verification ?? project.Root : null, network, debug);
         base.OnFrameworkInitializationCompleted();
     }
 }

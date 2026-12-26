@@ -14,5 +14,9 @@ public partial class BadDeclaration : Component
     [ServerRpc(1)] private void Pickup() { }
     [ServerRpc(1)] private void Fire() { }
     [ServerRpc(2)] private int BadResult() => 0;
+    [ObserversRpc(0)] private void BadObserver() { }
+    [TargetRpc] private void BadTarget(string description) { }
+    [ServerRpc, ObserversRpc] private void MultipleDirections() { }
+    public void SendPickupRpc() { }
     public void WriteSnapshot() { }
 }

@@ -8,6 +8,8 @@ namespace Maxy.Runtime;
 public interface IGameModule : IDisposable
 {
     bool SupportsActivation => false;
+    bool SupportsNetworkObjects => false;
+    bool CanNetwork(Document scene, Node node) => SupportsNetworkObjects;
     Prefab[] Prefabs { get; }
     string[] Scripts { get; }
     ObjectField[] Fields(Document scene, Node node) => [];
@@ -110,6 +112,7 @@ public record Document(Node[] Items)
         var path = new HashSet<Guid>();
         foreach (var n in Items)
         {
+            n.Network?.Validate(n);
             if (visited.Contains(n.Id)) continue;
             path.Clear();
             var current = n;

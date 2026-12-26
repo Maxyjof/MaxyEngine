@@ -19,8 +19,11 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     private static readonly Typeface TagFont = new("Microsoft YaHei UI", FontStyle.Normal, FontWeight.Bold);
     private static readonly IBrush LocalTag = Brush.Parse("#F0156580");
     private static readonly IBrush RemoteTag = Brush.Parse("#E61B253A");
+    public Document? DebugScene { get; set; }
     public string Adapter => renderer.Adapter;
     public int ScreenHistoryLength => renderer.ScreenHistoryLength;
+    public int MotionObjectCount => renderer.MotionObjectCount;
+    public int MovingObjectCount => renderer.MovingObjectCount;
     public bool SupportsRayQuery => renderer.SupportsRayQuery;
     public bool ReflectionsActive => renderer.ReflectionsActive;
     public bool UsingHardwareRayTracing => renderer.UsingHardwareRayTracing;
@@ -59,9 +62,9 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
             * Matrix4x4.CreatePerspectiveFieldOfView(.77f, aspect, .08f, 300);
         network = play as NetworkSession;
         camera = matrix;
-        var mesh = network?.Build() ?? Playback.Build(project.Module, project.Scene, play, seconds);
+        var mesh = network?.Build() ?? Playback.Build(project.Module, DebugScene ?? project.Scene, play, seconds);
         using (var frame = bitmap!.Lock())
-            renderer.Draw(CollectionsMarshal.AsSpan(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
+            renderer.Draw(CollectionsMarshal.AsSpan(mesh), MotionMesh.Ranges(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
         SourceTriangles = mesh.Count / 3;
         PageUploads += Geometry.Uploads;
         PageMisses += Geometry.Misses;

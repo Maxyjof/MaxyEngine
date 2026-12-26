@@ -38,7 +38,12 @@ Save("geometry-reference");
 Measure("direct near", near, baseline);
 long started = Stopwatch.GetTimestamp();
 var cold = Draw(near, exact);
-Console.WriteLine($"Cold first frame incl. page construction: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F3} ms");
+var first = Stopwatch.GetElapsedTime(started);
+if (!cold.Active) Compare(reference, "async temporary direct draw", .01);
+while (!cold.Active && renderer.GeometryPending && Stopwatch.GetElapsedTime(started).TotalSeconds < 15)
+    cold = Draw(near, exact);
+Console.WriteLine($"Initial draw {first.TotalMilliseconds:F3} ms, cache hit: {renderer.GeometryCacheHit}");
+Console.WriteLine($"First virtual frame incl. background preparation: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F3} ms");
 Report("near cold", cold);
 if (cold.Misses == 0 || cold.Fallbacks == 0 || cold.Triangles == 0)
     throw new Exception("Expected visible coarse geometry while detail pages are missing");
@@ -50,6 +55,7 @@ if (full.Misses != 0 || full.Fallbacks != 0 || full.Triangles != full.Visible*Pa
     throw new Exception("Zero-error view failed to stream all visible details or cull hidden pages");
 Compare(reference, "zero error", .01);
 Save("geometry-near");
+var archivePath = renderer.GeometryArchivePath ?? throw new Exception("No disk geometry generated");
 Measure("indirect near", near, exact);
 
 // Compare the same far camera to a direct full-resolution draw. Reduced submission
@@ -65,6 +71,8 @@ if (distant.Triangles >= distant.Visible*PageTriangles*.9)
 
 var start = Settle("path start", far, path);
 var startImage = pixels.ToArray();
+Console.WriteLine($"Middle LOD pages: {start.MiddlePages}");
+if (start.MiddlePages == 0) throw new Exception("No middle detail selected");
 Measure("indirect far", far, path);
 Fly("approach", false);
 var close = Settle("path close", near, path);
@@ -93,6 +101,24 @@ if (evictions == 0 || shifted.Uploads != 0 || shifted.Evictions != 0 ||
 Console.WriteLine($"Lateral shift: {evictions} evictions");
 Draw(near, baseline);
 Compare(reference, "disabled", .01);
+renderer.Lighting = exact;
+int reads = 0;
+unsafe
+{
+    fixed (byte* p = pixels)
+    {
+        for (int i = 0; i < pages / 64 + 8; ++i)
+        {
+            renderer.DrawGeometryArchive(archivePath, near, 6, false, Width, Height, (nint)p, Width*4);
+            reads += renderer.Geometry.DiskReads;
+            if (!renderer.GeometryPending) break;
+        }
+    }
+}
+if (reads == 0 || !renderer.GeometryCacheHit || renderer.Geometry.Misses > 0)
+    throw new Exception("Disk-only page streaming did not converge");
+Compare(reference, "disk-only draw", .01);
+Console.WriteLine($"PASS disk-only: {reads} page reads, {new FileInfo(archivePath).Length} bytes on disk");
 if (folder != null)
 {
     using var csv = new StreamWriter(new FileStream(Path.Combine(folder,"geometry.csv"),FileMode.CreateNew));
@@ -118,6 +144,7 @@ unsafe GeometryStats Draw(Matrix4x4 camera, LightingSettings options)
     fixed (byte* p=pixels)
         renderer.Draw(mesh,camera,6,false,Width,Height,(nint)p,Width*4);
     var g = renderer.Geometry;
+    if (!g.Active && renderer.GeometryPending) return g;
     if (g.Active != options.VirtualGeometry) throw new Exception("Unexpected rendering path");
     if (g.Active && (g.Meshlets != pages || g.Visible <= 0 || g.Visible > g.Meshlets ||
         g.Triangles <= 0 || g.Triangles > g.Visible*PageTriangles || g.DrawCalls <= 0 ||
@@ -129,9 +156,10 @@ unsafe GeometryStats Draw(Matrix4x4 camera, LightingSettings options)
 GeometryStats Settle(string name, Matrix4x4 camera, LightingSettings options)
 {
     int uploaded = 0;
-    for (int i=1; i<=pages/64+8; ++i)
+    for (int i=1; i<=pages/32+60; ++i)
     {
         var stats = Draw(camera,options);
+        if (!stats.Active && renderer.GeometryPending && i < 40) continue;
         uploaded += stats.Uploads;
         if (renderer.GeometryPending || stats.Uploads > 0) continue;
         Report($"{name} ({i} frames, {uploaded} uploads)",stats);

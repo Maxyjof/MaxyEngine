@@ -632,6 +632,7 @@ sealed partial class Studio : Window
             {
                 await Task.Delay(300);
                 Shot("network-toolbar");
+                await VerifyNetworkInspector(Shot, dir);
                 await MultiplayerDialog(dir);
                 File.WriteAllText(Path.Combine(dir, "network-verified.txt"), "PASS multiplayer dialog, connected peers, client reports and cleanup");
                 closing = true;

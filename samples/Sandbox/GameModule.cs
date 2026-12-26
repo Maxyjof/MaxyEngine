@@ -10,6 +10,20 @@ namespace Sandbox;
 public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 {
     public bool SupportsActivation => true;
+    public bool SupportsNetworkObjects => true;
+
+    // The player template and its child meshes are controlled by the multiplayer host.
+    public bool CanNetwork(Document scene, Node node)
+    {
+        for (int depth = 0; depth < scene.Items.Length; depth++)
+        {
+            if (node.Kind == "Visitor") return false;
+            if (node.Parent is not Guid parent) return true;
+            if (Array.Find(scene.Items, n => n.Id == parent) is not { } ancestor) return false;
+            node = ancestor;
+        }
+        return false;
+    }
     public Prefab[] Prefabs { get; } =
     [
         new("Cube","方块",.5f,2,Tint:"4DB6AF"),
@@ -33,7 +47,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     public ObjectField[] Fields(Document scene, Node node) =>
         node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed, Metallic, Roughness] : [Metallic, Roughness];
     private readonly Dictionary<string, Vertex[]> models;
-    private readonly List<Vertex> frame = new(40000);
+    private readonly MotionMesh frame = new(40000);
     private readonly Vertex[] floor;
 
     public GameModule()
@@ -49,6 +63,8 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         foreach (var item in scene.Items)
         {
             if (!models.ContainsKey(item.Kind)) throw new InvalidDataException($"未知预制体 {item.Kind}");
+            if (item.Network != null && !CanNetwork(scene, item))
+                throw new InvalidDataException($"{item.Name} 属于玩家模板，无法单独同步");
             _ = Metallic.Read(item);
             _ = Roughness.Read(item);
         }
@@ -62,7 +78,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 
     public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview)
     {
-        frame.Clear();
+        frame.BeginFrame();
         if (!preview) frame.AddRange(floor);
         // The walked offset is in world space. Propagate it to descendants without editing the authored scene.
         var inactive = scene.InactiveIds();
@@ -71,7 +87,9 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
             if (inactive.Contains(node.Id)) continue;
             int start = frame.Count;
             CollectionsMarshal.SetCount(frame, start + models[node.Kind].Length);
-            WriteMesh(node, GizmoMatrix(scene, game, node), CollectionsMarshal.AsSpan(frame)[start..]);
+            var pose = GizmoMatrix(scene, game, node);
+            WriteMesh(node, pose, CollectionsMarshal.AsSpan(frame)[start..]);
+            if (!preview) frame.Objects.Add(new(node.Id, start, frame.Count - start, pose));
         }
         return frame;
     }

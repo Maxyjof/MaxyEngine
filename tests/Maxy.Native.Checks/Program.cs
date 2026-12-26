@@ -18,6 +18,17 @@ try
     gallery.Items[index] = ring with { EditorIcon = "Star", SnapshotSource = "Prefabs/Ring.prefab", Components = new() { ["Spin"] = new() { ["Speed"] = 30 } } };
     gallery.Save(path);
     var restored = Document.Load(path, module);
+    if (restored.Items[index].Network != new NetworkSettings(SyncAnimator: true) ||
+        module.CanNetwork(restored, restored.Items.Single(n => n.Kind == "Visitor")))
+        throw new Exception("AOT network settings roundtrip or player template eligibility");
+    foreach (var invalid in new NetworkSettings[] { new(SyncRate: 21), new(VisibilityRange: float.NaN),
+        new(OwnerNumber: 17), new(SyncTransform: false), new(SyncRigidbody: true) })
+    {
+        var broken = new Document([gallery.Items.Single(n => n.Id == ring.Parent), ring with { Network = invalid }]);
+        try { broken.Validate(); throw new Exception("Invalid network settings accepted"); }
+        catch (InvalidDataException) { }
+    }
+    Console.WriteLine("PASS network settings roundtrip, range checks and body hierarchy");
     if (Playback.Icon(module, "Spin")?.Key != "Rotate" || restored.Items[index] is not { EditorIcon: "Star", SnapshotSource: "Prefabs/Ring.prefab" })
         throw new Exception("AOT icon metadata roundtrip");
     var settings = new BuildSettings(Backend: BuildBackend.NativeAot, WindowTitle: "原生检查")

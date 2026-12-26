@@ -6,6 +6,8 @@
 
 ## 多人试玩
 
+在检查器中添加[网络同步](Docs/36-NetworkComponents.md)，从多人试玩设置配置[场景轮换](Docs/39-Maps.md)、[网页调试](Docs/35-WebDebug.md)并查看[网络分析器](Docs/38-Profiler.md)。[RPC](Docs/37-Rpc.md)、[同步集合](Docs/42-SyncCollections.md)、[托管匹配](Docs/40-Matchmaking.md)和[连接协商](Docs/41-Connectivity.md)有独立示例。
+
 打开 Sandbox 或新建可编程项目，点击顶栏「联机」，选择 2 人并启动。用 WASD 移动，靠近金币按 E。新建项目可在 `Code/NetworkArena.cs` 中编辑复制字段和服务器 RPC。详见[联机模块与多人试玩](Docs/28-Networking.md)。
 
 ## 第一次运行

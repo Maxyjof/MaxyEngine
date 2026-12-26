@@ -6,12 +6,14 @@ using LiteNetLib.Utils;
 namespace Maxy.Networking;
 
 /// <summary>One room, one world. Call Step on the owner thread at 60 Hz.</summary>
-public sealed class GameServer : IDisposable
+public sealed partial class GameServer : IDisposable
 {
     private sealed class Seat(NetworkPawn pawn)
     {
         public readonly NetworkPawn Pawn = pawn;
         public NetPeer? Peer;
+        public int MapDeadline;
+        public bool Loaded;
         public int Expires;
         public MoveInput Latest;
         public int LastInput;
@@ -28,6 +30,7 @@ public sealed class GameServer : IDisposable
     private bool disposed;
 
     public NetworkObjects Objects { get; }
+    public NetworkProfiler? Profiler { get => Objects.Profiler; set => Objects.Profiler = value; }
     private readonly List<(NetPeer, Guid)> recipients = [];
     public int Port => net.LocalPort;
     public int PlayerCount => active.Count;
@@ -50,6 +53,7 @@ public sealed class GameServer : IDisposable
         string key = Protocol.Key(room) + "/" + registry.Signature;
         var events = new EventBasedNetListener();
         net = Protocol.Transport(events);
+        routeEvents = events;
         events.ConnectionRequestEvent += request =>
         {
             if (joining.Count + active.Count >= capacity + 4) request.Reject();
@@ -89,7 +93,9 @@ public sealed class GameServer : IDisposable
         if (!seats.Remove(token, out var seat))
         {
             // The former server or reservation is gone. Explicitly offer a fresh join.
-            peer.Send(Protocol.Start(Packet.Expired), DeliveryMethod.ReliableOrdered);
+            var expired = Protocol.Start(Packet.Expired);
+            peer.Send(expired, DeliveryMethod.ReliableOrdered);
+            Profiler?.Sent(Packet.Expired, expired.Length);
             joining[peer] = Tick + 180;
             return;
         }
@@ -111,22 +117,39 @@ public sealed class GameServer : IDisposable
         welcome.Put(seat.Pawn.Entity.Id);
         welcome.Put(token);
         peer.Send(welcome, DeliveryMethod.ReliableOrdered);
-        Objects.Sync([(peer, seat.Pawn.Entity.Id)], initial: true);
+        Profiler?.Sent(Packet.Welcome, welcome.Length);
+        if (MapRevision != 0) OfferMap(peer, seat);
+        else Objects.Sync([(peer, seat.Pawn.Entity.Id)], initial: true);
     }
 
     private void Receive(NetPeer peer, NetDataReader data)
     {
         if (data.AvailableBytes < 1) return;
         var kind = (Packet)data.GetByte();
+        if (Profiler != null)
+        {
+            active.TryGetValue(peer, out var player);
+            if ((kind is Packet.Action or Packet.Move) && player != null)
+                Profiler.Received(kind, data.AvailableBytes + 1, player.Pawn.Entity.Id, nameof(NetworkPawn));
+            else if (kind != Packet.Rpc || data.AvailableBytes < 16 || player?.MapDeadline != 0)
+                Profiler.Received(kind, data.AvailableBytes + 1);
+        }
         if (kind == Packet.Join && data.AvailableBytes == 16) { Join(peer, data.GetGuid()); return; }
         if (!active.TryGetValue(peer, out var seat)) return;
+        if (kind == Packet.MapReady)
+        {
+            if (seat.MapDeadline != 0 && data.AvailableBytes == 4 && data.GetInt() == MapRevision)
+                seat.Loaded = true;
+            return;
+        }
+        if (seat.MapDeadline != 0) return;
         if (kind == Packet.Rpc) { Objects.Invoke(seat.Pawn.Entity.Id, data); return; }
         if (kind == Packet.Action)
         {
             seat.Pawn.TryInvokeServerRpc(data, isOwner: true);
             return;
         }
-        if (kind != Packet.Move || data.AvailableBytes != 12) return;
+        if (kind != Packet.Move || data.AvailableBytes != 16 || data.GetInt() != MapRevision) return;
         int sequence = data.GetInt();
         var axis = new Vector2(data.GetFloat(), data.GetFloat());
         if (sequence <= seat.Latest.Sequence || !Motor.Finite(axis)) return;
@@ -139,6 +162,7 @@ public sealed class GameServer : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         Tick++;
         net.PollEvents();
+        PollOffers();
         foreach (var pair in joining)
             if (pair.Value <= Tick) { joining.Remove(pair.Key); pair.Key.Disconnect(); }
         foreach (var pair in seats)
@@ -148,10 +172,12 @@ public sealed class GameServer : IDisposable
                 pair.Value.Pawn.Entity.Destroy();
                 seats.Remove(pair.Key);
             }
+        if (MapRevision != 0 && !AdvanceMap()) return;
         NetworkPawn? winner = null;
         float best = .7f * .7f;
         foreach (var seat in active.Values)
         {
+            if (seat.MapDeadline != 0) continue;
             var pawn = seat.Pawn;
             // At most one movement step per server tick, independent of packet rate.
             if (Tick - seat.LastInput < 6)
@@ -170,15 +196,18 @@ public sealed class GameServer : IDisposable
         views.Clear();
         foreach (var seat in active.Values)
         {
+            if (seat.MapDeadline != 0) continue;
             var p = seat.Pawn;
             views.Add(new(p.Entity.Id, p.Number, p.Position, p.Score));
         }
+        History.Record(Tick, views);
         Objects.Tick();
         if (Tick % 3 == 0)
         {
             recipients.Clear();
             foreach (var (peer, owner) in active)
             {
+                if (owner.MapDeadline != 0) continue;
                 recipients.Add((peer, owner.Pawn.Entity.Id));
                 SendSnapshot(peer, owner);
             }
@@ -191,15 +220,20 @@ public sealed class GameServer : IDisposable
         var writer = snapshot;
         writer.Reset();
         writer.Put((byte)Packet.Snapshot);
+        writer.Put(MapRevision);
         writer.Put(Tick);
         writer.Put(CoinAvailable);
         writer.Put(CoinPosition.X);
         writer.Put(CoinPosition.Y);
-        writer.Put((byte)active.Count);
+        writer.Put((byte)views.Count);
+        Profiler?.Sent(Packet.Snapshot, writer.Length);
         foreach (var seat in active.Values)
         {
+            if (seat.MapDeadline != 0) continue;
+            int offset = writer.Length;
             writer.Put(seat.Pawn.Entity.Id);
             seat.Pawn.WriteSnapshot(writer, seat == owner);
+            Profiler?.Sent(Packet.Snapshot, writer.Length - offset, seat.Pawn.Entity.Id, nameof(NetworkPawn));
         }
         peer.Send(writer, DeliveryMethod.Sequenced);
     }

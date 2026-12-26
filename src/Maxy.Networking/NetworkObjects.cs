@@ -33,12 +33,14 @@ public sealed class NetworkObjects : IDisposable
     private sealed class Entry(ulong schema, Guid owner, IReplicatedComponent state)
     {
         public readonly ulong Schema = schema;
-        public readonly Guid Owner = owner;
+        public Guid Owner = owner;
         public readonly IReplicatedComponent State = state;
         public readonly HashSet<Guid> Observers = [];
         public byte[]? Public, Private;
+        public readonly Dictionary<Guid, long>? Revisions = state is ISyncStream ? [] : null;
     }
 
+    internal NetworkProfiler? Profiler { get; set; }
     private readonly World world = new();
     private readonly Dictionary<Guid, Entry> entries = [];
     private readonly NetworkTypes types;
@@ -51,6 +53,22 @@ public sealed class NetworkObjects : IDisposable
     public IReadOnlyCollection<Entity> Entities => world.Entities;
     public Guid OwnerOf(Guid id) => entries.TryGetValue(id, out var e) ? e.Owner : Guid.Empty;
     public T? Find<T>(Guid id) where T : Component => world.Find(id)?.GetComponent<T>();
+
+    /// <summary>Entity id, previous and current owner. Fired after the new state is available.</summary>
+    public event Action<Guid, Guid, Guid>? OwnershipChanged;
+
+    internal bool Transfer(Guid id, Guid owner)
+    {
+        if (!authority || !entries.TryGetValue(id, out var entry) || world.Find(id) == null) return false;
+        var previous = entry.Owner;
+        if (previous == owner) return true;
+        entry.Owner = owner;
+        // Force a full public/private refresh even for two transfers in one tick.
+        entry.Public = entry.Private = null;
+        entry.Revisions?.Clear();
+        OwnershipChanged?.Invoke(id, previous, owner);
+        return true;
+    }
 
     public T Spawn<T>(Guid owner = default) where T : Component, IReplicatedComponent, new()
     {
@@ -65,7 +83,11 @@ public sealed class NetworkObjects : IDisposable
 
     internal void Forget(Guid viewer)
     {
-        foreach (var entry in entries.Values) entry.Observers.Remove(viewer);
+        foreach (var entry in entries.Values)
+        {
+            entry.Observers.Remove(viewer);
+            entry.Revisions?.Remove(viewer);
+        }
     }
 
     internal void Retire(Guid owner)
@@ -74,11 +96,22 @@ public sealed class NetworkObjects : IDisposable
             if (entry.Owner == owner) world.Find(id)?.Destroy();
     }
 
+    internal bool Observes(Guid viewer, Component component) =>
+        component.IsAttached && entries.TryGetValue(component.Entity.Id, out var entry) &&
+        ReferenceEquals(entry.State, component) && entry.Observers.Contains(viewer) &&
+        world.Find(component.Entity.Id) is { } entity && (VisibleTo?.Invoke(viewer, entity) ?? true);
+
     internal bool Invoke(Guid owner, NetDataReader data)
     {
         if (data.AvailableBytes < 16) return false;
         var id = data.GetGuid();
-        return entries.TryGetValue(id, out var e) && e.Owner == owner && e.Observers.Contains(owner) && world.Find(id) is { } entity &&
+        if (!entries.TryGetValue(id, out var e))
+        {
+            Profiler?.Received(Packet.Rpc, data.AvailableBytes + 17);
+            return false;
+        }
+        Profiler?.Received(Packet.Rpc, data.AvailableBytes + 17, id, e.State.GetType().Name);
+        return e.Owner == owner && e.Observers.Contains(owner) && world.Find(id) is { } entity &&
             (VisibleTo?.Invoke(owner, entity) ?? true) &&
             e.State.TryInvokeServerRpc(data, true);
     }
@@ -98,7 +131,11 @@ public sealed class NetworkObjects : IDisposable
                 packet.Put((byte)Packet.Destroy);
                 packet.Put(id);
                 foreach (var client in peers)
-                    if (entry.Observers.Contains(client.Owner)) client.Peer.Send(packet, DeliveryMethod.ReliableOrdered);
+                    if (entry.Observers.Contains(client.Owner))
+                    {
+                        client.Peer.Send(packet, DeliveryMethod.ReliableOrdered);
+                        Profiler?.Sent(Packet.Destroy, packet.Length, id, entry.State.GetType().Name);
+                    }
                 continue;
             }
             void Write(bool personal, ref byte[]? previous)
@@ -108,7 +145,8 @@ public sealed class NetworkObjects : IDisposable
                 packet.Put(id);
                 packet.Put(entry.Owner);
                 packet.Put(entry.Schema);
-                entry.State.WriteSnapshot(packet, personal);
+                int header = packet.Length;
+                if (entry.State is not ISyncStream) entry.State.WriteSnapshot(packet, personal);
                 bool changed = !packet.Data.AsSpan(0,packet.Length).SequenceEqual(previous);
                 if (changed && !initial) previous = packet.CopyData();
                 foreach (var client in peers)
@@ -118,15 +156,24 @@ public sealed class NetworkObjects : IDisposable
                     {
                         if (entry.Observers.Remove(client.Owner))
                         {
+                            entry.Revisions?.Remove(client.Owner);
                             removal.Reset();
                             removal.Put((byte)Packet.Destroy);
                             removal.Put(id);
                             client.Peer.Send(removal, DeliveryMethod.ReliableOrdered);
+                            Profiler?.Sent(Packet.Destroy, removal.Length, id, entry.State.GetType().Name);
                         }
                         continue;
                     }
-                    if (entry.Observers.Add(client.Owner) || changed || initial)
-                        client.Peer.Send(packet, DeliveryMethod.ReliableOrdered);
+                    bool entered = entry.Observers.Add(client.Owner);
+                    if (entry.State is ISyncStream stream)
+                    {
+                        packet.SetPosition(header);
+                        if (!stream.Prepare(packet, entry.Revisions!, client.Owner, entered || initial)) continue;
+                    }
+                    else if (!entered && !changed && !initial) continue;
+                    client.Peer.Send(packet, DeliveryMethod.ReliableOrdered);
+                    Profiler?.Sent(Packet.State, packet.Length, id, entry.State.GetType().Name);
                 }
             }
             Write(false, ref entry.Public);
@@ -139,6 +186,12 @@ public sealed class NetworkObjects : IDisposable
         if (data.AvailableBytes < 16) return;
         var id = data.GetGuid();
         if (id == Guid.Empty) return;
+        if (kind == Packet.Rpc)
+        {
+            if (entries.TryGetValue(id, out var replica) && world.Find(id) != null)
+                replica.State.TryInvokeClientRpc(data);
+            return;
+        }
         if (kind == Packet.Destroy)
         {
             if (data.AvailableBytes == 0 && entries.Remove(id)) world.Find(id)?.Destroy();
@@ -154,12 +207,20 @@ public sealed class NetworkObjects : IDisposable
             var entity = world.CreateEntity("Replica", id);
             entries.Add(id, entry = new(schema, owner, types.Attach(schema, entity)));
         }
-        if (entry!.Schema != schema || entry.Owner != owner) return;
-        if (!entry.State.TryReadSnapshot(data, viewer == owner) && created)
+        if (entry!.Schema != schema) return;
+        if (!entry.State.TryReadSnapshot(data, viewer == owner))
         {
-            world.Find(id)?.Destroy();
-            entries.Remove(id);
+            if (created)
+            {
+                world.Find(id)?.Destroy();
+                entries.Remove(id);
+            }
+            return;
         }
+        if (entry.Owner == owner) return;
+        var previous = entry.Owner;
+        entry.Owner = owner;
+        OwnershipChanged?.Invoke(id, previous, owner);
     }
 
     internal void Clear()

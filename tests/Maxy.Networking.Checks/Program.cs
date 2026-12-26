@@ -33,6 +33,20 @@ if (second.SendRpc(id, Inventory.WriteFireRpc) || !first.SendRpc(id, Inventory.W
 Wait("reliable custom RPC and changed state", () => bag.Shots==1 &&
     first.Objects.Find<Inventory>(id) is { Ammo:9, Shots:1 } &&
     second.Objects.Find<Inventory>(id) is { Ammo:0, Shots:1 });
+int ownershipChanges = 0;
+first.Objects.OwnershipChanged += (entity, from, to) =>
+{
+    if (entity == id && from == first.Owner && to == second.Owner) ownershipChanges++;
+};
+if (room.TransferOwnership(id, Guid.NewGuid()) || !room.TransferOwnership(id, second.Owner))
+    throw new Exception("Owner selection failed");
+Wait("ownership transfer and removal of private data", () => ownershipChanges == 1 &&
+    first.Objects.Find<Inventory>(id)?.Ammo == 0 && second.Objects.Find<Inventory>(id)?.Ammo == 9);
+if (first.SendRpc(id, Inventory.WriteFireRpc) || !room.TransferOwnership(id, Guid.Empty))
+    throw new Exception("Previous owner retained authority");
+Wait("return to server", () => second.Objects.Find<Inventory>(id)?.Ammo == 0);
+if (!room.TransferOwnership(id, first.Owner)) throw new Exception("Reassignment failed");
+Wait("restore ownership", () => first.Objects.Find<Inventory>(id)?.Ammo == 9);
 room.Objects.VisibleTo = (viewer, _) => viewer == first.Owner;
 Wait("interest exit", () => second.Objects.Find<Inventory>(id)==null);
 room.Objects.VisibleTo = null;
@@ -40,9 +54,19 @@ Wait("interest return without mutation", () => second.Objects.Find<Inventory>(id
 var left = first.Players.Single(p => p.Id == first.Owner).Number == 1 ? first : second;
 for (int i=0; i<10; ++i) Frame(pickup:true);
 if (!room.CoinAvailable) throw new Exception("Accepted distant request");
+var previousTick = room.Tick;
+for (int i = 0; i < 6; i++) Frame();
+if (!room.History.Raycast(previousTick, left.Owner, Vector2.UnitX, 4, .25f, out var hit, out var distance)
+    || hit.Number != 2 || Math.Abs(distance - 2.75f) > .001f ||
+    room.History.Raycast(room.Tick + 1, left.Owner, Vector2.UnitX, 4, .25f, out _, out _) ||
+    room.History.Raycast(previousTick, left.Owner, -Vector2.UnitX, 4, .25f, out _, out _))
+    throw new Exception("Historical hit resolution failed");
 int sign = left == first ? 1 : -1;
 for (int i=0; i<20; ++i) Frame(new(sign*100,0), new(-sign*100,0));
 for (int i=0; i<9; ++i) Frame();
+if (room.History.Raycast(previousTick, left.Owner, Vector2.UnitX, 4, .25f, out _, out _))
+    throw new Exception("Expired hit history accepted");
+Console.WriteLine("PASS lag compensation, direction, future and age limits");
 if (room.Players.Any(p => Math.Abs(p.Position.X) > .65f) || !room.CoinAvailable)
     throw new Exception("Invalid motion or stale request");
 for (int i=0; i<12; ++i) Frame(pickup:true);

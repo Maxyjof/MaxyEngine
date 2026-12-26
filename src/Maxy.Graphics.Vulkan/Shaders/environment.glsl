@@ -2,6 +2,11 @@ layout(binding=0) uniform Scene {
     mat4 camera; mat4 light; vec4 options; mat4 invCamera;
     vec4 sun; vec4 energy; vec4 mode; vec4 sunTint; vec4 clipInfo; vec4 blendCenter;
     mat4 prevCamera; vec4 screenInfo;
+#ifdef OBJECT_MOTION
+    ivec4 motionInfo;
+    ivec4 spans[192];
+    mat4 toPrevious[192];
+#endif
 };
 struct Irradiance { vec4 base, dx, dy, dz; };
 vec3 horizon() {

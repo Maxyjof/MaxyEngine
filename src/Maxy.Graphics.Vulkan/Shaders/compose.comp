@@ -1,4 +1,5 @@
 #version 450
+#define OBJECT_MOTION
 #include "environment.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1) uniform sampler2D sceneColor;
@@ -31,6 +32,11 @@ void main(){
             sum+=k*vec3(unpackHalf2x16(s.x),unpackHalf2x16(s.y).x);
         }
         base.rgb+=screenInfo.w*sum/max(.05,weight);
+        if(motionInfo.y!=0){
+            uvec4 sampleData=filtered[pixel.x/2 + halfSize.x*(pixel.y/2)];
+            float age=unpackHalf2x16(sampleData.y).y;
+            base.rgb=(sampleData.z>>24)==255u ? vec3(.06) : age>1.1 ? vec3(0.,age/8.,.15) : vec3(1.,.12,0.);
+        }
     }
-    bgra[pixel.x+size.x*pixel.y]=packUnorm4x8(base.bgra);
+    bgra[pixel.x+size.x*pixel.y]=packUnorm4x8(vec4(base.bgr,1.));
 }

@@ -46,6 +46,11 @@ sealed partial class Studio
             input.Tag = field.Key;
             ModuleRow(body.Children, field, label, input);
         }
+        if (nodes.All(n => n.Network != null))
+        {
+            body.Children.Add(Box(Label(NetworkTitle, White, 12, true), "424242", 5));
+            NetworkInspector(body.Children, selected, Current, Sync);
+        }
         var catalog = Playback.Catalog(project.Module);
         foreach (var key in nodes[0].Components.Keys.Where(k => nodes.All(n => n.Components.ContainsKey(k))))
         {

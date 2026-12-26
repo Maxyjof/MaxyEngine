@@ -49,6 +49,85 @@ using (var fallback = new Renderer(false))
 var candidate = Verify(renderer,hardware,renderer.SupportsRayQuery ? "hardware" : "fallback");
 Compare(reference.original,candidate.original,"Static");
 Compare(reference.translated,candidate.translated,"Translated");
+// The last 36 triangles occupy a separate BLAS at a non-zero base primitive.
+// Place valid padding geometry out of view, so both raster and ray outputs must match.
+if (renderer.SupportsRayQuery)
+{
+    var split = new Vertex[(2048+36)*3];
+    scene.AsSpan(0,44*3).CopyTo(split);
+    for (int i=44*3; i<2048*3; i++) split[i]=scene[i%3] with { Position=scene[i%3].Position+new Vector3(150,0,0) };
+    scene.AsSpan(44*3).CopyTo(split.AsSpan(2048*3));
+    Compare(reference.original,Draw(renderer,split,hardware),"Split material indices");
+    if (renderer.RayBlasCount!=2) throw new Exception("Expected two BLAS chunks");
+    int builds=renderer.RayBlasBuildCount, updates=renderer.RayBlasUpdateCount, top=renderer.RayTlasUpdateCount;
+    for (int i=2048*3; i<split.Length; i++)
+        split[i]=split[i] with { Position=split[i].Position+new Vector3(2,0,0) };
+    var rigid=Draw(renderer,split,hardware);
+    if (renderer.RayBlasBuildCount!=builds || renderer.RayBlasUpdateCount!=updates || renderer.RayTlasUpdateCount!=top+1)
+        throw new Exception("Rigid translation touched a BLAS");
+    var rigidRef=(Vertex[])scene.Clone();
+    split.AsSpan(2048*3).CopyTo(rigidRef.AsSpan(44*3));
+    using var check=new Renderer(false);
+    Compare(Draw(check,rigidRef,software),rigid,"TLAS-only move");
+    for (int i=2048*3; i<split.Length; i++)
+        split[i]=split[i] with { Position=split[i].Position*new Vector3(.8f,1,1) };
+    var deformed=Draw(renderer,split,hardware);
+    split.AsSpan(2048*3).CopyTo(rigidRef.AsSpan(44*3));
+    Compare(Draw(check,rigidRef,software),deformed,"One BLAS refit");
+    if (renderer.RayBlasBuildCount!=builds || renderer.RayBlasUpdateCount!=updates+1 || renderer.RayTlasUpdateCount!=top+2)
+        throw new Exception("Deformation failed selective refit");
+    for(int i=2048*3; i<split.Length; i++) split[i]=split[i] with { Color=new Vector3(.9f,.01f,.01f) };
+    var edited=Draw(renderer,split,hardware);
+    if (deformed.AsSpan().SequenceEqual(edited) || renderer.RayTlasUpdateCount!=top+2 ||
+        renderer.RayBlasBuildCount!=builds || renderer.RayBlasUpdateCount!=updates+1)
+        throw new Exception("Material edits should be visible without AS updates");
+    Save("hardware-deformed",deformed);
+    Console.WriteLine("PASS 2084 triangles, translation: TLAS only, deformation: 1/2 BLAS refit, material: no AS work");
+}
+
+var secondary=SecondMirror(true);
+var without=SecondMirror(false);
+var secondaryRef=Draw(renderer,secondary,software);
+var secondaryHit=Draw(renderer,secondary,hardware);
+var secondaryMiss=Draw(renderer,without,hardware);
+Compare(secondaryRef,secondaryHit,"Two specular segments");
+int patch=Pixel(1,0);
+Console.WriteLine($"Second bounce G-R {-ColorBias(secondaryHit,patch):F2}, without target {-ColorBias(secondaryMiss,patch):F2}");
+if (ColorBias(secondaryMiss,patch)-ColorBias(secondaryHit,patch)<30) throw new Exception("Second mirror missed target");
+Save("second-hit",secondaryHit);
+Save("second-miss",secondaryMiss);
+var sunny=hardware with { Shadows=true, SunAzimuth=180, SunIntensity=1.5f };
+var shadow=SecondMirror(true,true);
+var blocked=Draw(renderer,shadow,sunny);
+var lit=Draw(renderer,SecondMirror(false,true),sunny);
+Compare(Draw(renderer,shadow,sunny with { HardwareRayTracing=false }),blocked,"Mirror shadow");
+Console.WriteLine($"Shadow test G-R {-ColorBias(blocked,patch):F2}, without blocker {-ColorBias(lit,patch):F2}");
+if (ColorBias(blocked,patch)-ColorBias(lit,patch)<25) throw new Exception("Reflected shadow missing");
+Save("shadow",blocked);
+Save("sunlit",lit);
+
+static Vertex[] SecondMirror(bool target,bool shadow=false)
+{
+    List<Vertex> mesh=[];
+    void Plane(Vector3 p, Vector3 u,Vector3 v,bool mirror)
+    {
+        Vertex At(Vector3 x)=>new(x,mirror ? new(.96f) : new(.01f,.84f,.03f),mirror ? 1:0,mirror ? .04f:.85f);
+        mesh.AddRange([At(p-u-v),At(p+u-v),At(p+u+v),At(p-u-v),At(p+u+v),At(p-u+v)]);
+    }
+    Plane(new(0,2,0),new(4.5f,0,0),new(0,1.8f,0),true);
+    if (shadow)
+    {
+        Plane(new(1.5f,2,3),new(.42f,0,0),new(0,.52f,0),false);
+        if (target) Plane(new(1.5f,3,2),new(.4f,0,0),new(0,0,.4f),false);
+    }
+    else
+    {
+        Plane(new(1.5f,2,3),new(.42f,0,.42f),new(0,.64f,0),true);
+        if(target) Plane(new(4.5f,2,3.5f),new(0,0,.8f),new(0,.8f,0),false);
+    }
+    return mesh.ToArray();
+}
+
 if (!off.AsSpan().SequenceEqual(Draw(renderer,scene,hardware with { Reflections=false })))
     throw new Exception("Reflections still visible after disabling");
 if (renderer.RaySceneBytes != 0) throw new Exception("Ray allocations retained after disabling");

@@ -158,6 +158,7 @@ sealed partial class Studio
                 editing && single && kinds.Any(p => p.Kind == node.Kind && p.Scriptable));
             if (component.IsEnabled)
             {
+                if (CanAddNetwork(scene, node)) component.Items.Add(AddNetworkCommand(Current));
                 foreach (var (type, defaults) in catalog.OrderBy(p => p.Key))
                 {
                     if (node.Components.ContainsKey(type)) continue;

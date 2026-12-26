@@ -8,6 +8,7 @@
     <Version>0.3.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="DebugWeb/index.html" LogicalName="Maxy.DebugWeb.html" />
     <ProjectReference Include="../Maxy.Runtime/Maxy.Runtime.csproj" />
     <ProjectReference Include="../Maxy.Networking/Maxy.Networking.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />

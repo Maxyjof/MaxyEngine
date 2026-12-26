@@ -7,7 +7,7 @@ internal static class MeshletBuilder
 {
     // Each vertex stores its incident faces as a bitset. The page limit is part of
     // the representation, not a reason to truncate a larger mesh.
-    public static Vertex[] Simplify(ReadOnlySpan<Vertex> mesh, out float error)
+    public static Vertex[] Simplify(ReadOnlySpan<Vertex> mesh, out float error, float ratio = .5f)
     {
         error = 0;
         if (mesh.Length > 128 * 3 || mesh.Length % 3 != 0)
@@ -61,7 +61,7 @@ internal static class MeshletBuilder
         // every point of its triangle by the largest such displacement.
         int remaining = normals.Length;
         float worstSquared = 0;
-        for (int source = 0; source < mesh.Length && remaining > normals.Length / 2; source++)
+        for (int source = 0; source < mesh.Length && remaining > normals.Length * ratio; source++)
         {
             if (pinned[source] || incidence[source] == 0) continue;
             int target = -1;

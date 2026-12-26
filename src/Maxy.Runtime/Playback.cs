@@ -315,6 +315,30 @@ public static partial class Playback
     public static List<Vertex> Build(IGameModule module, Document scene, IPlaySession? game, float time)
         => game is Session s ? module.Build(s.Visuals, s.Inner, time, false) : module.Build(scene, game, time, false);
 
+    // Inverse of Node.Rotation's yaw (Y), pitch (X), roll (Z) convention.
+    internal static Node Pose(Node source, Transform transform)
+    {
+        var p = transform.Position;
+        var s = transform.Scale;
+        var m = Matrix4x4.CreateFromQuaternion(transform.Rotation);
+        float cosPitch = float.Hypot(m.M31, m.M33);
+        const float degrees = 180 / MathF.PI;
+        if (s.X <= 0 || s.Y <= 0 || s.Z <= 0)
+            throw new InvalidOperationException($"{source.Name} 组件缩放必须为正");
+        return source with
+        {
+            X = p.X,
+            Y = p.Y,
+            Z = p.Z,
+            Pitch = MathF.Atan2(-m.M32, cosPitch) * degrees,
+            Yaw = (cosPitch < 1e-5f ? MathF.Atan2(-m.M13, m.M11) : MathF.Atan2(m.M31, m.M33)) * degrees,
+            Roll = cosPitch < 1e-5f ? 0 : MathF.Atan2(m.M12, m.M22) * degrees,
+            Scale = s.X,
+            ScaleY = s.Y / s.X,
+            ScaleZ = s.Z / s.X
+        };
+    }
+
     private sealed class Session(IPlaySession inner, World world, Document visuals, List<(int Index, Transform Transform)> targets,
         Dictionary<(Guid Id, string Name), Behaviour> instances)
         : IPlaySession
@@ -400,30 +424,6 @@ public static partial class Playback
             world.Tick(1f / 60);
             foreach (var (index, transform) in targets)
                 Visuals.Items[index] = Pose(Visuals.Items[index], transform);
-        }
-
-        // Inverse of Node.Rotation's yaw (Y), pitch (X), roll (Z) convention.
-        private static Node Pose(Node source, Transform transform)
-        {
-            var p = transform.Position;
-            var s = transform.Scale;
-            var m = Matrix4x4.CreateFromQuaternion(transform.Rotation);
-            float cosPitch = float.Hypot(m.M31, m.M33);
-            const float degrees = 180 / MathF.PI;
-            if (s.X <= 0 || s.Y <= 0 || s.Z <= 0)
-                throw new InvalidOperationException($"{source.Name} 组件缩放必须为正");
-            return source with
-            {
-                X = p.X,
-                Y = p.Y,
-                Z = p.Z,
-                Pitch = MathF.Atan2(-m.M32, cosPitch) * degrees,
-                Yaw = (cosPitch < 1e-5f ? MathF.Atan2(-m.M13, m.M11) : MathF.Atan2(m.M31, m.M33)) * degrees,
-                Roll = cosPitch < 1e-5f ? 0 : MathF.Atan2(m.M12, m.M22) * degrees,
-                Scale = s.X,
-                ScaleY = s.Y / s.X,
-                ScaleZ = s.Z / s.X
-            };
         }
 
         public void Dispose()

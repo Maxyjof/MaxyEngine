@@ -7,7 +7,7 @@ namespace Maxy.Networking;
 
 /// <summary>Independent client world. Delay applies to gameplay messages in both directions.
 /// Only replaceable movement and snapshots are dropped. Reliable actions keep their order.</summary>
-public sealed class GameClient : IDisposable
+public sealed partial class GameClient : IDisposable
 {
     private readonly NetManager net;
     private readonly IPEndPoint endpoint;
@@ -38,7 +38,7 @@ public sealed class GameClient : IDisposable
     public long ReceivedBytes => net.Statistics.BytesReceived;
     public int SimulatedDrops { get; private set; }
 
-    public GameClient(string host, int port, string room = "Maxy", int latency = 0, int loss = 0, NetworkTypes? types = null)
+    public GameClient(string host, int port, string room = "Maxy", int latency = 0, int loss = 0, NetworkTypes? types = null, ConnectionPlan? plan = null)
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (latency is < 0 or > 500) throw new ArgumentOutOfRangeException(nameof(latency));
@@ -76,6 +76,8 @@ public sealed class GameClient : IDisposable
                 Owner = data.GetGuid();
                 ticket = data.GetGuid();
             }
+            else if (Owner != Guid.Empty && kind is Packet.MapOffer or Packet.MapCommit)
+                HandleMap(kind, data);
             else if (kind == Packet.Expired && Owner == Guid.Empty && ticket != Guid.Empty)
             {
                 ticket = default;
@@ -83,7 +85,7 @@ public sealed class GameClient : IDisposable
                 fresh.Put(ticket);
                 sender.Send(fresh, DeliveryMethod.ReliableOrdered);
             }
-            else if (Owner != Guid.Empty && kind is Packet.State or Packet.Destroy or Packet.Snapshot)
+            else if (Owner != Guid.Empty && kind is Packet.State or Packet.Destroy or Packet.Rpc or Packet.Snapshot)
             {
                 if (kind == Packet.Snapshot && Drop()) return;
                 if (delay == 0) Apply(kind, data);
@@ -92,7 +94,7 @@ public sealed class GameClient : IDisposable
         };
         if (!net.Start(IPAddress.IsLoopback(address) ? IPAddress.Loopback : IPAddress.Any, IPAddress.IPv6Loopback, 0))
             throw new IOException("无法创建客户端 UDP 端口。");
-        try { Reconnect(); }
+        try { if (plan == null) Reconnect(); else PlanRoute(plan, events); }
         catch { Dispose(); throw; }
     }
 
@@ -106,6 +108,15 @@ public sealed class GameClient : IDisposable
     private void ClearWorld()
     {
         Owner = default;
+        PendingMap = null;
+        MapName = null;
+        MapRevision = 0;
+        acknowledgedMap = 0;
+        ClearMapState();
+    }
+
+    private void ClearMapState()
+    {
         CoinAvailable = false;
         sequence = Tick = 0;
         foreach (var entity in world.Entities.ToArray()) entity.Destroy();
@@ -120,6 +131,7 @@ public sealed class GameClient : IDisposable
     public void Disconnect()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        CancelNegotiation();
         peer?.Disconnect();
         peer = null;
         ClearWorld();
@@ -128,7 +140,7 @@ public sealed class GameClient : IDisposable
     public void Reconnect()
     {
         Disconnect();
-        peer = net.Connect(endpoint, key);
+        peer = net.Connect(directTarget ?? endpoint, key);
     }
 
     public bool SendRpc(Guid id, Action<NetDataWriter> encode)
@@ -146,6 +158,7 @@ public sealed class GameClient : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         frame++;
         net.PollEvents();
+        PollRoute();
         while (incoming.TryPeek(out var message) && message.At <= frame)
             Apply(message.Kind, new NetDataReader(incoming.Dequeue().Data));
         if (!Connected || peer == null) return;
@@ -154,6 +167,7 @@ public sealed class GameClient : IDisposable
         if (!Drop())
         {
             var move = Protocol.Start(Packet.Move);
+            move.Put(MapRevision);
             move.Put(sequence);
             move.Put(input.X);
             move.Put(input.Y);
@@ -186,7 +200,7 @@ public sealed class GameClient : IDisposable
     private void Apply(Packet kind, NetDataReader data)
     {
         if (kind != Packet.Snapshot) { Objects.Apply(kind, data, Owner); return; }
-        if (data.AvailableBytes < 14) return;
+        if (!MapReady || data.AvailableBytes < 18 || data.GetInt() != MapRevision) return;
         int tick = data.GetInt();
         if (tick <= Tick) return;
         bool coin = data.GetBool();

@@ -19,6 +19,8 @@ public sealed class PhysicsHost : IDisposable
         memory = TempAllocator.CreateImpl(8 * 1024 * 1024);
     }
 
+    public RigidSimulation CreateSimulation() => new(jobs, memory);
+
     public BoardPhysics CreateBoard(Vector2 start, IEnumerable<Obstacle> blocks)
         => new(jobs, memory, start, blocks);
 

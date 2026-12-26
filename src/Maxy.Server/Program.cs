@@ -6,10 +6,14 @@ if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine("""
         Maxy.Server [--port 0..65535] [--room NAME] [--players 1..16] [--lan]
-                    [--parent-pid PID] [--project PATH] [--ready NEW_FILE] [--ticks COUNT]
+                    [--parent-pid PID] [--project PATH] [--profile NEW_FILE] [--ready NEW_FILE] [--ticks COUNT]
+                    [--maps Main,Garden] [--map-ticks 1800]
         Defaults to loopback, a free UDP port, room Maxy, 8 players and 60 ticks/s.
         --lan binds all IPv4 interfaces. Use only on a trusted network.
         --project loads trusted project hooks in the managed server only.
+        --maps takes local scene names without extensions. Requires --project.
+        --map-ticks sets ticks per map in a playlist (default 1800).
+        --profile publishes live network counters in JSON. Choose a fresh path per run.
         --ready publishes the chosen port once listening. Choose a fresh path per run.
         Stop with Ctrl+C or set a tick limit.
         """);
@@ -32,7 +36,24 @@ try
 #endif
     var types = new NetworkTypes();
     hooks?.Register(types);
+#if PROJECT_HOST
+    if (project?.Module.SupportsNetworkObjects == true) types.AddSceneSync();
+    var scene = project?.Scene;
+    var maps = options.Maps?.Split(',', StringSplitOptions.TrimEntries)
+        .Select(name => Maxy.Runtime.ProjectMap.Load(project!, name)).ToArray();
+    int mapIndex = 0, mapTicks = 0;
+#endif
     using var server = new GameServer(options.Port, options.Room, options.Players, options.Lan, types: types);
+#if PROJECT_HOST
+    if (maps != null)
+    {
+        scene = maps[0].Scene;
+        server.ChangeMap(maps[0].Name, maps[0].Digest);
+    }
+    using var sceneSync = project?.Module.SupportsNetworkObjects == true
+        ? new Maxy.Server.NetworkSceneHost(project.Module, server) : null;
+#endif
+    using var profile = options.Profile == null ? null : new ProfilePublisher(server, options.Profile);
     if (options.Ready != null) SignalReady(options.Ready, server.Port);
     Console.WriteLine($"READY {(options.Lan ? "0.0.0.0" : "127.0.0.1")}:{server.Port} players={options.Players} hz={Motor.TickRate}");
 
@@ -58,7 +79,25 @@ try
                 continue;
             }
             server.Step();
-            hooks?.ServerStep(server);
+            if (server.MapReady)
+            {
+                hooks?.ServerStep(server);
+#if PROJECT_HOST
+                if (scene != null) sceneSync?.Step(server, scene);
+                if (maps is { Length: > 1 } && server.Players.Count > 0 && ++mapTicks >= options.MapTicks)
+                {
+                    mapTicks = 0;
+                    mapIndex = (mapIndex + 1) % maps.Length;
+                    var nextMap = maps[mapIndex];
+                    server.ChangeMap(nextMap.Name, nextMap.Digest);
+                    scene = nextMap.Scene;
+                    // Retire old scene replicas and capture the new ones before the first committed snapshot.
+                    sceneSync?.Step(server, scene);
+                    Console.WriteLine($"MAP {nextMap.Name} revision={server.MapRevision}");
+                }
+#endif
+            }
+            profile?.Update();
             if (options.Ticks != 0 && server.Tick == options.Ticks) break;
             next = remaining < -4 * interval ? timer.Elapsed.TotalMilliseconds + interval : next + interval;
         }
@@ -86,11 +125,12 @@ static void SignalReady(string file, int port)
     finally { File.Delete(pending); }
 }
 
-static (int Port, string Room, int Players, bool Lan, int Parent, string? Ready, int Ticks, string? Project) Parse(string[] args)
+static (int Port, string Room, int Players, bool Lan, int Parent, string? Ready, int Ticks, string? Project, string? Profile, string? Maps, int MapTicks) Parse(string[] args)
 {
     int port = 0, players = 8, parent = 0, ticks = 0;
     string room = "Maxy";
-    string? ready = null, project = null;
+    string? ready = null, project = null, profile = null, maps = null;
+    int mapTicks = 1800;
     bool lan = false;
     var seen = new HashSet<string>();
     for (int i = 0; i < args.Length; i++)
@@ -110,6 +150,9 @@ static (int Port, string Room, int Players, bool Lan, int Parent, string? Ready,
 
         switch (key)
         {
+            case "--maps": maps = Value(); break;
+            case "--map-ticks": mapTicks = Number(30, int.MaxValue); break;
+            case "--profile": profile = Value(); break;
             case "--project": project = Value(); break;
             case "--port": port = Number(0, 65535); break;
             case "--players": players = Number(1, 16); break;
@@ -121,5 +164,7 @@ static (int Port, string Room, int Players, bool Lan, int Parent, string? Ready,
             default: throw new ArgumentException($"Unknown option {key}. See --help.");
         }
     }
-    return (port, room, players, lan, parent, ready, ticks, project);
+    if (maps != null && project == null) throw new ArgumentException("--maps requires --project.");
+    if (maps == null && seen.Contains("--map-ticks")) throw new ArgumentException("--map-ticks requires --maps.");
+    return (port, room, players, lan, parent, ready, ticks, project, profile, maps, mapTicks);
 }

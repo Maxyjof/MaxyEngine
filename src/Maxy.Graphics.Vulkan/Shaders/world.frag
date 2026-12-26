@@ -3,6 +3,7 @@
 #extension GL_EXT_ray_query : require
 #endif
 #include "environment.glsl"
+layout(location=5) flat in int objectSlot;
 layout(location=3) in vec2 material;
 layout(location=4) in vec3 smoothNormal;
 layout(location=0) in vec3 color;
@@ -88,5 +89,5 @@ void main() {
     vec3 lit=shade(normal,view,ambient+gi.rgb*energy.y,visibility);
     if(color.r>1.01) lit=color*.86;
     float fog=clamp(max((1./gl_FragCoord.w-options.y-6)/28,(-world.y-2.4)/6)*energy.z,0,1);
-    result=vec4(displayColor(mix(lit,horizon(),fog*.96)),1.);
+    result=vec4(displayColor(mix(lit,horizon(),fog*.96)),float(objectSlot)/255.);
 }

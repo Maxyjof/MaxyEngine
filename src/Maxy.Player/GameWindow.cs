@@ -36,12 +36,14 @@ sealed class GameWindow : Window
     private double lastTick, accumulator;
     private int steps, rendered, inputSteps;
     private bool paused;
+    private readonly DebugInspection? inspection;
+    private readonly DebugWebHost? debugHost;
     private readonly NetworkSession? network;
     private double nextParentCheck;
     private double? verificationFinished;
     private Size drawnSize;
 
-    public GameWindow(GameProject game, string? verifyDirectory, NetworkOptions? options)
+    public GameWindow(GameProject game, string? verifyDirectory, NetworkOptions? options, DebugWebOptions? debug)
     {
         project = game;
         this.verifyDirectory = verifyDirectory;
@@ -59,8 +61,18 @@ sealed class GameWindow : Window
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brush.Parse("#131B2B");
+        if (debug != null)
+        {
+            inspection = new(game, () => play!, () => paused, SetPaused, scene =>
+            {
+                surface.DebugScene = scene;
+                drawnSize = default;
+            });
+            inspection.Log("info", "已启动真机调试");
+            Title += "    /    F8 调试码";
+        }
         if (options == null)
-            play = Playback.Start(game.Module, game.Scene);
+            play = Playback.Start(game.Module, game.Scene, inspection == null ? null : inspection.ScriptMessage);
         else
         {
             options.Arrange(this);
@@ -77,12 +89,23 @@ sealed class GameWindow : Window
         if (settings.ShowHud) layout.Children.Add(Overlay(hud, VerticalAlignment.Top));
         if (settings.ShowHud && settings.ShowHints) layout.Children.Add(Overlay(hint, VerticalAlignment.Bottom));
         layout.Children.Add(popup);
+        Border? pairing = null;
+        if (debug != null)
+        {
+            debugHost = new(debug, inspection!);
+            var code = Label(16);
+            code.Text = debugHost.Instructions;
+            pairing = Overlay(code, VerticalAlignment.Center);
+            pairing.IsVisible = false;
+            layout.Children.Add(pairing);
+        }
         Content = layout;
         KeyDown += (_, e) =>
         {
             if (!keys.Add(e.Key)) return;
             switch (e.Key)
             {
+                case Key.F8 when pairing != null: pairing.IsVisible = !pairing.IsVisible; break;
                 case Key.E: network?.Pickup(); break;
                 case Key.R when network != null: network.Reconnect(); break;
                 case Key.Space when network == null && play.Result == null: SetPaused(!paused); break;
@@ -97,7 +120,7 @@ sealed class GameWindow : Window
         Deactivated += (_, _) =>
         {
             keys.Clear();
-            if (!settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
+            if (inspection == null && !settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
         };
         Opened += async (_, _) =>
         {
@@ -118,6 +141,7 @@ sealed class GameWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            debugHost?.Dispose();
             if (preciseTimer) timeEndPeriod(1);
             play.Dispose();
             surface.Dispose();
@@ -149,6 +173,7 @@ sealed class GameWindow : Window
     private void SetPaused(bool value)
     {
         paused = value;
+        inspection?.Log("info", paused ? "模拟已暂停" : "模拟继续");
         lastTick = clock.Elapsed.TotalSeconds;
         accumulator = 0;
         UpdateLabels();
@@ -157,7 +182,8 @@ sealed class GameWindow : Window
     private void Restart()
     {
         play.Dispose();
-        play = Playback.Start(project.Module, project.Scene);
+        inspection?.Reset();
+        play = Playback.Start(project.Module, project.Scene, inspection == null ? null : inspection.ScriptMessage);
         steps = 0;
         SetPaused(false);
         drawnSize = default;
@@ -222,6 +248,7 @@ sealed class GameWindow : Window
         UpdateLabels();
         var start = Stopwatch.GetTimestamp();
         if (!surface.Present(project, play, (float)(steps * FixedStep))) return;
+        inspection?.Present(interval);
         drawnSize = surface.Bounds.Size;
         network?.NotifyReady();
         if (network is { ReadyToVerify: false }) return;
@@ -277,6 +304,8 @@ sealed class GameWindow : Window
             surface.Adapter,
             settings.Lighting.RealtimeGI,
             surface.ScreenHistoryLength,
+            surface.MotionObjectCount,
+            surface.MovingObjectCount,
             settings.Lighting.Reflections,
             settings.Lighting.HardwareRayTracing,
             surface.SupportsRayQuery,

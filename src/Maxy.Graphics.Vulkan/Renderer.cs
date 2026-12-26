@@ -83,9 +83,15 @@ public sealed unsafe partial class Renderer : IDisposable
         if (result != Result.Success) throw new InvalidOperationException($"{operation}: {result}");
     }
 
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleExW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern bool GetModuleHandleEx(uint flags, string name, out nint module);
+
     public Renderer() : this(allowRayQuery: true) { }
 
-    public Renderer(bool allowRayQuery)
+    public Renderer(bool allowRayQuery) : this(allowRayQuery, Environment.GetEnvironmentVariable("MAXY_VULKAN_DEVICE")) { }
+
+    /// <summary>Select a compatible adapter by case-insensitive name fragment. Empty selects the best device.</summary>
+    public Renderer(bool allowRayQuery, string? deviceName)
     {
         try
         {
@@ -95,9 +101,19 @@ public sealed unsafe partial class Renderer : IDisposable
             vk.CurrentInstance = instance;
             uint family = 0;
             int best = -1;
+            var filter = deviceName?.Trim() ?? "";
+            var detected = new List<string>();
             foreach (var candidate in vk.GetPhysicalDevices(instance))
             {
                 vk.GetPhysicalDeviceProperties(candidate, out var properties);
+                var name = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
+                // Windows NVIDIA 560.94 can leave a worker executing inside the unloaded ICD
+                // after vkDestroyInstance. Pin only that already-loaded driver for this process.
+                if (OperatingSystem.IsWindows() && properties.VendorID == 0x10de &&
+                    (properties.DriverVersion >> 22) == 560 && ((properties.DriverVersion >> 14) & 255) == 94)
+                    _ = GetModuleHandleEx(1 /* GET_MODULE_HANDLE_EX_FLAG_PIN */, "nvoglv64.dll", out _);
+                detected.Add(name);
+                if (!name.Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
                 if (properties.ApiVersion < Vk.Version13) continue;
                 PhysicalDeviceVulkan13Features f13 = new() { SType = StructureType.PhysicalDeviceVulkan13Features };
                 PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &f13 };
@@ -124,7 +140,7 @@ public sealed unsafe partial class Renderer : IDisposable
                     gpu = candidate;
                     geometryDrawLimit = features.Features.MultiDrawIndirect ? properties.Limits.MaxDrawIndirectCount : 1;
                     storageLimit = properties.Limits.MaxStorageBufferRange;
-                    Adapter = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
+                    Adapter = name;
                     family = (uint)i;
                     supportsCompute = (families[i].QueueFlags & QueueFlags.ComputeBit) != 0;
                     var bits = families[i].TimestampValidBits;
@@ -132,7 +148,9 @@ public sealed unsafe partial class Renderer : IDisposable
                     tickMilliseconds = properties.Limits.TimestampPeriod / 1_000_000d;
                 }
             }
-            if (best < 0) throw new NotSupportedException("Maxy needs Vulkan 1.3 with dynamic rendering and sampled D32 depth.");
+            if (best < 0) throw new NotSupportedException(
+                $"Maxy needs Vulkan 1.3 with dynamic rendering and sampled D32 depth. " +
+                $"Device filter '{filter}', detected [{string.Join(", ", detected)}].");
             vk.GetPhysicalDeviceMemoryProperties(gpu, out heaps);
             float priority = 1;
             DeviceQueueCreateInfo q = new() { SType = StructureType.DeviceQueueCreateInfo, QueueCount = 1, QueueFamilyIndex = family, PQueuePriorities = &priority };
@@ -154,7 +172,7 @@ public sealed unsafe partial class Renderer : IDisposable
                 QueryPoolCreateInfo qc = new() { SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = 2 };
                 if (vk.CreateQueryPool(device, in qc, null, out var queries) == Result.Success) timestamps = queries;
             }
-            uniforms = NewBuffer(384, BufferUsageFlags.UniformBufferBit);
+            uniforms = NewBuffer(UniformBytes, BufferUsageFlags.UniformBufferBit);
             lightMap = NewTexture(ShadowSize, ShadowSize, true, true);
             SetupBindings();
             fallback = NewBuffer(64, BufferUsageFlags.StorageBufferBit);
@@ -371,8 +389,12 @@ public sealed unsafe partial class Renderer : IDisposable
     public void Draw(StaticMesh mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch)
         => DrawFrame(mesh.Data, mesh, camera, distance, grid, w, h, dest, pitch, false);
 
+    public void Draw(ReadOnlySpan<Vertex> mesh, ReadOnlySpan<ObjectMotion> objects, Matrix4x4 camera,
+        float distance, bool grid, int w, int h, nint dest, int pitch)
+        => DrawFrame(mesh, null, camera, distance, grid, w, h, dest, pitch, false, objects);
+
     private void DrawFrame(ReadOnlySpan<Vertex> mesh, StaticMesh? snapshot, Matrix4x4 camera, float distance,
-        bool grid, int w, int h, nint dest, int pitch, bool transparent)
+        bool grid, int w, int h, nint dest, int pitch, bool transparent, ReadOnlySpan<ObjectMotion> objects = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || pitch < w * 4 || dest == 0) throw new ArgumentException("Invalid BGRA output surface");
@@ -409,6 +431,7 @@ public sealed unsafe partial class Renderer : IDisposable
         bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0);
         PrepareReflections(mesh, distance < 0 || transparent);
         PrepareScreen(camera, distance < 0 || transparent);
+        PrepareMotion(objects, mesh.Length);
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
         Vector3 origin = default;
         if (grid && Matrix4x4.Invert(camera, out var inv) && inv.M44 != 0)

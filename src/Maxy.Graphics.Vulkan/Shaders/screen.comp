@@ -102,5 +102,5 @@ void main(){
     }
     estimate*=.5;
     raw[index]=uvec4(packHalf2x16(estimate.rg),packHalf2x16(estimate.ba),
-                     packSnorm4x8(vec4(n,0.)),floatBitsToUint(z));
+                     packSnorm4x8(vec4(n,0.)) | (uint(round(texelFetch(sceneColor,pixel,0).a*255.))<<24),floatBitsToUint(z));
 }

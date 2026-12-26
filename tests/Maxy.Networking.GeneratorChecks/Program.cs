@@ -62,6 +62,53 @@ writer.Reset();
 Stats.WritePickupRpc(writer);
 Check(target.TryInvokeServerRpc(new(writer), true) && target.Calls == 2, "parameterless RPC");
 
+writer.Reset();
+Stats.WritePickupRpc(writer);
+Check(!target.TryInvokeClientRpc(new(writer)), "client decoder denies server-only request");
+writer.Reset();
+Stats.WriteFlashRpc(writer, new(1,2,3));
+Check(!target.TryInvokeServerRpc(new(writer), true), "server decoder denies observer event");
+Check(!target.TryInvokeClientRpc(new(writer.CopyData()[..^1])), "truncated observer event denied");
+writer.Reset();
+Stats.WriteHintEventRpc(writer, float.NaN);
+Check(!target.TryInvokeClientRpc(new(writer)), "nonfinite target event denied");
+
+var types = new NetworkTypes().Add<Stats>();
+using var server = new GameServer(types:types);
+using var first = new GameClient("127.0.0.1", server.Port, types:types);
+using var second = new GameClient("127.0.0.1", server.Port, latency:25, loss:20, types:types);
+void Until(Func<bool> done, string message)
+{
+    for (int i = 0; i < 500 && !done(); i++)
+    {
+        first.Step(default, false);
+        second.Step(default, false);
+        server.Step();
+        Thread.Sleep(3);
+    }
+    Check(done(), message);
+}
+
+Until(() => first.Connected && second.Connected, "two RPC clients connected");
+var actor = server.Objects.Spawn<Stats>(first.Owner);
+var id = actor.Entity.Id;
+Check(actor.SendFlashRpc(server, Vector3.One) == 0, "no event delivered before spawn");
+Until(() => first.Objects.Find<Stats>(id) != null && second.Objects.Find<Stats>(id) != null, "replicas ready");
+var one = first.Objects.Find<Stats>(id)!;
+var two = second.Objects.Find<Stats>(id)!;
+Check(!two.SendPickupRpc(second) && !two.SendPickupRpc(first) && one.SendPickupRpc(first), "typed request checks session and ownership");
+Until(() => actor.Calls == 1, "typed request arrived");
+Check(actor.SendFlashRpc(server, new(1,2,3)) == 2 && actor.SendHintEventRpc(server, second.Owner, 7) == 1 &&
+    actor.SendSoundRpc(server) == 1 && actor.SendHintEventRpc(server, Guid.Empty, 8) == 0, "broadcast, target and exclude owner routing");
+Until(() => one.Effects == 1 && two.Effects == 1 && two.Hint == 7 && two.Sounds == 1, "client events arrive under delay and snapshot loss");
+Check(one.Hint == 0 && one.Sounds == 0 && two.Aim == new Vector3(1,2,3), "target payload and owner exclusion");
+server.Objects.VisibleTo = (viewer, _) => viewer == first.Owner;
+Check(actor.SendHintEventRpc(server, second.Owner, 99) == 0 && actor.SendFlashRpc(server, Vector3.One) == 1,
+    "server rechecks visibility before dispatch");
+Until(() => second.Objects.Find<Stats>(id) == null && one.Effects == 2, "hidden replica removed");
+server.Objects.VisibleTo = null;
+Until(() => second.Objects.Find<Stats>(id) is { Effects: 0, Hint: 0 }, "transient events not replayed on visibility return");
+
 public partial class Stats : Component
 {
     [Replicated] public bool Alive;
@@ -73,7 +120,11 @@ public partial class Stats : Component
     [Replicated] public Quaternion Rotation;
     [Replicated] private ulong sequence;
 
-    public int Calls;
+    public int Calls, Effects, Sounds;
+    public float Hint;
+    [ObserversRpc] private void Flash(Vector3 point) { Effects++; Aim = point; }
+    [ObserversRpc(ExcludeOwner = true)] private void Sound() => Sounds++;
+    [TargetRpc] private void HintEvent(float value) => Hint = value;
     public Vector3 Aim;
     public void SetValues()
     {

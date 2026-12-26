@@ -14,6 +14,24 @@ public sealed class ReplicatedAttribute : Attribute
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class ServerRpcAttribute(ushort id) : Attribute
 {
+    public ServerRpcAttribute() : this(0) { }
+    public ushort Id { get; } = id;
+}
+
+/// <summary>Broadcast an event to current observers of the server-side object.</summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+public sealed class ObserversRpcAttribute(ushort id) : Attribute
+{
+    public ObserversRpcAttribute() : this(0) { }
+    public ushort Id { get; } = id;
+    public bool ExcludeOwner { get; init; }
+}
+
+/// <summary>Deliver a server event to one selected observer, addressed by player ID.</summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+public sealed class TargetRpcAttribute(ushort id) : Attribute
+{
+    public TargetRpcAttribute() : this(0) { }
     public ushort Id { get; } = id;
 }
 
@@ -25,4 +43,5 @@ public interface IReplicatedComponent
     void WriteSnapshot(NetDataWriter writer, bool isOwner);
     bool TryReadSnapshot(NetDataReader reader, bool isOwner);
     bool TryInvokeServerRpc(NetDataReader reader, bool isOwner);
+    bool TryInvokeClientRpc(NetDataReader reader);
 }

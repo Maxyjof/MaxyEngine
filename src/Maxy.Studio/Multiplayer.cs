@@ -25,7 +25,7 @@ sealed partial class Studio
         var dialog = new Window
         {
             FontFamily = FontFamily, Icon = Icon, Title = "多人试玩  /  " + project.Name,
-            Background = Ink(PanelColor), Width = 452, Height = 364,
+            Background = Ink(PanelColor), Width = 472, Height = 478,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false
         };
@@ -42,6 +42,17 @@ sealed partial class Studio
         body.Children.Add(hint);
         var fields = new StackPanel { Spacing = 8 };
         body.Children.Add(fields);
+        var monitor = new NetworkMonitor();
+        body.Children.Add(monitor.Panel);
+        var initialSize = new Size(dialog.Width, dialog.Height);
+        void ShowMonitor(bool active)
+        {
+            fields.IsVisible = !active;
+            monitor.Panel.IsVisible = active;
+            dialog.Width = active ? 640 : initialSize.Width;
+            dialog.Height = active ? 524 : initialSize.Height;
+            if (active) monitor.Reset();
+        }
         var room = Field();
         room.Text = lastPlaytest.Room;
         room.MaxLength = 24;
@@ -61,6 +72,14 @@ sealed partial class Studio
             IsChecked = verify == null ? lastPlaytest.Relay : Program.Args.Contains("--relay")
         };
         fields.Children.Add(SettingRow("114,*", "连接方式", "额外启动一个本机 UDP 中继。关闭时，玩家直接连接本机服务器。", relay));
+        var maps = Field();
+        maps.Text = lastPlaytest.Maps;
+        maps.MaxLength = 256;
+        maps.PlaceholderText = "当前场景 · 可填 Main,Garden";
+        fields.Children.Add(SettingRow("114,*", "场景轮换", "填写项目根目录下的 .scene 文件名，省略扩展名，用逗号分隔。留空使用当前场景。", maps));
+        var seconds = Number("轮换间隔", "填写多个场景时按服务器模拟时间自动切换。", "s", 2, 3600, lastPlaytest.Seconds);
+        var web = new CheckBox { Content = "允许本机浏览器只读检查", FontSize = 12, MinHeight = 24 };
+        fields.Children.Add(SettingRow("114,*", "网页调试", "仅本次试玩。各窗口从端口 8731 起按顺序分配，在玩家窗口按 F8 查看地址和临时令牌。", web));
         fields.Children.Add(Box(Label("网络模拟", White, 12, true), "404040", 6));
         var latency = Number("单程延迟", "每个方向模拟的网络延迟，往返时间约为该值的两倍。", "ms", 0, 500, lastPlaytest.Latency);
         var loss = Number("模拟丢包率", "仅随机丢弃移动输入和状态快照，可靠事件保留。设为 0 可关闭丢包模拟。", "%", 0, 30, lastPlaytest.Loss);
@@ -93,7 +112,11 @@ sealed partial class Studio
                 !players.TryInt(out var count) || count is < 1 or > 16 ||
                 !latency.TryInt(out var ms) || ms is < 0 or > 500 ||
                 !loss.TryInt(out var percent) || percent is < 0 or > 30) return null;
-            return new(name, count, ms, percent, relay.IsChecked == true);
+            if (!seconds.TryInt(out var interval) || interval is < 2 or > 3600) return null;
+            string rotation = maps.Text?.Trim().Replace('，', ',') ?? "";
+            if (rotation.Length != 0 && rotation.Split(',', StringSplitOptions.TrimEntries).Any(s => !Networking.MapOffer.ValidName(s)))
+                return null;
+            return new(name, count, ms, percent, relay.IsChecked == true, rotation, interval, web.IsChecked == true);
         }
         void RefreshForm()
         {
@@ -121,6 +144,7 @@ sealed partial class Studio
             var session = run;
             run = null;
             connected = false;
+            ShowMonitor(false);
             session.Dispose();
             Message("已停止，服务器与玩家进程均已退出。");
             Log("多人试玩已停止");
@@ -131,7 +155,10 @@ sealed partial class Studio
             RefreshForm();
             if (!action.IsEnabled || run != null || Read() is not { } options) throw new InvalidOperationException(info.Text);
             if (saved != EditableScene && !Save()) throw new InvalidOperationException("场景保存失败，请检查控制台。");
-            lastPlaytest = options;
+            if (options.Maps.Length > 0)
+                foreach (string map in options.Maps.Split(',', StringSplitOptions.TrimEntries))
+                    Runtime.ProjectMap.Load(project, map);
+            lastPlaytest = options with { Web = false };
             var current = run = new LocalPlaytest();
             Message("正在启动服务器并等待各个玩家的首个快照…");
             RefreshForm();
@@ -139,10 +166,12 @@ sealed partial class Studio
             {
                 await current.Start(project.Root, options, verify);
                 if (run != current) return;
-                Message($"已连接 {options.Players} 位玩家。关闭此窗口将结束本次试玩。");
+                Message(options.Web ? "网页调试已开启。在玩家窗口按 F8 查看地址和令牌。" : $"已连接 {options.Players} 位玩家。关闭此窗口将结束本次试玩。");
                 Log($"多人试玩已连接   ·   {options.Room}   ·   {options.Players} 人   ·   UDP {current.Port}");
                 RefreshForm();
                 connected = true;
+                ShowMonitor(true);
+                monitor.Update(current);
             }
             catch when (run != current) { }
             catch { Stop(); throw; }
@@ -156,9 +185,11 @@ sealed partial class Studio
         watcher.Tick += (_, _) =>
         {
             RefreshForm();
-            if (!connected || run == null || verify != null) return;
+            if (!connected || run == null) return;
             try
             {
+                monitor.Update(run);
+                if (verify != null) return;
                 if (!run.ServerRunning)
                 {
                     Stop();
@@ -198,7 +229,8 @@ sealed partial class Studio
             {
                 await Task.Delay(200);
                 for (int i = 0; i < 200 && (compiling || scriptsPending); i++) await Task.Delay(50);
-                await VerifySettingNumbers(dialog, 3);
+                await VerifySettingNumbers(dialog, 4);
+                seconds.Reset(30);
                 room.Text = "bad room";
                 RefreshForm();
                 if (action.IsEnabled) throw new Exception("非法房间名未被拦截。");
@@ -211,6 +243,17 @@ sealed partial class Studio
                 var current = run ?? throw new Exception("联机启动中断。");
                 await Task.Delay(150);
                 Capture("network-running");
+                await Task.Delay(700);
+                monitor.Update(current);
+                if (monitor.Current is not { WireSent: > 0, WireReceived: > 0 } report ||
+                    !report.Rows.Any(r => r.Outbound && r.Message == "Snapshot" && r.ObjectId != Guid.Empty && r.Bytes > 0) ||
+                    !report.Rows.Any(r => !r.Outbound && r.Message == "Move" && r.ObjectId != Guid.Empty && r.Bytes > 0))
+                    throw new Exception("未采集到双向网络对象流量。");
+                watcher.Stop();
+                File.WriteAllBytes(Path.Combine(verify, "network-profiler.json"),
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(report, Networking.NetworkReportJson.Default.NetworkReport));
+                await Task.Delay(60);
+                Capture("network-profiler");
                 await current.CheckReports(verify, lastPlaytest);
                 Stop();
                 if (!current.Stopped || !action.IsEnabled) throw new Exception("联机进程未释放。");

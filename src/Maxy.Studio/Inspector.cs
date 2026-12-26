@@ -251,8 +251,8 @@ sealed partial class Studio
                     }, project.Module.Prefabs.Any(p => p.Kind == target.Kind && !p.FixedSize)));
                 }
                 if (execute != null && command != null)
-                    menu.Items.Add(NodeCommand(command, icon == code ? DeleteNodeIcon : RefreshIcon,
-                        () => { if (Current()) execute(); }, !playing || icon != code));
+                    menu.Items.Add(NodeCommand(command, icon is code or NetworkIcon ? DeleteNodeIcon : RefreshIcon,
+                        () => { if (Current()) execute(); }, !playing || icon is not (code or NetworkIcon)));
                 if (menu.Items.Count > 0) menu.Items.Add(new Separator());
                 bool expanded = fields.IsVisible;
                 menu.Items.Add(NodeCommand(expanded ? "折叠" : "展开", expanded ? FoldNodeIcon : UnfoldNodeIcon, ToggleFold));
@@ -425,6 +425,11 @@ sealed partial class Studio
                 ModuleRow(body, field, label, input);
             }
         }
+        if (node.Network != null)
+        {
+            Section(NetworkTitle, NetworkIcon, "移除组件", () => Change(node with { Network = null }));
+            NetworkInspector(body, indices, Current, Sync);
+        }
         if (def.Scriptable && node.Script.Length > 0)
         {
             Section("C# 脚本", code, "清除脚本", () => Change(node with { Script = "" }));
@@ -481,6 +486,7 @@ sealed partial class Studio
                 add = Btn("添加组件", () =>
                 {
                     var menu = new ContextMenu();
+                    if (CanAddNetwork(scene, node)) menu.Items.Add(AddNetworkCommand(Current));
                     if (node.Script.Length == 0) foreach (var script in project.Module.Scripts)
                     {
                         var scriptItem = new MenuItem { Header = script + "  (C#)" };
@@ -495,7 +501,7 @@ sealed partial class Studio
                     }
                     menu.Open(add!);
                 });
-                add.IsEnabled = available.Length > 0 || (node.Script.Length == 0 && project.Module.Scripts.Length > 0);
+                add.IsEnabled = CanAddNetwork(scene, node) || available.Length > 0 || (node.Script.Length == 0 && project.Module.Scripts.Length > 0);
                 add.Content = Caption("M1 8H15M8 1V15", "添加组件", White, 11);
                 add.HorizontalAlignment = HorizontalAlignment.Center;
                 add.Width = 185;

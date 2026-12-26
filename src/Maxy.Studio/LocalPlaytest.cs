@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using Maxy.Networking;
 
 namespace Maxy.Studio;
 
-sealed record PlaytestOptions(string Room, int Players, int Latency, int Loss, bool Relay);
+sealed record PlaytestOptions(string Room, int Players, int Latency, int Loss, bool Relay, string Maps = "", int Seconds = 30, bool Web = false);
 
 // One server and independent Player processes. All lifecycle operations run on the UI thread.
 sealed class LocalPlaytest : IDisposable
@@ -15,6 +16,16 @@ sealed class LocalPlaytest : IDisposable
     readonly List<Process> processes = [];
     bool disposed;
     public int Port { get; private set; }
+    string ProfilePath => Path.Combine(temp, "profile.json");
+    public NetworkReport? ReadProfile()
+    {
+        try
+        {
+            using var input = File.Open(ProfilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize(input, NetworkReportJson.Default.NetworkReport);
+        }
+        catch (Exception e) when (e is IOException or JsonException) { return null; }
+    }
     int hosts = 1;
     public int Connected => processes.Skip(hosts).Count(p => !p.HasExited);
     public bool ServerRunning => processes.Count >= hosts && processes.Take(hosts).All(p => !p.HasExited);
@@ -65,8 +76,13 @@ sealed class LocalPlaytest : IDisposable
     {
         static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
         string players = Number(options.Players), ready = Path.Combine(temp, "port");
-        var server = Launch(Path.Combine(Program.Root, "Tools", "Server", "Maxy.Server.exe"),
-            "--project", project, "--port", "0", "--room", options.Room, "--players", players, "--ready", ready);
+        var serverArgs = new List<string>
+        {
+            "--profile", ProfilePath, "--project", project, "--port", "0", "--room", options.Room, "--players", players, "--ready", ready
+        };
+        if (options.Maps.Length > 0)
+            serverArgs.AddRange(["--maps", options.Maps, "--map-ticks", Number(options.Seconds * Motor.TickRate)]);
+        var server = Launch(Path.Combine(Program.Root, "Tools", "Server", "Maxy.Server.exe"), serverArgs.ToArray());
         var port = await Ready(server, ready, "服务器", s => ushort.TryParse(s, out var v) && v > 0);
         if (options.Relay)
         {
@@ -90,6 +106,7 @@ sealed class LocalPlaytest : IDisposable
                 "--room", options.Room, "--latency", Number(options.Latency), "--loss", Number(options.Loss),
                 "--player-index", Number(i), "--players", players, "--ready", file
             };
+            if (options.Web) args.AddRange(["--debug-web", "--debug-port", Number(8730 + i)]);
             if (verification != null)
                 args.AddRange(["--verify", "--verify-dir", verification, "--expect-players", players]);
             clients.Add((Launch(host, args.ToArray()), file, i));

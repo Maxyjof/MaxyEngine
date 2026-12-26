@@ -10,7 +10,7 @@ Windows x64 游戏宿主引用 Maxy.Runtime、Maxy.Networking 与 Avalonia.Deskt
 
 ```powershell
 $studio = 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
-& "$studio/Tools/Server/Maxy.Server.exe" --port 9050 --room Maxy --players 2
+& "$studio/Tools/Server/Maxy.Server.exe" --project "$studio/Projects/Sandbox" --port 9050 --room Maxy --players 2
 # 另开终端，设置同样的 $studio，第二个客户端将 --player-index 改为 2
 & "$studio/Tools/Player/Maxy.Player.exe" --project "$studio/Projects/Sandbox" --join 127.0.0.1 --port 9050 --room Maxy --players 2 --player-index 1 --latency 40 --loss 5
 ```
@@ -18,7 +18,7 @@ $studio = 'src/Maxy.Studio/bin/Release/net10.0/win-x64'
 - `--join` 接收 IPv4 或 localhost，房间名称限 1–24 个字母、汉字、数字、下划线和短横线。`--players` 与 `--player-index` 用于窗口平铺，真实身份及头像编号由服务器分配。窗口编号不一定和玩家编号相同。
 - `--latency` 模拟 0–500 ms 单程延迟，按 60 Hz 逻辑帧取整。`--loss` 在移动和快照上模拟 0–30% 丢包。HUD 显示本机编号、分数、人数、延迟、累计发送与接收量和预测校正次数。客户端独立渲染，失焦时清除方向键状态并继续联网。
 - WASD 或方向键移动。接近金币后按 E 申请拾取，由服务器决定得分。按 R 使用当前连接票据尝试重连，按 Esc 退出。房间仅含一枚金币，开始下一局需重开房间。未配置服务器的任意场景脚本不会自动形成联机玩法。
-- 当前联机用项目已保存的场景作为静态布景，以第一个 Visitor 为玩家模型模板，缺失时生成默认模型。场景中的访客及其子对象在布景中隐藏，背景物件不参与联机碰撞。本地联机不会改写场景文件。
+- 服务器与玩家必须使用相同项目及同步协议。场景中第一个 Visitor 用作玩家模型模板，缺失时生成默认模型。原访客及其子对象隐藏。其余对象可通过[网络同步组件](../../Docs/36-NetworkComponents.md)接收姿态、刚体和动画状态。未配置同步的布景保持静态。本地联机不会改写场景文件。
 - `--ready` 指定尚不存在的文件，首次收到包含本机玩家的快照且渲染成功时写入玩家 GUID。`--parent-pid` 指定宿主进程，宿主退出时关闭客户端。
 
 ## 自动验证

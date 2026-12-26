@@ -11,12 +11,14 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
 {
     private const string Replicated = "Maxy.Networking.ReplicatedAttribute";
     private const string ServerRpc = "Maxy.Networking.ServerRpcAttribute";
+    private const string ObserversRpc = "Maxy.Networking.ObserversRpcAttribute";
+    private const string TargetRpc = "Maxy.Networking.TargetRpcAttribute";
     private const string Reader = "global::LiteNetLib.Utils.NetDataReader";
     private const string Writer = "global::LiteNetLib.Utils.NetDataWriter";
     private static readonly DiagnosticDescriptor InvalidType = Error("MAXY101", "{0} 必须是非泛型、顶层的 public partial class，且继承 Maxy.Component");
     private static readonly DiagnosticDescriptor InvalidField = Error("MAXY102", "同步成员 {0} 须是可读写的实例字段或属性，类型须为定长数值、bool、Guid、Vector2/3/4 或 Quaternion");
-    private static readonly DiagnosticDescriptor InvalidRpc = Error("MAXY103", "服务端 RPC {0} 须是非泛型、非异步的 void 实例方法，仅接受定长值参数，编号大于零");
-    private static readonly DiagnosticDescriptor DuplicateRpc = Error("MAXY104", "服务端 RPC {0} 的编号或方法名重复");
+    private static readonly DiagnosticDescriptor InvalidRpc = Error("MAXY103", "RPC {0} 须是非泛型、非异步的 void 实例方法，仅接受定长值参数，显式编号须大于零");
+    private static readonly DiagnosticDescriptor DuplicateRpc = Error("MAXY104", "RPC {0} 的编号或方法名重复");
     private static readonly DiagnosticDescriptor ReservedMember = Error("MAXY105", "成员 {0} 与自动生成的联机接口重名");
 
     private static DiagnosticDescriptor Error(string id, string text) =>
@@ -37,7 +39,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
         if (context.SemanticModel.GetDeclaredSymbol(declaration, token) is not INamedTypeSymbol type) return null;
         foreach (var member in type.GetMembers())
         foreach (var a in member.GetAttributes())
-            if (a.AttributeClass?.ToDisplayString() is Replicated or ServerRpc &&
+            if (a.AttributeClass?.ToDisplayString() is Replicated or ServerRpc or ObserversRpc or TargetRpc &&
                 a.ApplicationSyntaxReference is { } reference)
                 return declaration.SyntaxTree == reference.SyntaxTree && declaration.Span.Contains(reference.Span) &&
                     reference.GetSyntax(token).FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Span == declaration.Span ? type : null;
@@ -90,7 +92,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
     }
 
     private sealed record Field(string Name, Wire Value, bool Owner);
-    private sealed record Action(ushort Id, string Name, Wire[] Args);
+    private sealed record Action(ushort Id, string Name, Wire[] Args, string Route, bool ExcludeOwner);
 
     private static void Generate(SourceProductionContext ctx, INamedTypeSymbol type)
     {
@@ -112,7 +114,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
         }
         List<Field> fields = [];
         List<Action> actions = [];
-        HashSet<string> reserved = ["WriteSnapshot","TryReadSnapshot","TryInvokeServerRpc","NetworkSchema","SchemaId"];
+        HashSet<string> reserved = ["WriteSnapshot","TryReadSnapshot","TryInvokeServerRpc","TryInvokeClientRpc","NetworkSchema","SchemaId"];
         foreach (var member in type.GetMembers().OrderBy(m => m.Name, StringComparer.Ordinal))
         foreach (var attr in member.GetAttributes())
         {
@@ -131,15 +133,21 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
                         attr.NamedArguments.Any(a => a.Key == "OwnerOnly" && a.Value.Value is true)));
                     break;
                 case ServerRpc:
+                case ObserversRpc:
+                case TargetRpc:
+                    var id = attr.ConstructorArguments is [{ Value: ushort number }] ? number : (ushort)0;
                     if (member is not IMethodSymbol { IsStatic: false, IsAsync: false, ReturnsVoid: true,
                             IsGenericMethod: false, MethodKind: MethodKind.Ordinary } method ||
-                        attr.ConstructorArguments is not [{ Value: ushort id }] || id == 0 ||
+                        (attr.ConstructorArguments.Length != 0 && id == 0) ||
                         method.Parameters.Any(p => p.RefKind != RefKind.None || Describe(p.Type) == null))
                         Report(InvalidRpc, member);
-                    else if (actions.Any(r => r.Id == id || r.Name == member.Name)) Report(DuplicateRpc, member);
+                    else if (actions.Any(r => (id != 0 && r.Id == id) || r.Name == member.Name)) Report(DuplicateRpc, member);
                     else
                     {
-                        actions.Add(new(id, method.Name, method.Parameters.Select(p => Describe(p.Type)!).ToArray()));
+                        actions.Add(new(id, method.Name, method.Parameters.Select(p => Describe(p.Type)!).ToArray(),
+                            attr.AttributeClass!.ToDisplayString(),
+                            attr.NamedArguments.Any(a => a.Key == "ExcludeOwner" && a.Value.Value is true)));
+                        reserved.Add($"Send{method.Name}Rpc");
                         reserved.Add($"Write{method.Name}Rpc");
                     }
                     break;
@@ -149,6 +157,16 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
             if (reserved.Contains(member.Name)) Report(ReservedMember, member);
         if (invalid) return;
 
+        // Members were sorted ordinally. Auto IDs skip every explicitly reserved number.
+        var taken = new HashSet<ushort>(actions.Select(a => a.Id));
+        ushort next = 1;
+        for (int i = 0; i < actions.Count; i++)
+        {
+            if (actions[i].Id != 0) continue;
+            while (next != 0 && taken.Contains(next)) next++;
+            if (next == 0) { Report(InvalidRpc, type); return; }
+            actions[i] = actions[i] with { Id = next++ };
+        }
         var ns = type.ContainingNamespace;
         var code = new StringBuilder("// <auto-generated/>\n#nullable enable\n");
         if (!ns.IsGlobalNamespace) code.AppendLine($"namespace {ns.ToDisplayString()};");
@@ -157,7 +175,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
             .AppendLine($"    public const ulong NetworkSchema = {Schema(type, fields, actions)}UL;")
             .AppendLine("    public static ulong SchemaId => NetworkSchema;");
         EmitSnapshots(code, fields);
-        EmitActions(code, actions);
+        EmitActions(code, actions, type.Name);
         code.AppendLine("}");
         ctx.AddSource($"{type.ToDisplayString()}.Replication.g.cs", code.ToString());
     }
@@ -167,7 +185,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
     {
         var shape = new StringBuilder("Maxy/1|").Append(type.ToDisplayString());
         foreach (var f in fields) shape.Append($"|F:{f.Name}:{f.Value.Name}:{f.Owner}");
-        foreach (var r in actions) shape.Append($"|R:{r.Id}:{r.Name}:{string.Join(",",r.Args.Select(a => a.Name))}");
+        foreach (var r in actions) shape.Append($"|R:{r.Route}:{r.ExcludeOwner}:{r.Id}:{r.Name}:{string.Join(",",r.Args.Select(a => a.Name))}");
         ulong result = 14695981039346656037UL;
         foreach (char c in shape.ToString()) result = unchecked((result ^ c) * 1099511628211UL);
         return result;
@@ -205,7 +223,7 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
         code.AppendLine("        return true;").AppendLine("    }");
     }
 
-    private static void EmitActions(StringBuilder code, List<Action> actions)
+    private static void EmitActions(StringBuilder code, List<Action> actions, string typeName)
     {
         foreach (var a in actions)
         {
@@ -216,13 +234,44 @@ public sealed class ReplicationGenerator : IIncrementalGenerator
             foreach (string part in a.Args[i].Parts($"arg{i}")) code.AppendLine($"        writer.Put({part});");
             code.AppendLine("    }");
         }
+        foreach (var a in actions)
+        {
+            var result = a.Route == ServerRpc ? "bool" : "int";
+            var host = a.Route == ServerRpc ? "GameClient client" : "GameServer server";
+            code.Append($"    public {result} Send{a.Name}Rpc(global::Maxy.Networking.{host}");
+            if (a.Route == TargetRpc) code.Append(", global::System.Guid target");
+            for (int i = 0; i < a.Args.Length; i++) code.Append($", {a.Args[i].Name} arg{i}");
+            code.AppendLine(")");
+            string encode = $"Write{a.Name}Rpc";
+            if (a.Args.Length > 0)
+                encode = $"writer => {encode}(writer, {string.Join(", ", a.Args.Select((_,i) => $"arg{i}"))})";
+            if (a.Route == ServerRpc)
+            {
+                code.AppendLine($"        => this.IsAttached && global::System.Object.ReferenceEquals(client.Objects.Find<@{typeName}>(this.Entity.Id), this)")
+                    .AppendLine($"            && client.SendRpc(this.Entity.Id, {encode});");
+            }
+            else
+            {
+                string target = a.Route == TargetRpc ? "target" : "null";
+                string exclude = a.ExcludeOwner ? "true" : "false";
+                code.AppendLine($"        => server.SendClientRpc(this, {target}, {exclude}, {encode});");
+            }
+        }
         code.AppendLine($"    public bool TryInvokeServerRpc({Reader} reader, bool isOwner)");
-        if (actions.Count == 0)
+        EmitDispatch(code, actions.Where(a => a.Route == ServerRpc).ToArray(), true);
+        code.AppendLine($"    public bool TryInvokeClientRpc({Reader} reader)");
+        EmitDispatch(code, actions.Where(a => a.Route != ServerRpc).ToArray(), false);
+    }
+
+    private static void EmitDispatch(StringBuilder code, Action[] actions, bool server)
+    {
+        if (actions.Length == 0)
         {
             code.AppendLine("        => false;");
             return;
         }
-        code.AppendLine("    {").AppendLine("        if (!isOwner || reader.AvailableBytes < 2) return false;")
+        code.AppendLine("    {").AppendLine(server ? "        if (!isOwner || reader.AvailableBytes < 2) return false;"
+            : "        if (reader.AvailableBytes < 2) return false;")
             .AppendLine("        int start = reader.Position;")
             .AppendLine("        switch (reader.GetUShort())").AppendLine("        {");
         foreach (var a in actions)

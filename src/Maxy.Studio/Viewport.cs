@@ -664,6 +664,7 @@ sealed partial class Viewport : Control, IDisposable
             // The editor evaluates an immutable document at time zero. Reuse that snapshot
             // through camera changes and page refinement, independently of thumbnail draws.
             Span<Vertex> mesh = default;
+            ReadOnlySpan<ObjectMotion> motion = default;
             if (Game == null && Lighting.VirtualGeometry)
             {
                 if (editMesh == null || !ReferenceEquals(drawn, Scene))
@@ -672,8 +673,17 @@ sealed partial class Viewport : Control, IDisposable
             else
             {
                 editMesh = null;
-                mesh = Game != null ? FrameData.Read(module, Scene, Game, Time)
-                    : CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false));
+                if (Game != null)
+                {
+                    mesh = FrameData.Read(module, Scene, Game, Time);
+                    motion = FrameData.Motion;
+                }
+                else
+                {
+                    var source = module.Build(Scene, null, 0, false);
+                    mesh = CollectionsMarshal.AsSpan(source);
+                    motion = MotionMesh.Ranges(source);
+                }
             }
             LastRevision = Game == null ? 0 : FrameData.Revision;
             MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
@@ -682,7 +692,7 @@ sealed partial class Viewport : Control, IDisposable
                 if (editMesh != null)
                     renderer.Draw(editMesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
                 else
-                    renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
+                    renderer.Draw(mesh, motion, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
             }
             if (renderer.ScreenHistoryLength == 0) settleFrames = 0;
             // Thumbnails share the renderer. Keep statistics from the viewport draw.

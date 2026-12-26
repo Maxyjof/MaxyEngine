@@ -1,5 +1,9 @@
 # Maxy 设计记录
 
+**联机与真机调试**　[多人试玩](28-Networking.md) · [网页调试](35-WebDebug.md) · [网络组件](36-NetworkComponents.md) · [RPC](37-Rpc.md) · [网络分析器](38-Profiler.md) · [切换场景](39-Maps.md) · [匹配与 TLS](40-Matchmaking.md) · [直连和中继](41-Connectivity.md) · [同步集合](42-SyncCollections.md)
+
+**渲染实测**　[三级几何与磁盘缓存](32-Geometry.md) · [动态光追](33-Ray.md) · [运动重投影](34-Motion.md) · [双显卡验证](43-Devices.md)
+
 **当前版本**　[0.3.9 表达式、层级与编辑器扩展](20-Studio-0.3.9.md) · [0.3.8 对象图标、启用状态与 OrbitLab](19-Studio-0.3.8.md) · [0.3.7 面板停靠与项目浏览](18-Studio-0.3.7.md) · [0.3.6 控制台与编辑器布局](17-Studio-0.3.6.md) · [0.3.5 刚体监视与性能分析](16-Studio-0.3.5.md) · [0.3.4 双视图调试与数值编辑](15-Studio-0.3.4.md) · [0.3.1 编辑器](09-Studio-0.3.1.md) · [0.3 方案 C 与操作指南](08-Maxy-0.3.md) · [Vulkan](Vulkan.md) · [依赖](Dependencies.md)。[0.2 三维预览版](07-MaxY-0.2.md) 及以下内容为早期记录。
 
 初始讨论整理于 2026-12-25。这里按问题记录讨论结论、理由和仍需实验的假设。代码现状以根目录 README 与源码为准。

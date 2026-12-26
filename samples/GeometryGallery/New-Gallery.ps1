@@ -16,7 +16,7 @@ if (!$source.Contains($floor)) { throw '请检查 Sandbox 模板的地面生成�
 $settings = Get-Content -LiteralPath "$target/ProjectSettings.json" -Raw | ConvertFrom-Json
 $settings.Lighting.VirtualGeometry = $true
 $settings.Lighting.GeometryError = 4
-$settings.Lighting.GeometryPages = 768
+$settings.Lighting.GeometryPages = 2304
 $settings.Lighting.Shadows = $false
 $settings.Lighting.Fog = 0
 $settings.Lighting.SunAzimuth = 320

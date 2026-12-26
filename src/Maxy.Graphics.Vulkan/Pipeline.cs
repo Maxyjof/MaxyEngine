@@ -114,6 +114,8 @@ public sealed unsafe partial class Renderer
                     // Offset the overlay slightly to survive coplanar floors. Never write scene depth.
                     raster.DepthBiasEnable = true;
                     raster.DepthBiasConstantFactor = -8;
+                    // Preserve the underlying motion slot in alpha when drawing the grid.
+                    outputInfo.ColorWriteMask = (ColorComponentFlags)7;
                     outputInfo.BlendEnable = true;
                     outputInfo.SrcColorBlendFactor = BlendFactor.SrcAlpha;
                     outputInfo.SrcAlphaBlendFactor = BlendFactor.One;

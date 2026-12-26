@@ -16,12 +16,13 @@ public sealed partial class GameModule : INetworkGame
     }
 
     static InteractionCounter? Local(GameClient client) => client.Objects.Entities
-        .FirstOrDefault(e => client.Objects.OwnerOf(e.Id) == client.Owner)?.GetComponent<InteractionCounter>();
+        .FirstOrDefault(e => e.GetComponent<InteractionCounter>() != null &&
+                             client.Objects.OwnerOf(e.Id) == client.Owner)?.GetComponent<InteractionCounter>();
 
     public void ClientStep(GameClient client, bool interact)
     {
         if (interact && Local(client) is { } counter)
-            client.SendRpc(counter.Entity.Id, InteractionCounter.WriteInteractRpc);
+            counter.SendInteractRpc(client);
     }
 
     public string? Status(GameClient client) =>

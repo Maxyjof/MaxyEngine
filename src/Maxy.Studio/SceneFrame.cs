@@ -13,6 +13,9 @@ sealed class SceneFrame
     double time;
     Vertex[] buffer = [];
     int count;
+    ObjectMotion[] ranges = [];
+    int rangeCount;
+    public ReadOnlySpan<ObjectMotion> Motion => ranges.AsSpan(0, rangeCount);
     public long Revision { get; private set; }
 
     public void Reset() { session = null; document = null; count = 0; }
@@ -24,6 +27,10 @@ sealed class SceneFrame
             var mesh = Playback.Build(module, scene, current, (float)at);
             if (buffer.Length < mesh.Count) buffer = new Vertex[Math.Max(buffer.Length * 2, mesh.Count)];
             mesh.CopyTo(buffer);
+            var objects = MotionMesh.Ranges(mesh);
+            if (ranges.Length < objects.Length) ranges = new ObjectMotion[objects.Length];
+            objects.CopyTo(ranges);
+            rangeCount = objects.Length;
             count = mesh.Count;
             session = current;
             document = scene;
