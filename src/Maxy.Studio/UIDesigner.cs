@@ -1,0 +1,646 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Maxy.Presentation;
+using Maxy.Runtime;
+using UI = Maxy.Runtime.GameUI;
+
+namespace Maxy.Studio;
+
+sealed partial class Studio
+{
+    async void OpenUIDesigner()
+    {
+        try { await ShowUIDesigner(); }
+        catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
+    }
+
+    async Task ShowUIDesigner(string? verify = null)
+    {
+        if (view.Game != null)
+        {
+            Log("请先停止试玩，再编辑游戏 UI。保存的布局将在下一次试玩时加载。", LogLevel.Warning);
+            return;
+        }
+        var designer = new LayoutEditor(this);
+        var closed = designer.Window.ShowDialog(this);
+        if (verify != null)
+        {
+            try { await designer.Verify(verify); }
+            finally { designer.CloseTest(); }
+        }
+        await closed;
+    }
+
+    sealed class LayoutEditor
+    {
+        const string Body = "2B2C2F", Head = "353639";
+        static readonly (int Width, int Height)[] Sizes = [(960,540), (1280,720), (1920,1080), (1024,768), (540,960), (1080,1920)];
+        readonly string root;
+        readonly Stack<(UiDocument Document, string? Selected)> undo = [], redo = [];
+        readonly StackPanel tree = new();
+        readonly Border properties = new();
+        readonly GameCanvas canvas = new() { EditMode = true };
+        readonly Grid stage = new() { Focusable = true, ClipToBounds = true, Background = Ink("343D47") };
+        readonly Border outline = new()
+        {
+            IsHitTestVisible = false, BorderThickness = new(2), BorderBrush = Ink("68CEFF"),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+        };
+        readonly TextBlock status = Label("", Gray, 12), file = Label("", Gray, 12), size = Label("", Gray, 12);
+        readonly Button saveButton, undoButton, redoButton, up, down, copy, remove, preview, create;
+        readonly Control welcome;
+        readonly Grid commands;
+        readonly GuideGrid guides = new();
+        readonly ComboBox resolution;
+        readonly HashSet<string> collapsed = [];
+        readonly string path;
+        string? disk;
+        UiDocument document, saved;
+        string? selected;
+        bool interactive, closing, confirming;
+        (UiNode Panel, Point Start, IPointer Pointer)? drag;
+        UI.Root? layout;
+        public Window Window { get; }
+
+        static Button Tool(string icon, string title, string tip, Action run, bool accent = false)
+        {
+            var b = Command(icon, title, tip, run, accent);
+            b.Height = 28;
+            b.Padding = new Thickness(8, 2);
+            b.Focusable = true;
+            return b;
+        }
+
+        public LayoutEditor(Studio owner)
+        {
+            root = owner.project.Root;
+            path = Path.Combine(root, UiDocument.FileName);
+            disk = ReadDisk();
+            document = saved = UiDocument.Load(root) ?? new();
+            selected = document.Panels.FirstOrDefault()?.Id;
+            Window = new Window
+            {
+                Title = "游戏 UI 设计器  —  " + owner.project.Name, Icon = owner.Icon,
+                FontFamily = owner.FontFamily, Background = Ink("1F2023"),
+                Width = 1210, Height = 735, MinWidth = 985, MinHeight = 550,
+                ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var shell = new Grid { RowDefinitions = new("46,1,*,1,33") };
+            Window.Content = shell;
+            var tools = Row(5);
+            saveButton = Tool(DiskPath, "保存", "保存项目 UI   Ctrl+S", Save, true);
+            undoButton = Tool("M7 3L1 9L7 15 M1 9H12Q19 9 18 17", "", "撤销   Ctrl+Z", () => History(undo, redo));
+            redoButton = Tool("M13 3L19 9L13 15 M19 9H8Q1 9 2 17", "", "重做   Ctrl+Y", () => History(redo, undo));
+            tools.Children.Add(saveButton);
+            tools.Children.Add(Tool(RefreshIcon, "重载", "从磁盘重新加载布局", Reload));
+            tools.Children.Add(undoButton); tools.Children.Add(redoButton);
+            var modes = Row(7);
+            resolution = new ComboBox
+            {
+                Width = 136, Height = 28, MinHeight = 0, FontSize = 12, Padding = new(8,0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ItemsSource = Sizes.Select(s => $"{s.Width} × {s.Height}").ToArray(), SelectedIndex = 0
+            };
+            Describe(resolution, "预览不同的画布大小，不会修改项目输出分辨率。");
+            resolution.SelectionChanged += (_, _) => Resize();
+            preview = Tool(PlayPath, "交互预览", "测试控件交互。退出预览后恢复初始值，不执行项目脚本。", TogglePreview);
+            modes.Children.Add(Label("画布", Gray, 12)); modes.Children.Add(resolution); modes.Children.Add(preview);
+            file.TextTrimming = TextTrimming.CharacterEllipsis;
+            file.Margin = new(16,0);
+            ToolTip.SetTip(file, path);
+            var top = Columns("172,Auto,*,Auto", Caption(GameIcon,"游戏 UI 设计器",White,17), tools, file, modes);
+            top.Margin = new(15,0);
+            Put(shell, Box(top, Head, 0), 0);
+
+            var left = new Grid { RowDefinitions = new("39,*,41"), Background = Ink(Body) };
+            create = Tool("M2 10H18M10 2V18", "添加", "添加面板，或在当前容器内添加控件。", AddMenu);
+            var title = Columns("*,Auto", Caption(StackIcon, "层级", White, 14), create);
+            title.Margin = new(12,0,8,0);
+            Put(left, Box(title, Head, 0), 0);
+            Put(left, new ScrollViewer { Content = tree, Padding = new(0,6) }, 0, 1);
+            up = Tool("M3 10L10 3L17 10M10 3V18", "", "向上移动   Alt+↑", () => Reorder(-1));
+            down = Tool("M3 10L10 17L17 10M10 17V2", "", "向下移动   Alt+↓", () => Reorder(1));
+            copy = Tool("M2 2H13V6M6 13H2V2M6 6H18V18H6Z", "复制", "复制整个子树   Ctrl+D", Duplicate);
+            remove = Tool("M2 5H18M7 5V2H13V5M4 5L5 18H15L16 5M8 8V15M12 8V15", "删除", "删除选中的控件及子控件   Delete", Delete);
+            commands = Columns("35,35,*,*", up, down, copy, remove);
+            commands.Margin = new(8,6);
+            Put(left, Box(commands,Head,0), 0, 2);
+            var right = new Grid { RowDefinitions = new("39,*"), Background = Ink(Body) };
+            Put(right, Box(Caption(GearIcon, "检查器", White, 14), Head, 11), 0);
+            Put(right, properties, 0, 1);
+
+            var middle = new Grid { RowDefinitions = new("39,*,35"), Background = Ink("202124") };
+            var guideButton = Tool(GridPath, "参考线", "显示画布网格、中心轴和安全区参考线。", () =>
+                { guides.IsVisible = !guides.IsVisible; });
+            var bar = Columns("*,Auto", size, guideButton);
+            bar.Margin = new(12,0,8,0);
+            Put(middle, Box(bar, "303135", 0), 0);
+            stage.Children.Add(guides); stage.Children.Add(canvas); stage.Children.Add(outline);
+            var fit = new Viewbox { Child = stage, Stretch = Stretch.Uniform, Margin = new(16) };
+            fit.SizeChanged += (_, _) => UpdateSize(fit);
+            Put(middle, fit, 0, 1);
+            welcome = StartPanel();
+            Put(middle, welcome, 0, 1);
+            var tips = Label("单击选择控件    ·    拖动移动面板    ·    Shift 对齐 8 px 网格", Gray, 12);
+            tips.Margin = new(12,0); tips.TextTrimming = TextTrimming.CharacterEllipsis;
+            Put(middle, tips, 0, 2);
+            Put(shell, Columns("225,1,*,1,280", left, new Border(), middle, new Border(), right), 0, 2);
+            status.TextTrimming = TextTrimming.CharacterEllipsis;
+            var footer = Columns("*,Auto", status, Label("保存后在下次试玩时加载", Gray, 12));
+            footer.Margin = new(12,0);
+            Put(shell, Box(footer,Head,0), 0, 4);
+            Resize();
+            canvas.LayoutUpdated += (_, _) => Locate();
+            canvas.PointerPressed += BeginDrag;
+            canvas.PointerMoved += MoveDrag;
+            canvas.PointerReleased += (_, e) => { if (drag?.Pointer == e.Pointer) EndDrag(true); };
+            canvas.PointerCaptureLost += (_, _) => EndDrag(false);
+            Window.KeyDown += Keys;
+            Window.Closing += (_, e) =>
+            {
+                if (closing || !Dirty) return;
+                e.Cancel = true;
+                if (!confirming) Dispatcher.UIThread.Post(AskClose);
+            };
+            Refresh();
+        }
+
+
+        static readonly (string Name, string Icon)[] Kinds =
+        [
+            ("面板", GameIcon), ("水平布局", "M1 3H8V17H1Z M12 3H19V17H12Z"),
+            ("垂直布局", "M2 1H18V8H2Z M2 12H18V19H2Z"),
+            ("文本", "M3 5V2H17V5M10 2V18M6 18H14"), ("按钮", "M1 4H19V16H1Z M6 10H14"),
+            ("开关", "M2 2H18V18H2Z M5 10L9 14L15 6"),
+            ("滑动条", "M1 10H9M15 10H19M9 6H15V14H9Z"), ("进度条", "M1 6H19V14H1Z M4 10H11"),
+            ("输入框", "M1 4H19V16H1Z M5 7V13"), ("下拉框", "M1 4H19V16H1Z M11 9L14 12L17 9")
+        ];
+
+        static UiNode Make(UiKind kind)
+        {
+            string name = Kinds[(int)kind].Name;
+            return new()
+            {
+                Kind = kind, Name = name,
+                Text = kind is UiKind.Label or UiKind.Button or UiKind.Toggle ? name : "",
+                Value = kind is UiKind.Slider or UiKind.Progress ? 60 : 0,
+                Width = kind == UiKind.Panel ? 256 : null,
+                Placeholder = kind == UiKind.Input ? "请输入内容" : "",
+                Anchor = UI.Anchor.Center
+            };
+        }
+
+        Control StartPanel()
+        {
+            var buttons = Row(10);
+            buttons.Children.Add(Tool(GameIcon, "空白面板", "从一个面板开始", () => Add(UiKind.Panel)));
+            buttons.Children.Add(Tool(GridPath, "示例布局", "添加可编辑的任务与设置面板", Example, true));
+            var box = new StackPanel { Spacing = 14, Margin = new(18) };
+            box.Children.Add(Label("创建项目界面", White, 18, true));
+            box.Children.Add(Label("布局保存在项目根目录的 UI.layout.json", Gray, 12));
+            box.Children.Add(buttons);
+            var card = Box(box, Body, 5, 5);
+            card.HorizontalAlignment = HorizontalAlignment.Center;
+            card.VerticalAlignment = VerticalAlignment.Center;
+            return card;
+        }
+
+        void Example()
+        {
+            var hud = Make(UiKind.Panel) with
+            {
+                Name = "任务进度", Id = "mission", Anchor = UI.Anchor.TopLeft, Width = 212, Padding = 16,
+                Children = [
+                    Make(UiKind.Label) with { Text = "探索海岸    3 / 5", Name = "任务名称", Id = "objective", Bold = true },
+                    Make(UiKind.Progress) with { Name = "进度", Id = "progress" }
+                ]
+            };
+            var menu = Make(UiKind.Panel) with
+            {
+                Id = "settings", Name = "游戏设置", Width = 296, Padding = 22, Spacing = 14,
+                Background = "#F720252D", Children = [
+                    Make(UiKind.Label) with { Name = "标题", Text = "游戏设置", FontSize = 22, Bold = true },
+                    Make(UiKind.Label) with { Name = "音量说明", Text = "音乐音量", Color = "#A8BDC9" },
+                    Make(UiKind.Slider) with { Name = "音量", Id = "volume", Value = 72 },
+                    Make(UiKind.Toggle) with { Name = "提示", Id = "tips", Text = "显示任务提示", Checked = true },
+                    Make(UiKind.Dropdown) with { Name = "难度", Id = "difficulty", Options = ["休闲", "标准", "挑战"], Index = 1 },
+                    Make(UiKind.Button) with { Name = "应用设置", Id = "apply", Text = "应用设置" }
+                ]
+            };
+            Change(new UiDocument { Panels = [hud, menu] }, menu.Id);
+            Notify("示例只定义外观与初始值。通过 IUiController 绑定按钮和选项。");
+        }
+
+        void Resize()
+        {
+            if (resolution.SelectedIndex < 0) return;
+            var (w,h) = Sizes[resolution.SelectedIndex];
+            stage.Width = w; stage.Height = h;
+            size.Text = $"适配画布    ·    {w} × {h}";
+        }
+
+        void UpdateSize(Control fit)
+        {
+            if (fit.Bounds.Width > 0 && fit.Bounds.Height > 0)
+                size.Text = $"适配画布    ·    {Math.Min(fit.Bounds.Width / stage.Width, fit.Bounds.Height / stage.Height):P0}";
+        }
+
+        sealed class GuideGrid : Control
+        {
+            public override void Render(DrawingContext context)
+            {
+                var faint = new Pen(Ink("304D6076"));
+                var axis = new Pen(Ink("608FA4BD"));
+                var (w,h) = (Bounds.Width, Bounds.Height);
+                for (double x = 0; x < w; x += 32) context.DrawLine(faint, new(x,0), new(x,h));
+                for (double y = 0; y < h; y += 32) context.DrawLine(faint, new(0,y), new(w,y));
+                context.DrawLine(axis, new(w/2,0), new(w/2,h));
+                context.DrawLine(axis, new(0,h/2), new(w,h/2));
+                context.DrawRectangle(null, axis, new Rect(w*.05,h*.05,w*.9,h*.9));
+            }
+        }
+
+        readonly record struct Entry(UiNode Node, UiNode? Parent, UiNode Panel, int Depth, int Index);
+        IEnumerable<Entry> Entries(bool visible = false)
+        {
+            return Walk(document.Panels, null, null, 0);
+            IEnumerable<Entry> Walk(UiNode[] items, UiNode? parent, UiNode? panel, int depth)
+            {
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var n = items[i];
+                    yield return new(n, parent, panel ?? n, depth, i);
+                    if (visible && collapsed.Contains(n.Id)) continue;
+                    foreach (var child in Walk(n.Children, n, panel ?? n, depth + 1)) yield return child;
+                }
+            }
+        }
+        Entry? Current() => Entries().Where(x => x.Node.Id == selected).Cast<Entry?>().FirstOrDefault();
+
+        UiDocument Replace(string? parent, UiNode[] children)
+        {
+            UiNode Visit(UiNode n) => n.Id == parent ? n with { Children = children } :
+                n.Children.Length == 0 ? n : n with { Children = n.Children.Select(Visit).ToArray() };
+            return document with { Panels = parent == null ? children : document.Panels.Select(Visit).ToArray() };
+        }
+
+        void AddMenu()
+        {
+            var menu = new ContextMenu();
+            foreach (var kind in Enum.GetValues<UiKind>())
+            {
+                var (name, icon) = Kinds[(int)kind];
+                var item = new MenuItem { Header = name, Icon = VectorIcon(icon, Gray, 14) };
+                item.Click += (_, _) => Add(kind);
+                menu.Items.Add(item);
+            }
+            menu.Open(create);
+        }
+
+        void Add(UiKind kind)
+        {
+            var item = Current();
+            var parent = kind == UiKind.Panel ? null :
+                item?.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column ? item.Value.Node : item?.Parent;
+            var n = Make(kind);
+            if (parent != null) collapsed.Remove(parent.Id);
+            if (parent == null)
+            {
+                double shift = document.Panels.Length % 5 * 24;
+                var panel = kind == UiKind.Panel ? n : Make(UiKind.Panel) with { Children = [n] };
+                Change(document with { Panels = [..document.Panels, panel with { X = shift, Y = shift }] }, n.Id);
+            }
+            else Change(Replace(parent.Id, [..parent.Children, n]), n.Id);
+        }
+
+        void Reorder(int delta)
+        {
+            if (Current() is not { } entry) return;
+            var children = (entry.Parent?.Children ?? document.Panels).ToArray();
+            int i = entry.Index, j = i + delta;
+            if (j < 0 || j >= children.Length) return;
+            (children[i], children[j]) = (children[j], children[i]);
+            Change(Replace(entry.Parent?.Id, children), selected);
+        }
+
+        void Duplicate()
+        {
+            if (Current() is not { } entry) return;
+            UiNode Clone(UiNode n) => n with { Id = Guid.NewGuid().ToString("N"), Children = n.Children.Select(Clone).ToArray() };
+            var copied = Clone(entry.Node) with { Name = entry.Node.Name + " 副本" };
+            if (copied.Kind == UiKind.Panel) copied = copied with { X = copied.X + 16, Y = copied.Y + 16 };
+            var children = (entry.Parent?.Children ?? document.Panels).ToList();
+            children.Insert(entry.Index + 1, copied);
+            Change(Replace(entry.Parent?.Id, children.ToArray()), copied.Id);
+        }
+
+        void Delete()
+        {
+            if (Current() is not { } entry) return;
+            var children = (entry.Parent?.Children ?? document.Panels).Where(n => n.Id != selected).ToArray();
+            Change(Replace(entry.Parent?.Id, children), children.ElementAtOrDefault(Math.Min(entry.Index, children.Length - 1))?.Id ?? entry.Parent?.Id);
+        }
+
+        void Change(UiDocument next, string? id, bool fromInspector = false)
+        {
+            try { next.Validate(); }
+            catch (InvalidDataException ex) when (!fromInspector) { Notify(ex.Message, true); return; }
+            undo.Push((document, selected));
+            redo.Clear();
+            document = next;
+            selected = id;
+            Refresh(!fromInspector);
+        }
+
+        void Edit(Entry old, UiNode node, bool fromInspector)
+        {
+            var siblings = (old.Parent?.Children ?? document.Panels).ToArray();
+            siblings[old.Index] = node;
+            Change(Replace(old.Parent?.Id, siblings), node.Id, fromInspector);
+        }
+
+        void History(Stack<(UiDocument Document, string? Selected)> from, Stack<(UiDocument Document, string? Selected)> to)
+        {
+            if (!from.TryPop(out var state)) return;
+            to.Push((document, selected));
+            (document, selected) = state;
+            Refresh();
+        }
+
+        bool Dirty => !ReferenceEquals(saved, document);
+        void Notify(string message, bool error = false)
+        {
+            status.Text = message;
+            status.Foreground = Ink(error ? "FFBA7B" : Gray);
+            ToolTip.SetTip(status, message);
+        }
+
+        void Refresh(bool inspector = true)
+        {
+            layout = document.Build();
+            canvas.Bind(layout);
+            welcome.IsVisible = document.Panels.Length == 0 && !interactive;
+            properties.IsEnabled = create.IsEnabled = commands.IsEnabled = !interactive;
+            undoButton.IsEnabled = undo.Count != 0 && !interactive;
+            redoButton.IsEnabled = redo.Count != 0 && !interactive;
+            preview.IsEnabled = document.Panels.Length > 0;
+            saveButton.IsEnabled = Dirty;
+            file.Text = UiDocument.FileName + (Dirty ? "    •    未保存" : "");
+            Select(selected, inspector);
+        }
+
+        void Select(string? id, bool inspector = true)
+        {
+            selected = id;
+            var entry = Current();
+            tree.Children.Clear();
+            foreach (var item in Entries(true))
+            {
+                var n = item.Node;
+                var (caption, icon) = Kinds[(int)n.Kind];
+                bool active = id == n.Id;
+                var title = Label(string.IsNullOrEmpty(n.Name) ? caption : n.Name,
+                    n.Visible ? White : Gray, 12, active);
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                var row = Btn("", () => Select(n.Id));
+                row.Height = 28;
+                row.Focusable = true;
+                row.HorizontalAlignment = row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                row.Padding = default;
+                row.Content = Columns("24,*", VectorIcon(icon, active ? White : Mint, 14), title);
+                row.Background = Brushes.Transparent;
+                Describe(row, caption + "   ·   " + n.Id);
+                var fold = Btn(collapsed.Contains(n.Id) ? "›" : "⌄", () =>
+                {
+                    if (!collapsed.Add(n.Id)) collapsed.Remove(n.Id);
+                    Select(selected, false);
+                });
+                fold.IsVisible = n.Children.Length != 0;
+                fold.Padding = default;
+                fold.Background = Brushes.Transparent;
+                var line = Box(Columns("20,*",fold,row), active ? Blue : Body, 0);
+                line.Padding = new(5 + Math.Min(9, item.Depth) * 15,0,5,0);
+                tree.Children.Add(line);
+                if (active) line.Loaded += (_, _) => line.BringIntoView();
+            }
+            copy.IsEnabled = remove.IsEnabled = entry != null;
+            up.IsEnabled = entry?.Index > 0;
+            down.IsEnabled = entry is { } x && x.Index + 1 < (x.Parent?.Children ?? document.Panels).Length;
+            if (inspector)
+                properties.Child = entry == null ? Box(Label("选择一个控件以编辑属性",Gray,12),Body,16)
+                    : BuildUIInspector(entry.Value.Node, n => { if (Current() is { } prior) Edit(prior, n, true); });
+            Notify(interactive ? "交互预览    ·    退出预览将重置输入值" :
+                entry is { } e ? $"{e.Panel.Name}   /   {e.Node.Name}      ·      {e.Node.Id}" : "请选择控件或添加面板");
+            Locate();
+        }
+
+        void Locate()
+        {
+            if (interactive || selected == null || canvas.ElementBounds(selected) is not { } rect)
+            {
+                outline.IsVisible = false;
+                return;
+            }
+            outline.IsVisible = true;
+            outline.Margin = new(rect.X - 2, rect.Y - 2, 0, 0);
+            outline.Width = rect.Width + 4;
+            outline.Height = rect.Height + 4;
+        }
+
+
+        void BeginDrag(object? sender, PointerPressedEventArgs e)
+        {
+            if (interactive || !e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed) return;
+            canvas.Focus();
+            var point = e.GetPosition(canvas);
+            var hit = canvas.HitElement(point);
+            var id = !string.IsNullOrEmpty(hit?.Id) ? hit.Id :
+                document.Panels.LastOrDefault(p => canvas.ElementBounds(p.Id)?.Contains(point) == true)?.Id;
+            Select(id);
+            if (Current() is not { } item) return;
+            drag = (item.Panel, point, e.Pointer);
+            e.Pointer.Capture(canvas);
+            e.Handled = true;
+        }
+
+        void MoveDrag(object? sender, PointerEventArgs e)
+        {
+            if (drag is not { } d || d.Pointer != e.Pointer || layout?.Find<UI.Panel>(d.Panel.Id) is not { } panel) return;
+            var offset = e.GetPosition(canvas) - d.Start;
+            if (offset.X * offset.X + offset.Y * offset.Y < 4) offset = default;
+            int snap = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 8 : 1;
+            double Snap(double value) => Math.Clamp(Math.Round(value / snap) * snap,-32768,32768);
+            panel.X = Snap(d.Panel.X + offset.X);
+            panel.Y = Snap(d.Panel.Y + offset.Y);
+            canvas.Refresh();
+            Locate();
+            Notify($"{d.Panel.Name}    X {panel.X:0}    Y {panel.Y:0}    ·    Esc 取消移动");
+        }
+
+        void EndDrag(bool commit)
+        {
+            if (drag is not { } d) return;
+            drag = null;
+            if (d.Pointer.Captured == canvas) d.Pointer.Capture(null);
+            if (layout?.Find<UI.Panel>(d.Panel.Id) is not { } panel) return;
+            var updated = d.Panel with { X = panel.X, Y = panel.Y };
+            if (updated == d.Panel) return;
+            if (!commit) { Refresh(); return; }
+            Change(document with { Panels = document.Panels.Select(p => p == d.Panel ? updated : p).ToArray() }, selected);
+        }
+
+        void TogglePreview()
+        {
+            interactive = !interactive;
+            canvas.EditMode = !interactive;
+            preview.Background = Ink(interactive ? Blue : "484848");
+            preview.Content = Caption(interactive ? PausePath : PlayPath, interactive ? "退出预览" : "交互预览", White, 13);
+            guides.IsVisible = !interactive;
+            Refresh();
+        }
+
+        void Keys(object? sender, KeyEventArgs e)
+        {
+            if (drag != null)
+            {
+                if (e.Key == Key.Escape) EndDrag(false);
+                return;
+            }
+            if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control) { Save(); e.Handled = true; return; }
+            if (Window.FocusManager?.GetFocusedElement() is TextBox) return;
+            if (e.Key == Key.Escape && interactive) TogglePreview();
+            else if (interactive) return;
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.D) Duplicate();
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.Z) History(undo,redo);
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.Y) History(redo,undo);
+            else if (e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Up) Reorder(-1);
+            else if (e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Down) Reorder(1);
+            else if (e.Key == Key.Delete) Delete();
+            else return;
+            e.Handled = true;
+        }
+
+        string? ReadDisk()
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return null;
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > 4 * 1024 * 1024)
+                throw new IOException("请确认布局文件是 4 MiB 以内的普通文件。");
+            return File.ReadAllText(path);
+        }
+
+        void Save()
+        {
+            try
+            {
+                stage.Focus();
+                if (disk != ReadDisk()) throw new IOException("文件已在外部修改。请先重载以防覆盖。");
+                document.Save(root);
+                disk = ReadDisk();
+                saved = document;
+                file.Text = UiDocument.FileName;
+                saveButton.IsEnabled = false;
+                Notify("已保存    " + path);
+            }
+            catch (Exception ex) { Notify(ex.GetBaseException().Message, true); }
+        }
+
+        async Task<bool> Confirm(bool close)
+        {
+            confirming = true;
+            try
+            {
+                var dialog = new Window
+                {
+                    Title = "未保存的布局", Width = 368, Height = 132, Background = Ink(Body),
+                    FontFamily = Window.FontFamily, CanResize = false, ShowInTaskbar = false,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner
+                };
+                var options = Row();
+                options.HorizontalAlignment = HorizontalAlignment.Right;
+                options.Children.Add(Btn("取消", () => dialog.Close(false)));
+                options.Children.Add(Btn("放弃修改", () => dialog.Close(true)));
+                if (close) options.Children.Add(Btn("保存", () => { Save(); dialog.Close(!Dirty); }, true));
+                dialog.Content = new StackPanel
+                {
+                    Margin = new(20), Spacing = 24,
+                    Children = { Label(close ? "是否保存对游戏 UI 的更改？" : "重载将放弃当前布局更改，是否继续？"), options }
+                };
+                return await dialog.ShowDialog<bool>(Window);
+            }
+            finally { confirming = false; }
+        }
+
+        async void AskClose()
+        {
+            if (confirming || !await Confirm(true)) return;
+            closing = true; Window.Close();
+        }
+
+        async void Reload()
+        {
+            try
+            {
+                if (Dirty && !await Confirm(false)) return;
+                var next = ReadDisk();
+                document = saved = UiDocument.Load(root) ?? new();
+                disk = next;
+                undo.Clear(); redo.Clear(); collapsed.Clear();
+                selected = document.Panels.FirstOrDefault()?.Id;
+                if (interactive) TogglePreview();
+                else Refresh();
+                Notify("已重新加载布局");
+            }
+            catch (Exception ex) { Notify(ex.GetBaseException().Message, true); }
+        }
+
+        internal void CloseTest() { closing = true; Window.Close(); }
+
+        internal async Task Verify(string dir)
+        {
+            if (disk != null) throw new Exception("The designer test requires a clean temporary project.");
+            Example();
+            Add(UiKind.Label);
+            Duplicate(); Reorder(-1); Delete();
+            History(undo,redo); History(redo,undo);
+            Delete();
+            Select("settings");
+            await Task.Delay(220);
+            // Route a real pointer sequence through the scaled Viewbox and the canvas hit test.
+            using var pointer = new Pointer(71, PointerType.Mouse, true);
+            var held = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+            var bounds = canvas.ElementBounds("settings") ?? throw new Exception("Missing settings panel");
+            var start = bounds.TopLeft + new Point(10, 10);
+            var a = canvas.TranslatePoint(start, Window)!.Value;
+            var b = canvas.TranslatePoint(start + new Point(36, 0), Window)!.Value;
+            canvas.RaiseEvent(new PointerPressedEventArgs(canvas, pointer, Window, a, 0, held, KeyModifiers.None, 1));
+            canvas.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, canvas, pointer, Window, b, 0, held, KeyModifiers.None));
+            canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, pointer, Window, b, 0, new(), KeyModifiers.None, MouseButton.Left));
+            if (document.Panels.Last().X != 36) throw new Exception("Scaled panel drag failed");
+            await Task.Delay(300);
+            if (canvas.ElementBounds("apply") is not { } r || canvas.HitElement(r.Center)?.Id != "apply")
+                throw new Exception("UI designer hit test failed");
+            TogglePreview();
+            if (canvas.ControlFor("volume") is not Slider slider) throw new Exception("Slider missing");
+            slider.Value = 84;
+            TogglePreview();
+            if (layout?.Find<UI.Slider>("volume")?.Value != 72) throw new Exception("Preview was not reset");
+            Save();
+            if (Dirty || UiDocument.Load(root)?.Panels.Last().X != 36) throw new Exception(status.Text);
+            Reload();
+            Select("settings");
+            if (Current()?.Node.X != 36) throw new Exception("Designer reload lost the panel offset");
+            Notify("已保存    ·    UI.layout.json");
+            await Task.Delay(260);
+            using var shot = new RenderTargetBitmap(new PixelSize((int)Window.Bounds.Width, (int)Window.Bounds.Height));
+            shot.Render(Window);
+            shot.Save(Path.Combine(dir,"ui-designer.png"), new PngBitmapEncoderOptions());
+        }
+    }
+}

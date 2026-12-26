@@ -6,4 +6,5 @@ namespace Maxy.Runtime;
 [JsonSerializable(typeof(GameProject.Metadata))]
 [JsonSerializable(typeof(Document))]
 [JsonSerializable(typeof(BuildSettings))]
+[JsonSerializable(typeof(UiDocument))]
 internal partial class ProjectJson : JsonSerializerContext { }

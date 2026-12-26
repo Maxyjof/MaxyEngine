@@ -22,13 +22,14 @@ sealed partial class Studio
 sealed partial class Viewport : Control, IDisposable
 {
     readonly Renderer renderer = new();
+    LightingSettings projectLighting = new();
     public LightingSettings Lighting
     {
-        get => renderer.Lighting;
+        get => projectLighting;
         set
         {
-            if (renderer.Lighting == value) return;
-            renderer.Lighting = value;
+            if (projectLighting == value) return;
+            projectLighting = value;
             // A lighting-only edit changes the pixels even when time, scene and camera are stationary.
             drawn = null;
             InvalidateVisual();
@@ -704,15 +705,23 @@ sealed partial class Viewport : Control, IDisposable
             drawn = null;
         }
         var camera = Camera;
-        bool grid = GridVisible && !GameTab;
+        var mode = GameTab ? GeometryView.Shaded : DisplayMode;
+        bool inspect = mode != GeometryView.Shaded;
+        bool grid = GridVisible && !GameTab && (!inspect || InspectGrid);
         float spacing = grid ? GridSpacing : 1;
-        Cached = spacing == renderer.GridSpacing && ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
+        Cached = !displayDirty && renderer.GeometryView == mode && spacing == renderer.GridSpacing && ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
         // Let the temporal filter converge for eight frames after the last camera or scene change.
         if (!Cached) settleFrames = Lighting.Denoise && Lighting.ScreenGI && Lighting.RealtimeGI ? 7 : 0;
         else if (GeometryPending) Cached = false;
         else if (settleFrames > 0) { settleFrames--; Cached = false; }
         if (!Cached)
         {
+            displayDirty = false;
+            renderer.GeometryView = mode;
+            renderer.Lighting = inspect
+                ? Lighting with { VirtualGeometry = InspectVirtual, GeometryError = InspectError ?? Lighting.GeometryError,
+                    Shadows = false, Reflections = false, RealtimeGI = false }
+                : Lighting;
             renderer.GridSpacing = spacing;
             renderer.GiFocus = GameTab ? Vector3.Zero : Target;
             long revision = FrameData.Revision;
@@ -721,7 +730,7 @@ sealed partial class Viewport : Control, IDisposable
             // through camera changes and page refinement, independently of thumbnail draws.
             Span<Vertex> mesh = default;
             ReadOnlySpan<ObjectMotion> motion = default;
-            if (Game == null && Lighting.VirtualGeometry)
+            if (Game == null && renderer.Lighting.VirtualGeometry)
             {
                 if (editMesh == null || !ReferenceEquals(drawn, Scene))
                 {
@@ -761,7 +770,7 @@ sealed partial class Viewport : Control, IDisposable
             RayBlasCount = renderer.RayBlasCount;
             Geometry = renderer.Geometry;
             GeometryPending = renderer.GeometryPending;
-            UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;
+            UpdatedProbes = !inspect && Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;
             VoxelBytes = renderer.LastVoxelBytes + renderer.LastFarVoxelBytes;
             TriangleCount = (editMesh?.VertexCount ?? mesh.Length) / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;

@@ -14,20 +14,58 @@ public static class GameUI
     public sealed class Root(params Panel[] panels)
     {
         public IReadOnlyList<Panel> Panels { get; } = Array.AsReadOnly(panels.ToArray());
+
+        /// <summary>Looks up an authored control by stable ID. Cache frequent lookups in OnUiReady.</summary>
+        public T? Find<T>(string id) where T : Element
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(id);
+            foreach (var panel in Panels)
+                if (Visit(panel) is T match) return match;
+            return null;
+
+            T? Visit(Element element)
+            {
+                if (element.Id == id && element is T result) return result;
+                if (element is Panel panel) return Visit(panel.Content);
+                if (element is Layout layout)
+                    foreach (var child in layout.Children)
+                        if (Visit(child) is T found) return found;
+                return null;
+            }
+        }
+
+        public static Root? Combine(Root? first, Root? second) =>
+            first == null ? second : second == null ? first : new Root([.. first.Panels, .. second.Panels]);
     }
 
     public abstract class Element
     {
         public bool Visible { get; set; } = true;
         public bool Enabled { get; set; } = true;
-        public double Width { get; init; } = double.NaN;
-        public double Height { get; init; } = double.NaN;
-        public string? Tooltip { get; init; }
+        string id = "";
+        public string Id { get => id; init => id = value; }
+        double width = double.NaN, height = double.NaN;
+        string? tooltip;
+        public double Width { get => width; init => width = value; }
+        public double Height { get => height; init => height = value; }
+        public string? Tooltip { get => tooltip; init => tooltip = value; }
+
+        internal void Apply(UiNode node)
+        {
+            id = node.Id;
+            Visible = node.Visible;
+            Enabled = node.Enabled;
+            width = node.Width ?? double.NaN;
+            height = node.Height ?? double.NaN;
+            tooltip = node.Tooltip.Length == 0 ? null : node.Tooltip;
+        }
     }
 
     public sealed class Panel(Anchor anchor, Element content) : Element
     {
         public Anchor Anchor { get; } = anchor;
+        public double X { get; set; }
+        public double Y { get; set; }
         public Element Content { get; } = content;
         public double Padding { get; init; } = 12;
         public double Margin { get; init; } = 16;

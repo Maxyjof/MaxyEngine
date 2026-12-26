@@ -20,6 +20,8 @@ sealed partial class GameWindow : Window
     private readonly GameProject project;
     private readonly string? verifyDirectory;
     private readonly GameSurface surface;
+    private SessionUI sessionUI;
+    private SessionUI CreateUI() => new(project.Root, Playback.VisualState(project.Scene, play).Game!);
     private readonly Maxy.Presentation.GameCanvas gameUI = new() { ClipToBounds = true };
     private readonly TextBlock hud = Label(16), hint = Label(13), message = Label(22);
     private readonly Border popup;
@@ -90,6 +92,7 @@ sealed partial class GameWindow : Window
         else
 #endif
             play = Playback.Start(game.Module, game.Scene, ScriptLogSink);
+        sessionUI = CreateUI();
         popup = Overlay(message, VerticalAlignment.Center);
         popup.IsVisible = false;
         var layout = new Grid { Children = { surface, gameUI } };
@@ -217,6 +220,7 @@ sealed partial class GameWindow : Window
         play.Dispose();
         ResetInspection();
         play = Playback.Start(project.Module, project.Scene, ScriptLogSink);
+        sessionUI = CreateUI();
         steps = 0;
         SetPaused(false);
         drawnSize = default;
@@ -224,8 +228,7 @@ sealed partial class GameWindow : Window
 
     private void UpdateLabels()
     {
-        var state = Playback.VisualState(project.Scene, play);
-        gameUI.Bind((state.Game as IGameUI)?.Interface);
+        gameUI.Bind(sessionUI.Current);
         gameUI.Refresh();
         if (settings.ShowHud) hud.Text = play.Hud;
 #if MAXY_NETWORK
@@ -352,7 +355,7 @@ sealed partial class GameWindow : Window
 #endif
             Title,
             fullscreen = WindowState == WindowState.FullScreen,
-            projectUI = Playback.VisualState(project.Scene, play).Game is IGameUI,
+            projectUI = sessionUI.Current != null,
             showHud = hud.Parent != null,
             showHints = hint.Parent != null,
             CanResize,

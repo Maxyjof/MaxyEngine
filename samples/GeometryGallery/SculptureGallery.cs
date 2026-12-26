@@ -8,9 +8,9 @@ public static class SculptureGallery
 {
     // Each contiguous 8x8 tile is a 128-triangle page. Evaluate shared points
     // once, so seams between pages are not artifacts of different rounding.
-    public static Vertex[] Create()
+    public static Vertex[] Create(bool single = false)
     {
-        var mesh = new List<Vertex>(1_200_000);
+        var mesh = new List<Vertex>(single ? 80_000 : 1_200_000);
         void Grid(int columns, int rows, Func<float,float,Vertex> point)
         {
             var samples = new Vertex[rows+1,columns+1];
@@ -33,7 +33,7 @@ public static class SculptureGallery
             float x=2*u-1;
             return 13*x+30*x*x*x*x*x*x*x;
         }
-        Grid(256,256,(u,v) =>
+        if (!single) Grid(256,256,(u,v) =>
         {
             float x=Span(u), z=Span(v);
             float a=2.2f*x+.7f*z, b=3.1f*z-.6f*x;
@@ -50,6 +50,7 @@ public static class SculptureGallery
         for (int row=-1; row<=1; ++row)
         for (int col=-1; col<=1; ++col)
         {
+            if (single && (col != 0 || row != 0)) continue;
             Vector3 origin = new(col*5,0,row*5);
             float rotation=(col-row+1)*.48f;
             Vector3 tint = palette[(col+2*row+4)%3];

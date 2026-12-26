@@ -6,7 +6,7 @@
 
 ## 模板与游戏 UI
 
-欢迎页提供八个 [2D 和 3D 模板](Docs/44-Packages.md)。从「窗口 → 包管理器」逐项设置内置包，从「窗口 → 游戏 UI 控件」试用[交互菜单和计分示例](Docs/55-GameUI.md)。开发诊断默认隐藏。
+欢迎页提供八个 [2D 和 3D 模板](Docs/44-Packages.md)。从「窗口 → 包管理器」逐项设置内置包，从「窗口 → 游戏 UI 控件」试用[交互菜单和计分示例](Docs/55-GameUI.md)。用[可视化 UI 设计器](Docs/57-UIDesigner.md)编辑游戏布局。场景中按 Shift+G 打开[逐面着色与 LOD 对比](Docs/56-SceneDisplay.md)。
 
 ## 多人试玩
 

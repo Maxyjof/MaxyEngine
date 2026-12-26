@@ -74,9 +74,9 @@ public sealed unsafe partial class Renderer
             return module;
         }
     }
-    private Pipeline NewPipeline(bool shadow, bool grid = false, bool sky = false, string world = "world.frag")
+    private Pipeline NewPipeline(bool shadow, bool grid = false, bool sky = false, string world = "world.frag", bool inspect = false)
     {
-        var vert = Shader(shadow ? "shadow.vert" : sky ? "sky.vert" : grid ? "grid.vert" : "world.vert");
+        var vert = Shader(inspect ? "inspect.vert" : shadow ? "shadow.vert" : sky ? "sky.vert" : grid ? "grid.vert" : "world.vert");
         ShaderModule frag = default;
         try
         {
@@ -86,18 +86,25 @@ public sealed unsafe partial class Renderer
                 var stages = stackalloc PipelineShaderStageCreateInfo[2];
                 stages[0] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.VertexBit, Module = vert, PName = main };
                 stages[1] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.FragmentBit, Module = frag, PName = main };
-                VertexInputBindingDescription binding = new(0, (uint)sizeof(Vertex), VertexInputRate.Vertex);
+                var bindings = stackalloc VertexInputBindingDescription[2];
+                bindings[0] = new(0, (uint)sizeof(Vertex), VertexInputRate.Vertex);
+                bindings[1] = new(1, sizeof(uint), VertexInputRate.Vertex);
                 var attrs = stackalloc VertexInputAttributeDescription[4];
                 attrs[0] = new(0, 0, Format.R32G32B32Sfloat, 0);
                 attrs[1] = new(1, 0, Format.R32G32B32Sfloat, 12);
                 attrs[2] = new(2, 0, Format.R32G32Sfloat, 24);
                 attrs[3] = new(3, 0, Format.R32G32B32Sfloat, 32);
+                if (inspect)
+                {
+                    attrs[1] = new(1, 0, Format.R32G32B32Sfloat, 32);
+                    attrs[2] = new(2, 1, Format.R32Uint, 0);
+                }
                 PipelineVertexInputStateCreateInfo input = new()
                 {
                     SType = StructureType.PipelineVertexInputStateCreateInfo,
-                    VertexBindingDescriptionCount = grid || sky ? 0u : 1u,
-                    PVertexBindingDescriptions = &binding,
-                    VertexAttributeDescriptionCount = grid || sky ? 0u : shadow ? 1u : 4u,
+                    VertexBindingDescriptionCount = grid || sky ? 0u : inspect ? 2u : 1u,
+                    PVertexBindingDescriptions = bindings,
+                    VertexAttributeDescriptionCount = grid || sky ? 0u : shadow ? 1u : inspect ? 3u : 4u,
                     PVertexAttributeDescriptions = attrs
                 };
                 PipelineInputAssemblyStateCreateInfo assembly = new() { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };

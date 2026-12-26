@@ -15,7 +15,7 @@ public UI.Root Interface => ui ??= new UI.Root(
 void AddPoint() => score.Text = $"星星  {++points}";
 ```
 
-Root 持有面板，Panel 支持九个锚点，可调间距、圆角和背景色。Row 和 Column 提供水平与垂直布局。Label、Button、Toggle、Slider、Progress、Input 和 Dropdown 支持运行中刷新。保持根对象稳定，只修改值即可保留输入焦点。需要改变布局时替换根对象。项目只依赖纯 C# 模型，Studio 与桌面播放器复用 Avalonia 展示代码。控件使用逻辑像素，预览跟随输出区域定位。暂未提供拖放排版、世界空间画布或自动多分辨率缩放策略。
+Root 持有面板，Panel 支持九个锚点，可调间距、圆角和背景色。Row 和 Column 提供水平与垂直布局。Label、Button、Toggle、Slider、Progress、Input 和 Dropdown 支持运行中刷新。保持根对象稳定，只修改值即可保留输入焦点。需要改变布局时替换根对象。项目只依赖纯 C# 模型，Studio 与桌面播放器复用 Avalonia 展示代码。控件使用逻辑像素，预览跟随输出区域定位。[UI 设计器](57-UIDesigner.md)支持拖动根面板和横竖屏预览。暂未提供世界空间画布或自动多分辨率缩放策略。
 
 ## 区分游戏内容和开发诊断
 

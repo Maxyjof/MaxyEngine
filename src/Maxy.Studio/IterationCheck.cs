@@ -26,14 +26,33 @@ sealed partial class Studio
             dock.SetDual(false);
             Toggle();
             await Wait(() => view.Game != null && view.Time > .2);
-            bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI;
+            bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI || UiDocument.Load(project.Root)?.Panels.Length > 0;
             if (mainUI.IsVisible != custom || overlay.IsVisible || help.IsVisible)
                 throw new Exception("Unexpected default game overlays");
             shot("project-ui");
+            if (Program.Args.Contains("--verify-ui-events"))
+            {
+                var speed = (Avalonia.Controls.Slider)mainUI.ControlFor("speed")!;
+                speed.Value = 39;
+                if (mainUI.ControlFor("progress") is not Avalonia.Controls.ProgressBar { Value: 39 })
+                    throw new Exception("Slider callback did not update the progress indicator");
+                var tips = (Avalonia.Controls.CheckBox)mainUI.ControlFor("tips")!;
+                tips.IsChecked = false;
+                if (mainUI.ControlFor("mission")!.IsVisible) throw new Exception("Toggle callback failed");
+                tips.IsChecked = true;
+                var start = (Avalonia.Controls.Button)mainUI.ControlFor("apply")!;
+                start.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                if (mainUI.ControlFor("settings")!.IsVisible) throw new Exception("Button callback failed");
+                await Task.Delay(150);
+                shot("project-ui-applied");
+            }
             dock.SetDual(true);
             await Task.Delay(400);
             if (mainUI.IsVisible || dualUI.IsVisible != custom || dualBadge?.IsVisible == true)
                 throw new Exception("Unexpected dual game overlays");
+            if (Program.Args.Contains("--verify-ui-events") &&
+                (dualUI.ControlFor("settings")!.IsVisible || dualUI.ControlFor("progress") is not Avalonia.Controls.ProgressBar { Value: 39 }))
+                throw new Exception("UI state lost after switching layout");
             shot("project-ui-dual");
             Toggle();
             if (dualUI.Children.Count != 0 || mainUI.Children.Count != 0)
@@ -208,6 +227,8 @@ sealed partial class Studio
             await VerifyExtensionReload(dir, Until);
             await VerifyTypedInspector(dir, Until);
             File.AppendAllText(report, "PASS typed inspector, copy, reset, paste, multi-edit, undo and live script setter\n");
+            await ShowUIDesigner(dir);
+            File.AppendAllText(report, "PASS visual UI design and layout roundtrip\n");
             await ShowUIShowcase(dir);
             File.AppendAllText(report, "PASS interactive game UI controls\n");
             await ManagePackages(this, BuildSettings.Load(project.Root), dir);

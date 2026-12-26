@@ -11,13 +11,14 @@ public static class ProjectFiles
 
     public static BuildSettings ValidateExport(GameProject project, Document scene, string appRoot)
     {
-        return Validate(project, scene, appRoot, out _);
+        return Validate(project, scene, appRoot, out _, out _);
     }
 
-    static BuildSettings Validate(GameProject project, Document scene, string appRoot, out PackagePlan plan)
+    static BuildSettings Validate(GameProject project, Document scene, string appRoot, out PackagePlan plan, out UiDocument? ui)
     {
         var settings = BuildSettings.Load(project.Root);
         settings.EnsureSupported();
+        ui = UiDocument.Load(project.Root);
         string name = ExecutableName(settings, project);
         BuildSettings.ValidateExecutable(name);
         scene.Validate();
@@ -45,7 +46,7 @@ public static class ProjectFiles
 
     public static string Export(GameProject project, Document scene, string appRoot)
     {
-        var settings = Validate(project, scene, appRoot, out var plan);
+        var settings = Validate(project, scene, appRoot, out var plan, out var ui);
         var player = Path.Combine(appRoot, "Players", plan.Variant);
         var tag = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
         var folder = Path.GetFullPath(Path.Combine(appRoot, "Builds", project.ModuleName + "-" + tag));
@@ -80,7 +81,9 @@ public static class ProjectFiles
         }
         File.WriteAllLines(Path.Combine(folder, "Packages.txt"),
             [$"Player={plan.Variant}", $"Network={plan.Network}", $"WebDebug={plan.WebDebug}", plan.Reason, ..plan.Assets,
+             ..(ui == null ? Array.Empty<string>() : [UiDocument.FileName]),
              ..modules.Select(m => $"Bin/{m}.dll")]);
+        ui?.Save(folder);
         settings.Save(folder);
         // Leave no launchable executable in an incomplete export.
         File.Copy(Path.Combine(player, host), exe);

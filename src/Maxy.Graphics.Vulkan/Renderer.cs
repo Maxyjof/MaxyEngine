@@ -299,6 +299,7 @@ public sealed unsafe partial class Renderer : IDisposable
             Release(ref fallback); Release(ref voxels); Release(ref probes);
             vk.DestroyPipeline(device, gridPipeline, null);
             vk.DestroyPipeline(device, worldPipeline, null);
+            vk.DestroyPipeline(device, inspectionPipeline, null);
             vk.DestroyPipeline(device, lightPipeline, null);
             vk.DestroyPipelineLayout(device, layout, null);
             vk.DestroyDescriptorPool(device, descriptors, null);
@@ -351,7 +352,7 @@ public sealed unsafe partial class Renderer : IDisposable
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
             LoadOp = AttachmentLoadOp.Clear,
             StoreOp = AttachmentStoreOp.Store,
-            ClearValue = new() { Color = transparent ? new(0f, 0f, 0f, 0f) : preview ? new(.155f, .17f, .21f, 1f) : new(.70f, .82f, .91f, 1f) }
+            ClearValue = new() { Color = transparent ? new(0f, 0f, 0f, 0f) : inspecting ? new(.090f, .105f, .135f, 1f) : preview ? new(.155f, .17f, .21f, 1f) : new(.70f, .82f, .91f, 1f) }
         };
         RenderingInfo info = new()
         {
@@ -365,10 +366,11 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdBeginRendering(cmd, in info);
         vk.CmdSetViewport(cmd, 0, 1, in viewport);
         vk.CmdSetScissor(cmd, 0, 1, in region);
-        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : activeWorldPipeline);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : inspecting ? inspectionPipeline : activeWorldPipeline);
+        if (!shadow && inspecting) BindInspection();
         if (!shadow && Geometry.Active) geometryDraws = DrawGeometry(meshlets.Length);
         else if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
-        if (!shadow && !transparent && !preview)
+        if (!shadow && !transparent && !preview && !inspecting)
         {
             vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, skyPipeline);
             vk.CmdDraw(cmd, 3, 1, 0, 0);
@@ -411,6 +413,7 @@ public sealed unsafe partial class Renderer : IDisposable
         }
         Lighting.Validate();
         bool preview = distance < 0 || transparent;
+        inspecting = !preview && GeometryView != GeometryView.Shaded;
         bool fullStream = PrepareGeometry(mesh, snapshot, preview);
         ulong bytes = fullStream ? (ulong)mesh.Length * (ulong)sizeof(Vertex) : 0;
         if (vertices.Size < bytes)
@@ -429,10 +432,11 @@ public sealed unsafe partial class Renderer : IDisposable
         // Numerics uses row vectors. The matching transposed GLSL matrices are column-major.
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
-        bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0);
-        PrepareReflections(mesh, objects, distance < 0 || transparent);
-        PrepareScreen(camera, distance < 0 || transparent);
+        bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0 || inspecting);
+        PrepareReflections(mesh, objects, preview || inspecting);
+        PrepareScreen(camera, preview || inspecting);
         PrepareMotion(objects, mesh.Length);
+        PrepareInspection();
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
         Vector3 origin = default;
         if (grid && Matrix4x4.Invert(camera, out var inv) && inv.M44 != 0)
@@ -460,7 +464,7 @@ public sealed unsafe partial class Renderer : IDisposable
             PipelineStageFlags.TopOfPipeBit, zStages, 0, zAccess);
         Barrier(color, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal,
             PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.ColorAttachmentOutputBit, 0, AccessFlags.ColorAttachmentWriteBit);
-        Pass(true, Lighting.Shadows ? (uint)mesh.Length : 0, false);
+        Pass(true, Lighting.Shadows && !inspecting ? (uint)mesh.Length : 0, false);
         Barrier(lightMap, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.DepthStencilReadOnlyOptimal,
             zStages, PipelineStageFlags.FragmentShaderBit | (updateProbes ? PipelineStageFlags.ComputeShaderBit : 0),
             AccessFlags.DepthStencilAttachmentWriteBit, AccessFlags.ShaderReadBit);

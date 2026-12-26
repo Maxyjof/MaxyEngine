@@ -1,4 +1,5 @@
 using System.Numerics;
+using Maxy.Rendering;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -23,7 +24,7 @@ sealed partial class Studio
 {
     const string CameraGlyph = "M1 6 H5 L7 3 H13 L15 6 H19 V17 H1 Z M6 11 A4 4 0 1 1 14 11 A4 4 0 1 1 6 11";
     const string MagnetGlyph = "M2 2 H7 V11 A3 3 0 0 0 13 11 V2 H18 V11 A8 8 0 0 1 2 11 Z M2 6 H7 M13 6 H18";
-    enum SceneSheet { Camera, Grid, Snap, Gizmos }
+    enum SceneSheet { Camera, Grid, Snap, Gizmos, Display }
     readonly Dictionary<SceneSheet, Button> sheetButtons = [];
     readonly Border scenePopup = new()
     {
@@ -79,6 +80,8 @@ sealed partial class Studio
         responsive.Add((gridButton, GridPath, "网格", false));
         responsive.Add(((Button)home, HomeIcon, "复位", false));
 
+        sheetButtons[SceneSheet.Display] = Add(right, DisplayGlyph, "显示", "场景显示 · 三角形、网格簇、细节层级、线框与法线   Shift+G",
+            () => ToggleSheet(SceneSheet.Display), true);
         sheetButtons[SceneSheet.Camera] = Add(right, CameraGlyph, "相机", "场景相机 · 视野、裁剪与飞行",
             () => ToggleSheet(SceneSheet.Camera), true);
         handlesButton = Add(right, AxesIcon, "Gizmos", "", () =>
@@ -93,9 +96,9 @@ sealed partial class Studio
         int density = -1;
         sizeSceneToolbar = width =>
         {
-            home.IsVisible = width >= 340;
-            focus.IsVisible = width >= 300;
-            int next = width < 405 ? 0 : width < 555 ? 1 : 2;
+            home.IsVisible = width >= 385;
+            focus.IsVisible = width >= 340;
+            int next = width < 465 ? 0 : width < 655 ? 1 : 2;
             if (next == density) return;
             density = next;
             bool compact = density < 2;
@@ -127,6 +130,7 @@ sealed partial class Studio
 
     void SyncSceneToggles()
     {
+        sheetButtons[SceneSheet.Display].Background = Ink(openSheet == SceneSheet.Display || view.DisplayMode != GeometryView.Shaded ? Blue : "484848");
         snapButton.Background = Ink(view.SnapEnabled ? Blue : "484848");
         sheetButtons[SceneSheet.Snap].Background = Ink(openSheet == SceneSheet.Snap || view.VertexSnap || view.SurfaceSnap ? Blue : "47484A");
         Describe(snapButton, (view.SnapEnabled ? "关闭" : "开启") + "增量吸附   ·   Ctrl 暂时反转");
@@ -170,6 +174,7 @@ sealed partial class Studio
         var body = new StackPanel { Margin = new(12, 9), Spacing = 6 };
         var (icon, name) = sheet switch
         {
+            SceneSheet.Display => (DisplayGlyph, "场景显示"),
             SceneSheet.Camera => (CameraGlyph, "场景相机"),
             SceneSheet.Grid => (GridPath, "参考网格"),
             SceneSheet.Snap => (MagnetGlyph, "吸附设置"),
@@ -213,6 +218,9 @@ sealed partial class Studio
             label.Tag = title + ".Label";
             var explanation = title switch
             {
+                "虚拟几何" => "只在诊断模式强制预览虚拟几何。关掉后可以对比未经简化的原始三角形。网格簇与层级模式需要此功能。",
+                "几何统计" => "在场景右下角显示主视图的实际提交面数。点击记录对比后可实时比较面数差异。",
+                "叠加网格" => "诊断时保留场景工具栏已开启的地面网格。不会改变游戏视图。",
                 "垂直视角" => "反转自由飞行时鼠标上下移动对应的俯仰方向。水平转向保持不变。",
                 "地面网格" => "在场景的 XZ 平面上显示参考线，方便估算距离。参考线不会阻挡物体，也不会出现在游戏画面里。",
                 "自动密度" => "缩远时扩大每格的距离，靠近时显示更细的网格。关闭后保留当前间距，移动吸附步长不受影响。",
@@ -285,6 +293,7 @@ sealed partial class Studio
             var input = Number(label, title, read, write, min, max, step, valid);
             var explanation = title switch
             {
+                "像素误差" => "允许简化的最大投影误差。越大越容易看到远处减面。0 会请求原始细节，仍受驻留预算限制。",
                 "垂直视野" => "场景相机在垂直方向能看到的角度。值越大，画面容纳的范围越广，边缘的透视感越强。仅影响透视模式。",
                 "近裁剪面" => "比这个距离更靠近场景相机的部分会被裁掉。靠近模型时若表面消失，可适当调小。必须小于远裁剪面。",
                 "远裁剪面" => "场景相机看不到超出此深度的部分。远处模型消失时可尝试调大。必须大于近裁剪面。",
@@ -350,6 +359,40 @@ sealed partial class Studio
         string note;
         switch (sheet)
         {
+            case SceneSheet.Display:
+                Heading("着色模式");
+                foreach (var style in SceneModes)
+                {
+                    var button = Btn("", () => { SetDisplay(style.Mode); CloseScenePopup(); });
+                    button.Tag = style.Mode;
+                    button.Content = Columns("26,*,Auto", VectorIcon(style.Icon, "BDDCFF", 16),
+                        Label(style.Name, White, 13), Label(style.Key, Gray, 11));
+                    button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    button.Height = 29;
+                    button.Focusable = true;
+                    Help(button, style.Name, style.Hint);
+                    updates.Add(() => button.Background = style.Mode == view.DisplayMode ? Ink(Blue) : Ink("404144"));
+                    body.Children.Add(button);
+                }
+                Heading("仅限诊断视图");
+                Switch("虚拟几何", "预览 GPU 分簇与动态减面", () => view.InspectVirtual, v => {
+                    view.InspectVirtual = v;
+                    if (!v && view.DisplayMode is GeometryView.Meshlets or GeometryView.Levels) SetDisplay(GeometryView.Triangles);
+                    view.RefreshDisplay();
+                });
+                Scalar("像素误差", "px", () => view.InspectError ?? view.Lighting.GeometryError,
+                    v => { view.InspectError = v; view.RefreshDisplay(); }, 0, 32, .1f);
+                Switch("几何统计", "提交面数、层级和驻留情况", () => view.InspectStats, v => view.InspectStats = v);
+                Switch("叠加网格", "保留已开启的参考网格", () => view.InspectGrid, v => view.InspectGrid = v);
+                note = "临时预览，不修改项目画质";
+                reset = () =>
+                {
+                    view.InspectError = null;
+                    view.InspectGrid = false;
+                    view.InspectStats = view.InspectVirtual = true;
+                    SetDisplay(GeometryView.Shaded);
+                };
+                break;
             case SceneSheet.Camera:
                 Heading("投影与裁剪");
                 Scalar("垂直视野", "°", () => view.VerticalFov, v => view.VerticalFov = v, 10, 140, .25f);
@@ -439,6 +482,7 @@ sealed partial class Studio
         defaults.Height = 23; defaults.Padding = new(9, 0);
         Help(defaults, "恢复默认", sheet switch
         {
+            SceneSheet.Display => "返回正常着色，清除本次预览的像素误差覆盖。",
             SceneSheet.Camera => "重置场景视角、观察中心、视野和裁剪距离。飞行速度、灵敏度及反转设置取自偏好设置。",
             SceneSheet.Grid => "恢复自动密度并按偏好设置决定是否显示地面网格，吸附步长保持不变。",
             SceneSheet.Snap => "关闭吸附并恢复联动，移动步长为 1 米，旋转为 15 度，缩放为 0.1。",

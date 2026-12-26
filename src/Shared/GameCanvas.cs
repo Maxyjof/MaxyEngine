@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using UI = Maxy.Runtime.GameUI;
@@ -15,6 +16,8 @@ public sealed class GameCanvas : Grid
     static readonly IBrush Accent = Brush.Parse("#69C9B2");
     static readonly IBrush Stroke = Brush.Parse("#48505D");
     readonly List<Action> bindings = [];
+    readonly Dictionary<Control, UI.Element> elements = [];
+    readonly Dictionary<string, Control> named = new(StringComparer.Ordinal);
     UI.Root? current;
     bool updating;
 
@@ -31,31 +34,86 @@ public sealed class GameCanvas : Grid
 
     public Action<Exception>? CallbackError { get; set; }
 
+    /// <summary>Route pointer input to the canvas, including empty space. The preview keeps its normal theme.</summary>
+    public bool EditMode
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Background = value ? Brushes.Transparent : null;
+            Focusable = value;
+            KeyboardNavigation.SetTabNavigation(this, value ? KeyboardNavigationMode.None : KeyboardNavigationMode.Continue);
+            if (value && IsKeyboardFocusWithin) Focus();
+            foreach (var child in Children) child.IsHitTestVisible = !value;
+        }
+    }
+
+    public Control? ControlFor(string id) => named.GetValueOrDefault(id);
+
+    public Rect? ElementBounds(string id) => ControlFor(id) is { } view ? BoundsOf(view) : null;
+
+    Rect? BoundsOf(Control view) =>
+        view.IsEffectivelyVisible && view.Bounds.Width > 0 && view.Bounds.Height > 0 &&
+        view.TranslatePoint(default, this) is Point origin ? new Rect(origin, view.Bounds.Size) : null;
+
+    /// <summary>Select the frontmost authored element, including disabled controls, without hitting theme internals.</summary>
+    public UI.Element? HitElement(Point canvasPoint)
+    {
+        if (!new Rect(Bounds.Size).Contains(canvasPoint)) return null;
+        for (int i = Children.Count - 1; i >= 0; i--)
+            if (Hit(Children[i]) is { } target) return target;
+        return null;
+
+        UI.Element? Hit(Control view)
+        {
+            if (BoundsOf(view) is not Rect bounds || !bounds.Contains(canvasPoint)) return null;
+            if (view is Border { Child: { } content } && Hit(content) is { } child) return child;
+            if (view is StackPanel stack)
+                for (int i = stack.Children.Count - 1; i >= 0; i--)
+                    if (Hit(stack.Children[i]) is { } item) return item;
+            return elements.GetValueOrDefault(view);
+        }
+    }
+
+    void ClearTree()
+    {
+        current = null;
+        bindings.Clear();
+        named.Clear();
+        elements.Clear();
+        Children.Clear();
+    }
+
     public void Bind(UI.Root? root)
     {
         if (ReferenceEquals(current, root)) return;
-        current = null;
-        bindings.Clear();
-        Children.Clear();
+        ClearTree();
         if (root == null) return;
         try
         {
-            foreach (var panel in root.Panels) Children.Add(Create(panel));
+            foreach (var panel in root.Panels)
+            {
+                var child = Create(panel);
+                child.IsHitTestVisible = !EditMode;
+                Children.Add(child);
+            }
             current = root;
             Refresh();
         }
         catch
         {
-            current = null;
-            bindings.Clear();
-            Children.Clear();
+            ClearTree();
             throw;
         }
     }
 
+    bool AcceptInput => !EditMode && !updating && current != null;
+
     void Dispatch(Action callback)
     {
-        if (updating || current == null) return;
+        if (!AcceptInput) return;
         try { callback(); }
         catch (Exception ex)
         {
@@ -91,6 +149,12 @@ public sealed class GameCanvas : Grid
             UI.Dropdown dropdown => CreateDropdown(dropdown),
             _ => throw new NotSupportedException($"不支持的游戏控件 {element.GetType().Name}")
         };
+        elements.Add(view, element);
+        if (!string.IsNullOrEmpty(element.Id))
+        {
+            view.Tag = element.Id;
+            named[element.Id] = view;
+        }
         if (!double.IsNaN(element.Width)) view.Width = element.Width;
         if (!double.IsNaN(element.Height)) view.Height = element.Height;
         if (element.Tooltip != null) ToolTip.SetTip(view, element.Tooltip);
@@ -102,9 +166,22 @@ public sealed class GameCanvas : Grid
         return view;
     }
 
+    TranslateTransform Offset(UI.Panel panel)
+    {
+        // Preserve the measured anchor and available size while dragging the panel.
+        var translation = new TranslateTransform(panel.X, panel.Y);
+        bindings.Add(() =>
+        {
+            if (translation.X != panel.X) translation.X = panel.X;
+            if (translation.Y != panel.Y) translation.Y = panel.Y;
+        });
+        return translation;
+    }
+
     Border CreatePanel(UI.Panel panel) => new()
     {
         Child = Create(panel.Content),
+        RenderTransform = Offset(panel),
         Margin = new Thickness(panel.Margin),
         Padding = new Thickness(panel.Padding),
         Background = Brush.Parse(panel.Background),
@@ -175,7 +252,7 @@ public sealed class GameCanvas : Grid
         var view = Field(new CheckBox { Padding = new(6,0,0,0) });
         view.IsCheckedChanged += (_, _) =>
         {
-            if (updating || toggle.Value == view.IsChecked) return;
+            if (!AcceptInput || toggle.Value == view.IsChecked) return;
             toggle.Value = view.IsChecked == true;
             Dispatch(() => toggle.Changed?.Invoke(toggle.Value));
         };
@@ -193,7 +270,7 @@ public sealed class GameCanvas : Grid
         view.MinWidth = 80;
         view.ValueChanged += (_, _) =>
         {
-            if (updating || slider.Value == view.Value) return;
+            if (!AcceptInput || slider.Value == view.Value) return;
             slider.Value = view.Value;
             Dispatch(() => slider.Changed?.Invoke(slider.Value));
         };
@@ -221,7 +298,7 @@ public sealed class GameCanvas : Grid
         });
         view.PropertyChanged += (_, e) =>
         {
-            if (e.Property != TextBox.TextProperty || updating || input.Value == view.Text) return;
+            if (e.Property != TextBox.TextProperty || !AcceptInput || input.Value == view.Text) return;
             input.Value = view.Text ?? "";
             Dispatch(() => input.Changed?.Invoke(input.Value));
         };
@@ -238,7 +315,7 @@ public sealed class GameCanvas : Grid
         });
         view.SelectionChanged += (_, _) =>
         {
-            if (updating || dropdown.Index == view.SelectedIndex) return;
+            if (!AcceptInput || dropdown.Index == view.SelectedIndex) return;
             dropdown.Index = view.SelectedIndex;
             Dispatch(() => dropdown.Changed?.Invoke(dropdown.Index));
         };

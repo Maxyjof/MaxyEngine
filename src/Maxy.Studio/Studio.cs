@@ -256,6 +256,7 @@ sealed partial class Studio : Window
             box.VerticalAlignment = box == overlay ? VerticalAlignment.Top : VerticalAlignment.Bottom;
             box.IsHitTestVisible = false; screen.Children.Add(box);
         }
+        BuildGeometryOverlay(screen);
         BuildRail(screen); SetTool("移动");
         var center = new Grid { RowDefinitions = new("25,26,*") };
         Put(center, Box(tabs, "2B2B2B", 0), 0);
@@ -288,7 +289,26 @@ sealed partial class Studio : Window
         Log(project.Name + "   ·   " + view.Adapter);
         KeyDown += KeyPressed; KeyUp += (_, e) => keys.Remove(e.Key); Deactivated += (_, _) => { keys.Clear(); view.CancelNavigation(); };
         timer.Tick += (_, _) => { try { Frame(); } catch (Exception e) { if (view.Game != null) Toggle(); Log(e.GetBaseException().Message, LogLevel.Error, e.ToString()); } };
-        Opened += (_, _) => { timer.Start(); LoadPreferences(); StartScripts(); if (Program.Args.Contains("--verify")) Verify(); };
+        Opened += (_, _) =>
+        {
+            timer.Start();
+            LoadPreferences();
+            StartScripts();
+            int opt = Array.IndexOf(Program.Args, "--scene-view");
+            if (opt >= 0 && opt + 1 < Program.Args.Length &&
+                Enum.TryParse<Maxy.Rendering.GeometryView>(Program.Args[opt + 1], true, out var mode) && Enum.IsDefined(mode))
+            {
+                Tab(false);
+                if (view.Scene.Items.Length == 1)
+                {
+                    Select([0], false);
+                    view.FrameSelection();
+                    Select([], false);
+                }
+                SetDisplay(mode);
+            }
+            if (Program.Args.Contains("--verify")) Verify();
+        };
         Closed += (_, _) => { StopMcp(); projectLease.Dispose(); StopScripts(); timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
     }
 
@@ -487,6 +507,7 @@ sealed partial class Studio : Window
         game = game && !dock.Dual; view.GameTab = game;
         if (game) CloseScenePopup();
         ShowGameTools(game);
+        UpdateGeometryOverlay();
         sceneCommands.IsEnabled = sceneExtras.IsEnabled = !game; sceneCommands.Opacity = sceneExtras.Opacity = game ? .45 : 1;
         gameTab.Background = game ? Ink(PanelColor) : Brushes.Transparent;
         sceneTab.Background = !game ? Ink(PanelColor) : Brushes.Transparent;
@@ -510,7 +531,10 @@ sealed partial class Studio : Window
             {
                 if (clearOnPlay) ClearConsole();
                 pauseRequested = false;
-                view.Game = Playback.Start(project.Module, view.Scene, OnScriptLog);
+                var session = Playback.Start(project.Module, view.Scene, OnScriptLog);
+                try { sessionUI = new SessionUI(project.Root, Playback.VisualState(view.Scene, session).Game!); }
+                catch { session.Dispose(); throw; }
+                view.Game = session;
                 beforePlay = view.Scene;
                 playUndo.Clear(); playRedo.Clear();
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
@@ -524,6 +548,7 @@ sealed partial class Studio : Window
         {
             try { view.Game.Dispose(); } catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
             if (automaticMaximize) dock.RestoreMaximized();
+            sessionUI = null;
             view.Game = null; keys.Clear(); view.ReleaseSession(); second?.ReleaseSession();
             view.Scene = beforePlay!; beforePlay = null; drag = null;
             playUndo.Clear(); playRedo.Clear();
@@ -546,6 +571,12 @@ sealed partial class Studio : Window
         if (e.Handled || view.IsFlying || drag != null || numericStart != null) return;
         var mods = e.KeyModifiers;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (!view.GameTab && mods == KeyModifiers.Shift && e.Key == Key.G && e.Source is not TextBox && !view.IsFlying)
+        {
+            ToggleSheet(SceneSheet.Display);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.C && mods == (ctrl | KeyModifiers.Shift)) { OpenConsole(); e.Handled = true; return; }
         if (e.Key == Key.F1) { Guide(!tutorial.IsVisible); e.Handled = true; return; }
         if (e.Key == Key.Escape && tutorial.IsVisible) { Guide(false); e.Handled = true; return; }
@@ -609,6 +640,7 @@ sealed partial class Studio : Window
             }
         }
         UpdateGameView(); last = now;
+        UpdateGeometryOverlay();
         view.RefineFrame();
         second?.RefineFrame();
         UpdateBodyInspector();
@@ -640,6 +672,13 @@ sealed partial class Studio : Window
                 await VerifyNetworkInspector(Shot, dir);
                 await MultiplayerDialog(dir);
                 File.WriteAllText(Path.Combine(dir, "network-verified.txt"), "PASS multiplayer dialog, connected peers, client reports and cleanup");
+                closing = true;
+                Close();
+                return;
+            }
+            if (Program.Args.Contains("--verify-geometry-view"))
+            {
+                await VerifyGeometryView(Shot, dir);
                 closing = true;
                 Close();
                 return;

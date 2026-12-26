@@ -9,6 +9,10 @@ namespace Maxy.Rendering;
 public readonly record struct GeometryStats(bool Active, int Meshlets, int Visible, int Triangles,
     int DrawCalls, int ResidentPages, long ResidentBytes, int Misses, int Fallbacks, int Uploads, int Evictions)
 {
+    /// <summary>Visible clusters drawn from simplified base cuts, including streaming fallbacks.</summary>
+    public int BasePages { get; init; }
+    /// <summary>Visible clusters at source fidelity, including unsimplifiable fixed cuts.</summary>
+    public int FullPages { get; init; }
     public int MiddlePages { get; init; }
     public int FinePages { get; init; }
     public int PrefetchPages { get; init; }
@@ -58,6 +62,7 @@ public sealed unsafe partial class Renderer
 
     private void ReleaseGeometry()
     {
+        Release(ref inspectionTags);
         Release(ref geometryMetadata);
         Release(ref geometryCommands);
         Release(ref geometryVertices);
@@ -301,6 +306,13 @@ public sealed unsafe partial class Renderer
             repack = true;
         }
         allocatedSlots = capacity;
+        ulong tagBytes = inspecting ? (ulong)(baseSize + capacity * PageSize) * sizeof(uint) : 0;
+        bool retag = inspectionTags.Size != tagBytes;
+        if (retag)
+        {
+            Release(ref inspectionTags);
+            if (tagBytes != 0) inspectionTags = NewBuffer(tagBytes, BufferUsageFlags.VertexBufferBit);
+        }
 
         var (uploads, evictions) = StreamPages();
         var dst = (Vertex*)geometryVertices.Address;
@@ -315,6 +327,11 @@ public sealed unsafe partial class Renderer
             var coarse = page.Coarse.Length == 0 ? source : page.Coarse;
             int detail = page.Slot < 0 ? -1 : page.Slot * PageSize;
             if (detail >= 0) resident++;
+            if (inspecting && (retag || repack || page.Dirty))
+            {
+                TagCut(i, coarse.Length == size ? 3 : 0, offset, coarse.Length);
+                if (detail >= 0) TagCut(i, page.Level, detail, PageSize);
+            }
             if (repack || page.Dirty)
             {
                 coarse.CopyTo(new Span<Vertex>(dst + offset, coarse.Length));
@@ -327,21 +344,22 @@ public sealed unsafe partial class Renderer
                 detail < 0 ? 0 : page.Level, page.MidError, page.MidCount, page.FineError, page.FineCount);
             offset += coarse.Length;
         }
-        long memory = (long)(geometryVertices.Size + geometryMetadata.Size + geometryCommands.Size);
+        long memory = (long)(geometryVertices.Size + geometryMetadata.Size + geometryCommands.Size + inspectionTags.Size);
         Geometry = new(true, count, 0, 0, 0, resident, memory, 0, 0, uploads, evictions);
-        return Lighting.Shadows || Lighting.Reflections;
+        return !inspecting && (Lighting.Shadows || Lighting.Reflections);
     }
 
     private void ReadGeometryFeedback()
     {
         var commands = (Command*)geometryCommands.Address;
-        int visible = 0, triangles = 0, misses = 0, pinned = 0, middle = 0, fine = 0;
+        int visible = 0, triangles = 0, misses = 0, pinned = 0, middle = 0, fine = 0, full = 0;
         bool switching = false;
         for (int i = 0; i < meshlets.Length; i++)
         {
             ref var page = ref meshlets[i];
             var command = commands[i];
             page.Requested = command.Requested;
+            if (command.Count == Math.Min(PageSize, archiveLength - i * PageSize)) full++;
             middle += command.Middle;
             fine += command.Fine;
             if (page.Requested != 0 && page.Slot >= 0)
@@ -357,6 +375,7 @@ public sealed unsafe partial class Renderer
         GeometryPending = switching || misses > 0 && pinned < slots.Length;
         Geometry = Geometry with { Visible = visible, Triangles = triangles, DrawCalls = geometryDraws,
             Misses = misses, Fallbacks = misses, MiddlePages = middle, DiskReads = geometryReads,
+            BasePages = visible - middle - fine - full, FullPages = full,
             FinePages = fine, PrefetchPages = details?.Count ?? 0, CacheHit = GeometryCacheHit };
     }
 }
