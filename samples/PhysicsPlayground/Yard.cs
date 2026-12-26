@@ -209,30 +209,45 @@ sealed class Yard
         Box(.257f, .24f, .503f, .112f, .045f, .01f, Navy);
     }
 
+    private void AuthoredObject(Document scene, Node node, float time)
+    {
+        Matrix4x4 local = scene.Matrix(node);
+        if (node.Kind == "Driver")
+            Truck(Matrix4x4.CreateTranslation(0, .51f, 0) * local, time);
+        else
+            for (int i = 0; i < GameModule.Count(node.Kind); i++)
+                Parcel(Matrix4x4.CreateScale(GameModule.Side) *
+                    Matrix4x4.CreateTranslation(0, (i + .5f) * GameModule.Side, 0) * local, Tint(node.Kind, i), false);
+    }
+
+    private void SimulatedParcel(Session.Cargo box)
+        => Parcel(Matrix4x4.CreateScale(box.Size) * box.Entity.Transform.WorldMatrix, box.Tint, box.HitFrame >= 0);
+
+    // Drop the dock and transient hit particles. A tipped stack remains one
+    // selectable scene object, even after its bodies have separated.
+    internal Vertex[] ObjectMesh(Document scene, Session? play, float time, Node node)
+    {
+        vertices.Clear();
+        if (play == null) AuthoredObject(scene, node, time);
+        else if (node.Kind == "Driver") Truck(play.Vehicle.Transform.WorldMatrix, time);
+        else foreach (var box in play.Crates)
+            if (box.Stack == node.Id) SimulatedParcel(box);
+        return vertices.ToArray();
+    }
+
     internal List<Vertex> Build(Document scene, Session? play, float time)
     {
         vertices.RemoveRange(baseLength, vertices.Count - baseLength);
         if (play is null)
         {
-            foreach (var node in scene.Items)
-            {
-                Matrix4x4 local = scene.Matrix(node);
-                if (node.Kind == "Driver")
-                    Truck(Matrix4x4.CreateTranslation(0, .51f, 0) * local, time);
-                else
-                {
-                    for (int i = 0; i < GameModule.Count(node.Kind); i++)
-                        Parcel(Matrix4x4.CreateScale(GameModule.Side) *
-                            Matrix4x4.CreateTranslation(0, (i + .5f) * GameModule.Side, 0) * local, Tint(node.Kind, i), false);
-                }
-            }
+            foreach (var node in scene.Items) AuthoredObject(scene, node, time);
         }
         else
         {
             Truck(play.Vehicle.Transform.WorldMatrix, time);
             foreach (var box in play.Crates)
             {
-                Parcel(Matrix4x4.CreateScale(box.Size) * box.Entity.Transform.WorldMatrix, box.Tint, box.HitFrame >= 0);
+                SimulatedParcel(box);
                 int elapsed = play.Frame - box.HitFrame;
                 if (box.HitFrame < 0 || elapsed >= 25) continue;
                 transform = Matrix4x4.CreateTranslation(box.Entity.Transform.Position);

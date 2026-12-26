@@ -57,7 +57,7 @@ namespace Maxy.Cli
                     {
                         "? 表示可选参数。打开项目会执行本地 C#，只使用可信项目。",
                         "new 直接创建项目。场景修改默认仅预览，指定 --save 才会写入磁盘。不要和编辑器同时保存。",
-                        "id 支持 GUID 或唯一对象名。set 的 field 支持 Name、X/Y/Z、Pitch/Yaw/Roll、Scale/ScaleY/ScaleZ 或项目字段。",
+                        "id 支持 GUID 或唯一对象名。set 的 field 支持 Name、X/Y/Z、Pitch/Yaw/Roll、Scale（同比例）或 ScaleX/ScaleY/ScaleZ 或项目字段。",
                         "指定 --component 时使用脚本属性名或 enabled。step 默认 60 帧，允许 1 至 36000 帧，x 和 y 各为 -1 至 1。"
                     }
                 };

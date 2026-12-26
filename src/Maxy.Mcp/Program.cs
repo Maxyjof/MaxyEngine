@@ -28,7 +28,7 @@ var tools = new EditorTools(pid, readOnly);
 var prompts = new LocalPrompts(skills);
 var options = new McpServerOptions
 {
-    ServerInfo = new Implementation { Name = "Maxy Studio", Version = "0.3.3" },
+    ServerInfo = new Implementation { Name = "Maxy Studio", Version = "0.3.4" },
     ServerInstructions = "Inspect maxy_status and maxy_tree before editing. Prefer object GUIDs. Changes are in memory until maxy_save. Play mode changes are temporary.",
     Handlers = new McpServerHandlers
     {

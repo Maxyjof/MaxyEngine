@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.3.3</Version>
+    <Version>0.3.4</Version>
     <ApplicationIcon>Maxy.ico</ApplicationIcon>
     <AssemblyName>Maxy</AssemblyName>
   </PropertyGroup>

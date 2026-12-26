@@ -4,7 +4,7 @@ using Maxy.Runtime;
 
 namespace CubeRun;
 
-public sealed class GameModule : IGameModule
+public sealed class GameModule : IGameModule, ISceneGeometry
 {
     private readonly Island island = new();
     private readonly Island thumbnail = new(empty: true);
@@ -28,6 +28,9 @@ public sealed class GameModule : IGameModule
     public IPlaySession Start(Document scene) => new Run(physics ??= new PhysicsHost(), scene);
     public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview) =>
         (preview ? thumbnail : island).Build(scene, (Run?)game, time);
+
+    public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index) =>
+        thumbnail.Build(scene, (Run?)game, time, index).ToArray();
 
     public void Dispose()
     {

@@ -196,12 +196,10 @@ sealed partial class Studio : Window
         var center = new Grid { RowDefinitions = new("23,24,*") };
         Put(center, Box(tabs, "2B2B2B", 0), 0);
         var sceneActions = Row(2); sceneActions.HorizontalAlignment = HorizontalAlignment.Right;
-        var gizmo = Command(AxesIcon, "变换手柄", "显示或隐藏变换手柄", () => { });
-        gizmo.Click += (_, _) => { view.Gizmos = !view.Gizmos; Describe(gizmo, view.Gizmos ? "隐藏变换手柄" : "显示变换手柄"); gizmo.Background = Ink(view.Gizmos ? Blue : "505050"); view.InvalidateVisual(); };
-        Describe(gizmo, "隐藏变换手柄"); gizmo.Background = Ink(Blue); sceneActions.Children.Add(gizmo);
+        BuildSceneToolbar(tools, sceneActions);
         sceneCommands = tools; sceneExtras = sceneActions;
         var sceneTools = Box(Columns("*,Auto", tools, sceneActions), "393939", 1);
-        Put(center, sceneTools, 0, 1); Put(center, screen, 0, 2);
+        Put(center, WithGameTools(sceneTools, screen), 0, 1); Put(center, screen, 0, 2);
         var left = SplitVertical(Hierarchy(), consoleRows, "*,0,0");
         var middle = SplitVertical(center, liveGame, "*,0,0");
         Closing += (_, e) => { CommitInspectorEdit(); if (!closing && saved != EditableScene) { e.Cancel = true; Dispatcher.UIThread.Post(async () => { if (await CanLeave()) { closing = true; Close(); } }); } };
@@ -214,7 +212,7 @@ sealed partial class Studio : Window
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
         status.TextTrimming = TextTrimming.CharacterEllipsis;
-        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.3      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
+        Put(root, Box(Columns("Auto,*,Auto", Label("  ●  Vulkan    /    Maxy 0.3.4      ", Mint, 11, true), status, stats), Inset, 2), 0, 3);
         Put(root, tutorial, 0, 2);
         Content = root; SetupDual(left, middle);
         Select([], false); Tab(false);
@@ -234,7 +232,7 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.3";
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.4";
         fileState.Text = view.Game != null ? "● 试玩中 · 临时修改" : saved == view.Scene ? "已保存" : "● 未保存";
         fileState.Foreground = Ink(view.Game != null ? "93C6FF" : saved == view.Scene ? Gray : "FFC271");
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
@@ -252,11 +250,34 @@ sealed partial class Studio : Window
         if (view.Scene.Items.SequenceEqual(next.Items)) return;
         try { ApplyChange(next); }
         catch (Exception e) { Log(e.GetBaseException().Message); Refresh(); return; }
+        if (numericStart != null)
+        {
+            view.Scene = next;
+            UpdateGameView();
+            Refresh(false);
+            return;
+        }
         undo.Push(CaptureEdit()); redo.Clear(); view.Scene = next;
         view.Selection.RemoveWhere(i => i >= next.Items.Length);
         if (view.Selected >= next.Items.Length) view.Selected = -1;
         Refresh();
     }
+    EditState? numericStart;
+    void BeginNumericEdit() => numericStart ??= CaptureEdit();
+    void EndNumericEdit(bool cancel)
+    {
+        if (numericStart is not { } start) return;
+        numericStart = null;
+        if (cancel || view.Scene.Items.SequenceEqual(start.Scene.Items))
+        {
+            try { ApplyChange(start.Scene); view.Scene = start.Scene; }
+            catch (Exception ex) { undo.Push(start); redo.Clear(); Log(ex.GetBaseException().Message); }
+        }
+        else { undo.Push(start); redo.Clear(); }
+        UpdateGameView();
+        Refresh();
+    }
+
     void ApplyChange(Document next)
     {
         if (view.Game is { } running) Playback.ApplyEdit(project.Module, running, view.Scene, next);
@@ -394,12 +415,14 @@ sealed partial class Studio : Window
     {
         keys.Clear();
         game = game && !dock.Dual; view.GameTab = game;
+        if (game) CloseScenePopup();
+        ShowGameTools(game);
         sceneCommands.IsEnabled = sceneExtras.IsEnabled = !game; sceneCommands.Opacity = sceneExtras.Opacity = game ? .45 : 1;
         gameTab.Background = game ? Ink(PanelColor) : Brushes.Transparent;
         sceneTab.Background = !game ? Ink(PanelColor) : Brushes.Transparent;
         navigation.IsVisible = palette.IsVisible = !game;
         tutorial.IsVisible = false;
-        overlay.IsVisible = help.IsVisible = game && view.Game != null;
+        overlay.IsVisible = help.IsVisible = game && showGameHud && view.Game != null;
         view.Focus(); view.InvalidateVisual();
     }
     void Toggle()
@@ -427,7 +450,7 @@ sealed partial class Studio : Window
         else
         {
             try { view.Game.Dispose(); } catch (Exception ex) { Log(ex.GetBaseException().Message); }
-            view.Game = null; keys.Clear();
+            view.Game = null; keys.Clear(); view.ReleaseSession(); second?.ReleaseSession();
             view.Scene = beforePlay!; beforePlay = null; drag = null;
             playUndo.Clear(); playRedo.Clear();
             paused = false; Transport();
@@ -440,11 +463,13 @@ sealed partial class Studio : Window
     void Pause()
     {
         if (view.Game == null) return;
-        paused = !paused; Transport(); keys.Clear(); view.Focus();
+        paused = !paused; Transport(); keys.Clear();
+        if (!paused && dock.Dual && second != null) second.Focus();
+        else view.Focus();
     }
     void KeyPressed(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || view.IsFlying || drag != null) return;
+        if (e.Handled || view.IsFlying || drag != null || numericStart != null) return;
         var mods = e.KeyModifiers;
         const KeyModifiers ctrl = KeyModifiers.Control;
         if (e.Key == Key.F1) { Guide(!tutorial.IsVisible); e.Handled = true; return; }
@@ -491,7 +516,7 @@ sealed partial class Studio : Window
                 {
                     session.Step(input); view.Time += 1d / 60; delay -= 1d / 60;
                 }
-                if (view.GameTab) view.InvalidateVisual();
+                view.InvalidateVisual();
             }
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
@@ -516,15 +541,19 @@ sealed partial class Studio : Window
             if (Program.Args.Contains("--inspect"))
             {
                 view.VerifyNavigation();
+                view.VerifyOutline();
+                await VerifySceneToolbar(Shot);
                 await VerifyPreferences(dir);
                 await VerifySettings(dir);
                 await VerifyInspector(Shot);
                 await VerifyLiveEdits(Shot);
+                await VerifyGameTools(Shot);
             }
             if (Program.Args.Contains("--layouts"))
             {
                 dock.SetDual(true); await Task.Delay(600); Shot("dual");
-                Toggle(); await Task.Delay(240); Pause(); double before = view.Time; OneStep();
+                await VerifySyncedViews(Shot);
+                double before = view.Time; OneStep();
                 if (!paused || view.Time <= before || second?.Game != view.Game) throw new Exception("Dual playback failed");
                 await Task.Delay(150); Shot("step"); Toggle(); dock.SetDual(false); await Task.Delay(300);
                 view.Orthographic = true; view.InvalidateVisual(); await Task.Delay(250); Shot("ortho"); view.Orthographic = false; view.InvalidateVisual();

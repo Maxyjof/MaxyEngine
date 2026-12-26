@@ -30,45 +30,22 @@ sealed partial class Studio
         var scene = view.Scene;
         var generation = inspectionGeneration;
         var nodes = view.Selection.Select(i => scene.Items[i]).ToArray();
-        bool grounded = nodes.Any(n => project.Module.Prefabs.First(p => p.Kind == n.Kind).Grounded);
-        bool fixedSize = nodes.Any(n => project.Module.Prefabs.First(p => p.Kind == n.Kind).FixedSize);
         body.Children.Add(Label($"已选择 {nodes.Length} 个对象", White, 13, true));
         body.Children.Add(Label("— 表示值不同。编辑后同时应用到全部对象。", Gray, 11));
         body.Children.Add(Box(Label("局部变换", White, 12, true), "424242", 5));
         var selected = view.Selection.ToArray();
         bool Current() => generation == inspectionGeneration && ReferenceEquals(scene, view.Scene) && view.Selection.SetEquals(selected);
-        TextBox MultiNumber(Func<Node, float> get, Func<Node, float, Node> set)
+        void Sync() => scene = view.Scene;
+        TransformFields(body.Children, selected, Current, Sync);
+        var common = nodes.Select(n => project.Module.Fields(scene, n)).ToArray();
+        foreach (var field in common[0].Where(f => common.All(fields => fields.Contains(f))))
         {
-            float? Read()
-            {
-                float value = get(scene.Items[selected[0]]);
-                return selected.All(i => get(scene.Items[i]) == value) ? value : null;
-            }
-            return InspectorNumber(Read, value =>
-            {
-                try { EditSelection(n => set(n, value)); }
-                catch (InvalidDataException ex) { Log(ex.Message); }
-                scene = view.Scene;
-            }, Current);
+            var label = Label(field.Label, Gray, 12);
+            var input = SelectionNumber(selected, Current, Sync, field.Read, field.Write, label, field.Label,
+                min: field.Min, max: field.Max);
+            input.Tag = field.Key;
+            body.Children.Add(Columns("84,*,40", label, input, Label("  " + field.Unit, Gray, 11)));
         }
-        void RowField(string title, Func<Node, int, float> get, Func<Node, int, float, Node> set, int mask = 7)
-        {
-            Control Axis(int axis)
-            {
-                var field = MultiNumber(n => get(n, axis), (n, v) => set(n, axis, v));
-                field.IsEnabled = (mask & (1 << axis)) != 0;
-                return InspectorAxis(axis, field);
-            }
-            body.Children.Add(Columns("46,*,*,*", Label(title, Gray, 12), Axis(0), Axis(1), Axis(2)));
-        }
-        RowField("位置", (n, i) => n.Translation[i], (n, i, v) => i switch { 0 => n with { X = v }, 1 => n with { Y = v }, _ => n with { Z = v } }, grounded ? 5 : 7);
-        RowField("旋转", (n, i) => i == 0 ? n.Pitch : i == 1 ? n.Yaw : n.Roll, (n, i, v) => i switch { 0 => n with { Pitch = v % 360 }, 1 => n with { Yaw = v % 360 }, _ => n with { Roll = v % 360 } }, grounded ? 2 : 7);
-        if (!fixedSize && !grounded) RowField("缩放", (n, i) => n.Scaling[i], (n, i, v) =>
-        {
-            var scale = n.Scaling; scale[i] = Math.Clamp(v, .05f, 10);
-            return n with { Scale = scale.X, ScaleY = scale.Y / scale.X, ScaleZ = scale.Z / scale.X };
-        });
-        if (grounded || fixedSize) body.Children.Add(Label("仅显示所有对象都可编辑的轴。", Gray, 11));
         var catalog = Playback.Catalog(project.Module);
         foreach (var key in nodes[0].Components.Keys.Where(k => nodes.All(n => n.Components.ContainsKey(k))))
         {
@@ -79,13 +56,14 @@ sealed partial class Studio
             if (!catalog.TryGetValue(key, out var fields)) continue;
             foreach (var (property, initial) in fields)
             {
-                var input = MultiNumber(n => n.Components[key].GetValueOrDefault(property, initial), (n, value) =>
+                var caption = Label(Playback.Title(project.Module, key, property), Gray, 12);
+                caption.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+                var input = SelectionNumber(selected, Current, Sync, n => n.Components[key].GetValueOrDefault(property, initial), (n, value) =>
                 {
                     var copy = new Dictionary<string, float>(n.Components[key]) { [property] = value };
                     return n with { Components = new(n.Components) { [key] = copy } };
-                });
-                var caption = Label(Playback.Title(project.Module, key, property), Gray, 12);
-                ToolTip.SetTip(caption, property);
+                }, caption, property);
+                input.Tag = key + "." + property;
                 body.Children.Add(Columns("84,*", caption, input));
             }
         }
@@ -117,8 +95,10 @@ sealed partial class Studio
         Blur(x, testValue);
         if (view.Scene.Items[0].Name != testName || view.Scene.Items[0].X != testX)
             throw new Exception("Consecutive inspector commits failed");
+        var previousStatus = status.Text;
         Blur(x, "NaN");
         if (x.Text != testValue || view.Scene.Items[0].X != testX) throw new Exception("Inspector invalid edit accepted");
+        status.Text = previousStatus;
         Restore(undo, redo); Restore(undo, redo);
         if (view.Scene != saved) throw new Exception("Inspector undo failed");
         int target = Array.FindIndex(saved.Items, n => project.Module.Fields(saved, n).Length > 0);
@@ -152,6 +132,7 @@ sealed partial class Studio
             Restore(redo, undo); Restore(undo, redo);
             await Task.Delay(130); screenshot("multi");
         }
+        await VerifyNumberDrag(screenshot);
         Select([], false);
     }
 }

@@ -125,6 +125,42 @@ using (IGameModule yard = new PhysicsPlayground.GameModule())
 {
     var port = Document.Load(Path.Combine(AppContext.BaseDirectory, "Playground.scene"));
     CheckSpeed(yard, port, "Driver", 8);
+    var shapes = (ISceneGeometry)yard;
+    var truck = port.Items.Single(n => n.Kind == "Driver");
+    var cargo = new Node("Cargo", "Amber", Y: 2, Yaw: 18, Pitch: 12, Roll: -8, Scale: 1.25f, ScaleY: .6f, ScaleZ: .8f);
+    var airborne = new Document([truck, cargo]);
+    var stacked = new Document([truck, cargo with { Y = 0, Pitch = 0, Roll = 0 }, new Node("Top", "Amber", Y: 2)]);
+    yard.Validate(stacked);
+    void Reject(Node invalid)
+    {
+        try { yard.Validate(new Document([truck, stacked.Items[1], invalid])); }
+        catch (InvalidDataException) { return; }
+        throw new Exception($"Invalid cargo accepted: {invalid.Name}");
+    }
+    Reject(new Node("Overlap", "Amber", Y: 1, Yaw: 45));
+    Reject(new Node("Below ground", "Amber", X: 4, Roll: 20));
+    Reject(new Node("Dock edge", "Amber", X: 6.4f, ScaleZ: 2, Yaw: 90));
+    using (var dropping = Playback.Start(yard, airborne))
+    {
+        void CheckMesh(Document doc)
+        {
+            var editVertices = shapes.WorldVertices(doc, null, 0, 1);
+            var playVertices = shapes.WorldVertices(doc, dropping, 0, 1);
+            if (editVertices.Length == 0 || playVertices.Length != editVertices.Length ||
+                editVertices.Zip(playVertices).Any(v => Vector3.Distance(v.First.Position, v.Second.Position) > .0001f))
+                throw new Exception("Cargo edit and physics meshes differ");
+        }
+        CheckMesh(airborne);
+        var resized = new Document([truck, cargo with { Pitch = 0, Roll = 0, Scale = 1.5f, ScaleY = .4f, ScaleZ = .7f }]);
+        Playback.ApplyEdit(yard, dropping, airborne, resized);
+        CheckMesh(resized);
+        for (int tick = 0; tick < 45; tick++) dropping.Step(Vector2.Zero);
+        var landed = shapes.WorldVertices(resized, dropping, 0, 1);
+        var full = Playback.Build(yard, resized, dropping, 0).ToHashSet();
+        if (landed.Min(v => v.Position.Y) is < -.05f or > .2f || !landed.All(full.Contains))
+            throw new Exception("Live cargo selection did not match Jolt world");
+        Console.WriteLine("PASS 3D dock validation, XYZ scale/rotation, live resize, Jolt drop, dynamic selection mesh");
+    }
     using var session = Playback.Start(yard, port);
     session.Step(Vector2.UnitX);
     var moved = new Document(port.Items.Select(n => n.Kind == "Driver"

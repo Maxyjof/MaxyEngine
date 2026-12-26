@@ -4,16 +4,16 @@ using Maxy.Runtime;
 
 namespace PhysicsPlayground;
 
-public sealed class GameModule : IGameModule
+public sealed class GameModule : IGameModule, ISceneGeometry
 {
     private readonly Yard yard = new(false);
     private readonly Yard icon = new(true);
     public Prefab[] Prefabs { get; } =
     [
         new("Driver", "装卸车", .55f, 2.6f, true, true, true, false, "FFCB55"),
-        new("Amber", "橙箱 × 2", .9f, 2.9f, false, true, false, false, "FF9339"),
-        new("Cyan", "蓝箱 × 3", 1.35f, 3.8f, false, true, false, false, "37DADA"),
-        new("Violet", "紫箱 × 4", 1.8f, 4.7f, false, true, false, false, "C591FC")
+        new("Amber", "橙箱 × 2", .9f, 2.9f, Scriptable: false, Tint: "FF9339") { RootOnly = true, MinScale = .1f, MaxScale = 5f },
+        new("Cyan", "蓝箱 × 3", 1.35f, 3.8f, Scriptable: false, Tint: "37DADA") { RootOnly = true, MinScale = .1f, MaxScale = 5f },
+        new("Violet", "紫箱 × 4", 1.8f, 4.7f, Scriptable: false, Tint: "C591FC") { RootOnly = true, MinScale = .1f, MaxScale = 5f }
     ];
     public string[] Scripts => [];
     internal static readonly ObjectField DriverSpeed = new("装卸车控制", "MoveSpeed", "行驶速度", 8, 1, 12, "m/s", "Speed");
@@ -27,7 +27,57 @@ public sealed class GameModule : IGameModule
         "Violet" => 4,
         _ => 1
     };
-    internal static float Half(Node node) => node.Kind == "Driver" ? .62f : Side * node.Scale * .5f;
+    internal static Vector3 CrateCenter(Node node, int row)
+        => Vector3.Transform(new Vector3(0, (row + .5f) * Side, 0), node.Local);
+
+    // The local pivot is the middle of the bottom face. Validate the entire stack
+    // with an oriented box so an airborne stack can pass over another object.
+    private readonly struct Bounds(Node node)
+    {
+        private readonly Vector3 center = node.Kind == "Driver" ? node.Translation + Vector3.UnitY * .51f :
+            Vector3.Transform(new Vector3(0, Count(node.Kind) * Side / 2, 0), node.Local);
+        private readonly Vector3 half = node.Kind == "Driver" ? new(.62f, .48f, .62f) :
+            node.Scaling * new Vector3(1, Count(node.Kind), 1) * (Side / 2);
+        private readonly Vector3 x = Vector3.Transform(Vector3.UnitX, node.Rotation);
+        private readonly Vector3 y = Vector3.Transform(Vector3.UnitY, node.Rotation);
+        private readonly Vector3 z = Vector3.Transform(Vector3.UnitZ, node.Rotation);
+
+        private float Radius(Vector3 axis) =>
+            half.X * MathF.Abs(Vector3.Dot(axis, x)) +
+            half.Y * MathF.Abs(Vector3.Dot(axis, y)) +
+            half.Z * MathF.Abs(Vector3.Dot(axis, z));
+
+        public void CheckDock(Node n)
+        {
+            if (MathF.Abs(center.X) + Radius(Vector3.UnitX) > 7.0001f ||
+                MathF.Abs(center.Z) + Radius(Vector3.UnitZ) > 5.0001f)
+                throw new InvalidDataException($"{n.Name} 超出码头边界。");
+            float bottom = center.Y - Radius(Vector3.UnitY);
+            if (bottom < -.0001f)
+                throw new InvalidDataException($"{n.Name} 穿过地板。请将位置 Y 提高到至少 {MathF.Ceiling((n.Y - bottom) * 1000) / 1000:0.###}。");
+        }
+
+        // Separating axis test: six face normals plus the nine edge cross-products.
+        public bool Overlaps(Bounds other)
+        {
+            ReadOnlySpan<Vector3> first = [x, y, z], second = [other.x, other.y, other.z];
+            foreach (var a in first)
+            {
+                if (Separated(other, a)) return false;
+                foreach (var b in second)
+                    if (Separated(other, Vector3.Cross(a, b))) return false;
+            }
+            foreach (var b in second) if (Separated(other, b)) return false;
+            return true;
+        }
+
+        private bool Separated(Bounds other, Vector3 axis)
+        {
+            float length = axis.Length();
+            return length > 1e-5f && MathF.Abs(Vector3.Dot(center - other.center, axis)) >=
+                Radius(axis) + other.Radius(axis) - .0001f * length;
+        }
+    }
 
     public void Validate(Document scene)
     {
@@ -36,37 +86,23 @@ public sealed class GameModule : IGameModule
             throw new InvalidDataException("保留一辆装卸车和至少一组货箱，最多 64 个对象。");
         _ = DriverSpeed.Read(scene.Items.Single(n => n.Kind == "Driver"));
 
+        var bounds = new Bounds[scene.Items.Length];
         for (int i = 0; i < scene.Items.Length; i++)
         {
             var n = scene.Items[i];
-            if (!Prefabs.Any(p => p.Kind == n.Kind) || n.Parent != null || n.Y != 0 ||
-                n.Scale is < .5f or > 2 || n.ScaleY != 1 || n.ScaleZ != 1 ||
-                n.Pitch != 0 || n.Roll != 0 || n.Kind == "Driver" && n.Scale != 1)
-                throw new InvalidDataException($"{n.Name} 需要落在地面上，只能绕 Y 轴旋转和统一缩放。");
-            var radians = MathF.PI * n.Yaw / 180;
-            var radius = Half(n) * (MathF.Abs(MathF.Sin(radians)) + MathF.Abs(MathF.Cos(radians)));
-            if (MathF.Abs(n.X) + radius > 7 || MathF.Abs(n.Z) + radius > 5)
-                throw new InvalidDataException($"{n.Name} 超出码头边界。");
+            if (!Prefabs.Any(p => p.Kind == n.Kind) || n.Parent != null)
+                throw new InvalidDataException($"{n.Name} 必须是独立的码头预制体。");
+            if (n.Kind == "Driver" && (n.Y != 0 || n.Pitch != 0 || n.Roll != 0 || n.Scaling != Vector3.One))
+                throw new InvalidDataException("装卸车在码头平面上行驶，车身尺寸固定，只支持 XZ 移动和绕 Y 轴转向。");
+            var scale = n.Scaling;
+            if (scale.X is < .1f or > 5 || scale.Y is < .1f or > 5 || scale.Z is < .1f or > 5)
+                throw new InvalidDataException($"{n.Name} 的各轴缩放范围为 0.1–5。");
+            bounds[i] = new Bounds(n);
+            bounds[i].CheckDock(n);
             for (int j = 0; j < i; j++)
-                if (Overlaps(n, scene.Items[j]))
+                if (bounds[i].Overlaps(bounds[j]))
                     throw new InvalidDataException($"请移开互相重叠的 {n.Name} 和 {scene.Items[j].Name}。");
         }
-    }
-
-    private static bool Overlaps(Node a, Node b)
-    {
-        var angleA = a.Yaw * MathF.PI / 180;
-        var angleB = b.Yaw * MathF.PI / 180;
-        var delta = new Vector2(a.X - b.X, a.Z - b.Z);
-        float extent = MathF.Abs(MathF.Sin(angleA - angleB)) + MathF.Abs(MathF.Cos(angleA - angleB));
-        bool Separates(float angle, float radius)
-        {
-            var (sin, cos) = MathF.SinCos(angle);
-            return MathF.Max(MathF.Abs(cos * delta.X - sin * delta.Y),
-                MathF.Abs(sin * delta.X + cos * delta.Y)) >= radius;
-        }
-        return !(Separates(angleA, Half(a) + Half(b) * extent) ||
-                 Separates(angleB, Half(b) + Half(a) * extent));
     }
 
     public IPlaySession Start(Document scene)
@@ -77,6 +113,9 @@ public sealed class GameModule : IGameModule
 
     public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview)
         => (preview ? icon : yard).Build(scene, game as Session, time);
+
+    public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
+        => icon.ObjectMesh(scene, game as Session, time, scene.Items[index]);
 
     public void Dispose() { }
 }

@@ -79,8 +79,8 @@ sealed partial class Studio
     void ApplyPreferences(EditorPreferences? previous)
     {
         if (previous?.FlySpeed != preferences.FlySpeed) view.FlySpeed = preferences.FlySpeed;
-        view.LookSensitivity = preferences.LookSensitivity;
-        view.InvertLookY = preferences.InvertLookY;
+        if (previous?.LookSensitivity != preferences.LookSensitivity) view.LookSensitivity = preferences.LookSensitivity;
+        if (previous?.InvertLookY != preferences.InvertLookY) view.InvertLookY = preferences.InvertLookY;
         if (previous?.ShowGrid != preferences.ShowGrid)
         {
             view.GridVisible = preferences.ShowGrid;
@@ -106,6 +106,7 @@ sealed partial class Studio
             try
             {
                 await Task.Delay(130);
+                await VerifySettingNumbers(window, section switch { "scene" => 2, "scripts" => 1, _ => 0 });
                 using var capture = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height));
                 capture.Render(window);
                 capture.Save(Path.Combine(dir, $"preferences-{section}.png"), new PngBitmapEncoderOptions());
@@ -163,9 +164,6 @@ sealed partial class Studio
             line.MinHeight = 24;
             stack.Children.Add(line);
         }
-        static Grid Numeric(TextBox box, string unit) =>
-            Columns("94,12,*", box, new Border(), Info(unit, "AEAEAE"));
-
         var filter = Field("搜索设置    Ctrl + F");
         filter.Margin = new(10, 11);
         filter.Background = Ink("222222");
@@ -197,13 +195,14 @@ sealed partial class Studio
         var look = Field();
         var invert = Check("反转鼠标 Y 轴");
         var grid = Check("默认显示地面网格");
-        var camera = Section(scene, "场景相机");
-        Line(camera, "飞行速度", Numeric(fly, "单位 / 秒      0.1 – 100"));
-        Line(camera, "鼠标灵敏度", Numeric(look, "倍      0.1 – 5"));
+        var camera = Section(scene, "场景视图默认值");
+        camera.Children.Add(NumberSetting("飞行速度", fly, "m/s", .05f, .1f, 100));
+        camera.Children.Add(NumberSetting("鼠标灵敏度", look, "倍", .01f, .1f, 5));
         Line(camera, "垂直视角", invert);
         Line(camera, "网格", grid);
+        camera.Children.Add(Info("左右拖动参数名可微调数值。场景工具栏中的相机调整只影响当前视图。"));
         var keys = Section(scene, "常用导航");
-        Line(keys, "自由飞行", Info("按住鼠标右键，W A S D 移动，Q / E 升降"));
+        Line(keys, "自由飞行", Info("透视模式下按住右键，W A S D 移动，Q 下降，E 上升"));
         Line(keys, "调整速度", Info("Shift 加速，按住右键滚动滚轮调速"));
         Line(keys, "环绕 / 平移", Info("Alt + 左键拖动环绕，中键拖动平移"));
         Line(keys, "聚焦选中对象", Info("F"));
@@ -218,7 +217,7 @@ sealed partial class Studio
         tools.Children.Add(Info("路径留空时，依次检测 MAXY_RIDER、系统 PATH 和 Windows 安装记录。"));
         var debounceField = Field();
         var compilation = Section(scripts, "脚本编译");
-        Line(compilation, "合并等待时间", Numeric(debounceField, "毫秒      30 – 2000"));
+        compilation.Children.Add(NumberSetting("合并等待时间", debounceField, "毫秒", 1, 30, 2000));
         compilation.Children.Add(Info("保存脚本后，编辑器会短暂等待，将连续变化合并为一次编译。按 Ctrl + P 或 F5 可直接检查最新代码。"));
         compilation.Children.Add(Info("试玩期间的修改会在停止后加载。"));
 

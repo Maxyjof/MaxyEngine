@@ -33,7 +33,7 @@ sealed partial class Viewport : Control, IDisposable
             if (!SamePreview(next, key)) prefabGeometry.Remove(key);
         module = next;
         prefabs = definitions;
-        drawn = null;
+        ClearGeometry();
         InvalidateVisual();
     }
     Dictionary<string, Prefab> prefabs;
@@ -41,7 +41,9 @@ sealed partial class Viewport : Control, IDisposable
     WriteableBitmap? bitmap;
     Document? drawn;
     Matrix4x4 drawnCamera;
-    bool drawnGrid, drawnGame;
+    bool drawnGrid, drawnGame, drawnTab;
+    double drawnTime;
+    public void ReleaseSession() => ClearGeometry();
     public double FrameMilliseconds { get; private set; }
     public long RenderedFrames { get; private set; }
     public int TriangleCount { get; private set; }
@@ -86,11 +88,16 @@ sealed partial class Viewport : Control, IDisposable
         new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Bold), 10, Brushes.Black)).ToArray();
 
     Vector3 Center(Document doc, Node item) => Vector3.Transform(new Vector3(0, Metadata(item).Height, 0), doc.Matrix(item));
-    Vector3 Center(Node item) => Center(Scene, item);
+    Vector3 Center(Node item)
+    {
+        int i = Array.FindIndex(Scene.Items, other => other.Id == item.Id);
+        return i < 0 ? Center(Scene, item) : SceneCenter(i);
+    }
     public void FrameSelection()
     {
         if (!Valid(Selected)) return;
-        var bounds = Selection.Where(Valid).Append(Selected).Select(i => Center(Scene.Items[i])).ToArray();
+        var bounds = Selection.Where(Valid).Append(Selected).Select(SceneCenter).Where(p => float.IsFinite(p.X)).ToArray();
+        if (bounds.Length == 0) return;
         var min = bounds.Aggregate(Vector3.Min);
         var max = bounds.Aggregate(Vector3.Max);
         Target = (min + max) * .5f;
@@ -104,18 +111,22 @@ sealed partial class Viewport : Control, IDisposable
         get
         {
             float ratio = (float)(Bounds.Width / Math.Max(Bounds.Height, 1));
+            if (GameTab) ratio = GameAspect;
             float yaw = GameTab ? .13f : Yaw, pitch = GameTab ? 1.02f : Pitch;
             var center = GameTab ? default : Target;
             Vector3 eye = center + SceneNavigation.Back(yaw, pitch) * SceneNavigation.EyeDistance(GameTab ? 19 : Distance, ratio);
-            var height = Vector3.Distance(eye, center) * .81f;
-            var projection = Orthographic && !GameTab ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, .08f, 300) : Matrix4x4.CreatePerspectiveFieldOfView(.77f, Math.Max(.1f, ratio), .08f, 300);
+            var fov = GameTab ? .77f : VerticalFov * (PI / 180);
+            var height = Vector3.Distance(eye, center) * 2 * Tan(fov / 2);
+            var near = GameTab ? .08f : NearClip;
+            var far = GameTab ? 300 : FarClip;
+            var projection = Orthographic && !GameTab ? Matrix4x4.CreateOrthographic(height * Math.Max(.1f, ratio), height, near, far) : Matrix4x4.CreatePerspectiveFieldOfView(fov, Math.Max(.1f, ratio), near, far);
             return Matrix4x4.CreateLookAt(eye, center, Vector3.UnitY) * projection;
         }
     }
     Point Screen(Vector3 v)
     {
         var clip = Vector4.Transform(new Vector4(v, 1), Camera);
-        if (clip.W <= .08f) return new(-100000, -100000);
+        if (!float.IsFinite(clip.X) || !float.IsFinite(clip.Y) || !float.IsFinite(clip.W) || clip.W <= 0 || clip.Z < 0 || clip.Z > clip.W) return new(-100000, -100000);
         return new((1 + clip.X / clip.W) * Bounds.Width / 2, (1 - clip.Y / clip.W) * Bounds.Height / 2);
     }
     (Vector3 origin, Vector3 dir) Ray(Point p)
@@ -154,48 +165,21 @@ sealed partial class Viewport : Control, IDisposable
         return t > 0 ? t : float.PositiveInfinity;
     }
 
-    // Broad phase uses the editor preview extent; the actual mesh resolves overlaps.
     int Pick(Point p)
     {
         var (start, dir) = Ray(p);
+        var camera = Camera;
         float best = float.PositiveInfinity;
         int hit = -1;
         for (int i = 0; i < Scene.Items.Length; i++)
         {
-            var node = Scene.Items[i];
-            if (!Matrix4x4.Invert(Scene.Matrix(node), out var inv)) continue;
-            var def = Metadata(node);
-            var ray = Vector3.TransformNormal(dir, inv);
-            var o = Vector3.Transform(start, inv) - new Vector3(0, def.Height, 0);
-            Vector3 ext = new(def.Extent);
-            float near = 0, far = best;
-            for (int j = 0; j < 3; j++)
+            var mesh = WorldVertices(i);
+            for (int k = 0; k + 2 < mesh.Length; k += 3)
             {
-                if (Abs(ray[j]) < 1e-6f)
-                {
-                    if (Abs(o[j]) > ext[j]) far = -1;
-                    continue;
-                }
-                var a = (-ext[j] - o[j]) / ray[j];
-                var b = (ext[j] - o[j]) / ray[j];
-                near = Max(near, Min(a, b)); far = Min(far, Max(a, b));
-            }
-            if (near >= far) continue;
-            var triangles = PreviewGeometry(node.Kind);
-            var localOrigin = Vector3.Transform(start, inv);
-            for (int k = 0; k + 2 < triangles.Length; k += 3)
-            {
-                var t = TriangleHit(localOrigin, ray, triangles[k].Position, triangles[k + 1].Position, triangles[k + 2].Position);
-                if (t < best) { hit = i; best = t; }
-            }
-        }
-        if (hit < 0)
-        {
-            double tolerance = 9;
-            for (int i = 0; i < Scene.Items.Length; i++)
-            {
-                var distance = Gap(Screen(Center(Scene.Items[i])), p);
-                if (distance < tolerance) { tolerance = distance; hit = i; }
+                float t = TriangleHit(start, dir, mesh[k].Position, mesh[k+1].Position, mesh[k+2].Position);
+                if (t >= best) continue;
+                var clip = Vector4.Transform(new Vector4(start + dir * t, 1), camera);
+                if (clip.W > 0 && clip.Z >= 0 && clip.Z <= clip.W) { best = t; hit = i; }
             }
         }
         return hit;
@@ -214,7 +198,7 @@ sealed partial class Viewport : Control, IDisposable
         double s = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / Math.Max(.01, dx * dx + dy * dy), 0, 1);
         return Gap(p, new(a.X + dx * s, a.Y + dy * s));
     }
-    float Radius(Vector3 center) => Math.Clamp((Orthographic ? Distance : Vector4.Transform(new Vector4(center, 1), Camera).W) * 58 / (float)Bounds.Height, .03f, 30f);
+    float Radius(Vector3 center) => Math.Clamp((Orthographic ? EyeDistance : Vector4.Transform(new Vector4(center, 1), Camera).W) * 144 * Tan(VerticalFov * PI / 360) / (float)Bounds.Height, .03f, 30f);
     Vector3 Axis(Document doc, Node n, int axis)
     {
         if (Tool == "移动") return Axes[axis];
@@ -339,6 +323,7 @@ sealed partial class Viewport : Control, IDisposable
         InvalidateVisual();
     }
     Point last, origin;
+    Vector3 dragPivot;
     int handle, primary;
     int[] affected = [];
     Document? initial;
@@ -370,7 +355,7 @@ sealed partial class Viewport : Control, IDisposable
             origin = last = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
             bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-            if (!alt && props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
+            if (ShowCompass && !alt && props.IsLeftButtonPressed && origin.X > Bounds.Width - 110 && origin.Y < 110)
             {
                 for (int axis = 0; axis < 3; axis++) if (Gap(compassTips[axis], origin) <= 11)
                 {
@@ -387,15 +372,15 @@ sealed partial class Viewport : Control, IDisposable
             else if (props.IsMiddleButtonPressed || (Tool == "平移" && props.IsLeftButtonPressed)) gesture = Gesture.Pan;
             else if (props.IsLeftButtonPressed)
             {
-                if (Gizmos && Valid(Selected) && !additive) handle = Handles(Scene.Items[Selected], origin, null);
+                if (Gizmos && Valid(Selected)) handle = Handles(Scene.Items[Selected], origin, null);
                 var hit = handle >= 0 ? Selected : Pick(origin);
                 if (hit < 0) gesture = Gesture.Marquee;
-                else if (additive) { SelectMany?.Invoke([hit], true); InvalidateVisual(); return; }
+                else if (additive && handle < 0) { SelectMany?.Invoke([hit], true); InvalidateVisual(); return; }
                 else
                 {
                     if (!Selection.Contains(hit) || !Valid(Selected)) SelectMany?.Invoke([hit], false);
                     if (!Valid(Selected)) return;
-                    initial = Scene; primary = Selected;
+                    initial = Scene; primary = Selected; dragPivot = Center(Scene.Items[primary]);
                     var indices = Selection.Where(Valid).Append(primary).Distinct().ToArray();
                     var selected = indices.Select(i => Scene.Items[i].Id).ToHashSet();
                     bool HasAncestor(Node n)
@@ -442,12 +427,12 @@ sealed partial class Viewport : Control, IDisposable
                 {
                     var right = SceneNavigation.Right(Yaw);
                     var up = Vector3.Cross(SceneNavigation.Back(Yaw, Pitch), right);
-                    Target += (right * (float)(last.X - p.X) + up * (float)(p.Y - last.Y)) * EyeDistance * .81f / Max(1, (float)Bounds.Height);
+                    Target += (right * (float)(last.X - p.X) + up * (float)(p.Y - last.Y)) * EyeDistance * (2 * Tan(VerticalFov * PI / 360)) / Max(1, (float)Bounds.Height);
                 }
                 if (gesture == Gesture.Drag && initial != null && (moved || Gap(origin, p) > 2))
                 {
                     moved = true;
-                    Move?.Invoke(TransformItems(initial, p, e.KeyModifiers.HasFlag(KeyModifiers.Shift)), false);
+                    Move?.Invoke(TransformItems(initial, p, SnapEnabled ^ e.KeyModifiers.HasFlag(KeyModifiers.Control)), false);
                 }
             }
             last = p;
@@ -479,7 +464,7 @@ sealed partial class Viewport : Control, IDisposable
     Node[] TransformItems(Document start, Point p, bool snap)
     {
         var first = start.Items[primary];
-        var pivot = Center(start, first);
+        var pivot = dragPivot;
         var c = Screen(pivot);
         float x = (float)(p.X - origin.X), y = (float)(p.Y - origin.Y);
         var offset = Ground(p, pivot.Y) - Ground(origin, pivot.Y);
@@ -492,7 +477,8 @@ sealed partial class Viewport : Control, IDisposable
             change = (x * dx + y * dy) / Max(16, dx * dx + dy * dy);
             offset = Axes[handle] * (radius * change);
         }
-        float Quant(float v, float step) => snap ? Round(v / step) * step : Round(v, 3);
+        float Quant(float v, float step) => snap && step > 0 ? Round(v / step) * step : v;
+        for (int axis = 0; axis < 3; axis++) offset[axis] = Quant(offset[axis], MoveSnap[axis]);
         var items = start.Items.ToArray();
         foreach (var i in affected)
         {
@@ -507,7 +493,7 @@ sealed partial class Viewport : Control, IDisposable
                     if (!Matrix4x4.Invert(start.Matrix(start.Items.First(a => a.Id == parent)), out var inv)) continue;
                     local = Vector3.TransformNormal(offset, inv);
                 }
-                float Coordinate(float old, float d, float max) => Math.Clamp(Abs(d) < .00001f ? old : Quant(old + d, .25f), -max, max);
+                float Coordinate(float old, float d, float max) => Math.Clamp(Abs(d) < .00001f ? old : old + d, -max, max);
                 items[i] = n with
                 {
                     X = Coordinate(n.X, local.X, def.Grounded ? 6.4f : 200),
@@ -531,19 +517,22 @@ sealed partial class Viewport : Control, IDisposable
                     }
                     else angle = Abs(x) > Abs(y) ? x : -y;
                 }
-                float Rot(float degrees) => Quant((degrees + angle) % 360, 15);
+                float Rot(float degrees) => (degrees + Quant(angle, RotateSnap)) % 360;
                 items[i] = handle switch { 0 => n with { Pitch = Rot(n.Pitch) }, 2 => n with { Roll = Rot(n.Roll) }, _ => n with { Yaw = Rot(n.Yaw) } };
             }
             else if (!def.FixedSize)
             {
-                float Stretch(float v) => Math.Clamp(Quant(v * (1 + change), .1f), def.Grounded ? .5f : .05f, def.Grounded ? 2 : 10);
                 var scale = n.Scaling;
-                if (def.Grounded || handle < 0) items[i] = n with { Scale = Stretch(n.Scale) };
-                else
+                if (LinkScale || handle < 0)
                 {
-                    scale[handle] = Stretch(scale[handle]);
-                    items[i] = n with { Scale = scale.X, ScaleY = scale.Y / scale.X, ScaleZ = scale.Z / scale.X };
+                    var small = Min(scale.X, Min(scale.Y, scale.Z));
+                    var large = Max(scale.X, Max(scale.Y, scale.Z));
+                    var delta = Quant(change * (handle < 0 ? scale.X : scale[handle]), ScaleSnap);
+                    var factor = 1 + delta / (handle < 0 ? scale.X : scale[handle]);
+                    scale *= Max(def.MinScale / small, Min(def.MaxScale / large, factor));
                 }
+                else scale[handle] = Math.Clamp(scale[handle] + Quant(change * scale[handle], ScaleSnap), def.MinScale, def.MaxScale);
+                items[i] = n with { Scale = scale.X, ScaleY = scale.Y / scale.X, ScaleZ = scale.Z / scale.X };
             }
         }
         return items;
@@ -560,6 +549,7 @@ sealed partial class Viewport : Control, IDisposable
         if (Bounds.Width < 1 || Bounds.Height < 1) return;
         var scale = Math.Min(GameTab ? 1 : 2, Math.Min(1920 / Bounds.Width, 1200 / Bounds.Height));
         var size = new PixelSize((int)Math.Max(2, Bounds.Width * scale), (int)Math.Max(2, Bounds.Height * scale));
+        if (GameTab) size = GameRenderSize;
         if (bitmap?.PixelSize != size)
         {
             bitmap?.Dispose();
@@ -568,20 +558,23 @@ sealed partial class Viewport : Control, IDisposable
         }
         var camera = Camera;
         bool grid = GridVisible && !GameTab;
-        Cached = ReferenceEquals(drawn, Scene) && camera == drawnCamera && grid == drawnGrid && !drawnGame && (!GameTab || Game == null);
+        Cached = ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
         if (!Cached)
         {
             long begin = Stopwatch.GetTimestamp();
-            var mesh = GameTab && Game != null ? Playback.Build(module, Scene, Game, (float)Time) : module.Build(Scene, null, 0, false);
+            var mesh = Game != null ? FrameData.Read(module, Scene, Game, Time)
+                : CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false));
+            LastRevision = Game == null ? 0 : FrameData.Revision;
             using (var frame = bitmap!.Lock())
-                renderer.Draw(CollectionsMarshal.AsSpan(mesh), camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: !GameTab);
-            TriangleCount = mesh.Count / 3; RenderedFrames++;
+                renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: !GameTab);
+            TriangleCount = mesh.Length / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
-            drawn = Scene; drawnCamera = camera; drawnGrid = grid; drawnGame = GameTab && Game != null;
+            drawn = Scene; drawnTab = GameTab; drawnCamera = camera; drawnGrid = grid; drawnGame = Game != null; drawnTime = Time;
         }
         if (!GameTab) c.DrawRectangle(Backdrop, null, new Rect(Bounds.Size));
+        if (GameTab) { DrawGameImage(c, bitmap!); return; }
         c.DrawImage(bitmap!, new Rect(Bounds.Size));
-        if (GameTab) return;
+        if (ShowOutline) DrawSelectionOutline(c, camera, WorldVertices);
         if (gesture == Gesture.Fly)
         {
             var hint = new FormattedText($"Fly   {FlySpeed * (boost ? 3 : 1):0.##} m/s", System.Globalization.CultureInfo.InvariantCulture,
@@ -589,27 +582,32 @@ sealed partial class Viewport : Control, IDisposable
             c.DrawRectangle(CompassFill, null, new Rect((Bounds.Width - hint.Width) / 2 - 9, 8, hint.Width + 18, hint.Height + 8), 3, 3);
             c.DrawText(hint, new Point((Bounds.Width - hint.Width) / 2, 12));
         }
+        if (ShowCompass) DrawCompass(c);
+        if (ShowCenters) foreach (var index in Selection)
+        {
+            if (!Valid(index)) continue;
+            c.DrawEllipse(SelectionFill, SelectionPen, Screen(SceneCenter(index)), 5, 5);
+        }
+        if (Gizmos && Tool != "平移" && Valid(Selected) && new Rect(Bounds.Size).Contains(Screen(SceneCenter(Selected))))
+            Handles(Scene.Items[Selected], default, c);
+        if (gesture == Gesture.Marquee) c.DrawRectangle(SelectionFill, White, Box);
+    }
+
+    void DrawCompass(DrawingContext c)
+    {
         var compass = new Point(Bounds.Width - 57, 56);
         c.DrawEllipse(CompassFill, null, compass, 43, 43);
         for (int i = 0; i < 3; i++)
         {
-            var projected = Screen(Target + Axes[i] * Distance * .05f);
-            double k = .77 / Bounds.Height * 560;
-            var tip = new Point(compass.X + (projected.X - Bounds.Width / 2) * k, compass.Y + (projected.Y - Bounds.Height / 2) * k);
+            var basis = Matrix4x4.CreateLookAt(SceneNavigation.Back(Yaw, Pitch), Vector3.Zero, Vector3.UnitY);
+            var projected = Vector3.TransformNormal(Axes[i], basis);
+            var tip = new Point(compass.X + projected.X * 30, compass.Y - projected.Y * 30);
             compassTips[i] = tip;
             c.DrawLine(RotationPens[i], compass, tip);
             c.DrawEllipse(Colors[i], null, tip, 8, 8);
             var label = AxisLabels[i];
             c.DrawText(label, new Point(tip.X - label.Width / 2, tip.Y - label.Height / 2));
         }
-        foreach (var index in Selection)
-        {
-            if (!Valid(index) || index == Selected) continue;
-            c.DrawEllipse(SelectionFill, SelectionPen, Screen(Center(Scene.Items[index])), 9, 9);
-        }
-        if (Gizmos && Tool != "平移" && Valid(Selected) && new Rect(Bounds.Size).Contains(Screen(Center(Scene.Items[Selected]))))
-            Handles(Scene.Items[Selected], default, c);
-        if (gesture == Gesture.Marquee) c.DrawRectangle(SelectionFill, White, Box);
     }
 
     public WriteableBitmap Preview(string kind)
@@ -626,5 +624,5 @@ sealed partial class Viewport : Control, IDisposable
         return bmp;
     }
 
-    public void Dispose() { CancelNavigation(); bitmap?.Dispose(); renderer.Dispose(); }
+    public void Dispose() { CancelNavigation(); outlineBitmap?.Dispose(); bitmap?.Dispose(); renderer.Dispose(); }
 }

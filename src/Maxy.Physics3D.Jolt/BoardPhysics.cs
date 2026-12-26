@@ -4,7 +4,10 @@ using System.Numerics;
 namespace Maxy.Physics3D;
 
 // One process owns the native foundation. Dispose worlds before disposing this host.
-public record struct Obstacle(Vector2 Center, float Scale, float Angle);
+public record struct Obstacle(Vector2 Center, Vector3 Scaling, float Angle)
+{
+    public Obstacle(Vector2 Center, float Scale, float Angle) : this(Center, new Vector3(Scale), Angle) { }
+}
 public sealed class PhysicsHost : IDisposable
 {
     private readonly JobSystemThreadPool jobs;
@@ -56,7 +59,7 @@ public sealed class BoardPhysics : IDisposable
             ObjectVsBroadPhaseLayerFilter = filter
         });
         system.Gravity = Vector3.Zero;
-        foreach (var p in blocks) Box(p.Center, .57f * p.Scale, .57f * p.Scale, false, p.Angle);
+        foreach (var p in blocks) Box(p.Center, .57f * p.Scaling.X, .57f * p.Scaling.Z, false, p.Angle, .87f * p.Scaling.Y);
         foreach (int s in new[] { -1, 1 })
         {
             Box(new(s * 7.5f, 0), .5f, 6);
@@ -65,10 +68,10 @@ public sealed class BoardPhysics : IDisposable
         player = Box(start, .36f, .36f, true);
     }
 
-    private BodyID Box(Vector2 p, float x, float z, bool moving = false, float angle = 0)
+    private BodyID Box(Vector2 p, float x, float z, bool moving = false, float angle = 0, float halfHeight = .36f)
     {
-        using var shape = new BoxShape(new Vector3(x, .36f, z), .025f);
-        using var settings = new BodyCreationSettings(shape, new Vector3(p.X, 0, p.Y), Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle),
+        using var shape = new BoxShape(new Vector3(x, halfHeight, z), .025f);
+        using var settings = new BodyCreationSettings(shape, new Vector3(p.X, halfHeight, p.Y), Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle),
             moving ? MotionType.Dynamic : MotionType.Static, moving ? 1u : 0u);
         if (moving)
         {

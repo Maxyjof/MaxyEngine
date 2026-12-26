@@ -1,9 +1,12 @@
+using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Maxy.Runtime;
 
 namespace Maxy.Studio;
@@ -13,6 +16,49 @@ sealed partial class Studio
     void ShowSettings(bool build = false)
     {
         _ = SettingsWindow(build).ShowDialog(this);
+    }
+
+    static Grid NumberSetting(string caption, TextBox input, string unit, float step, float min, float max, int labelWidth = 134)
+    {
+        var label = Label(caption, Gray, 12);
+        label.Tag = input;
+        BindNumberDrag(label, input, step, min, max);
+        AutomationProperties.SetName(input, caption);
+        var range = FormattableString.Invariant($"{min} – {max}");
+        ToolTip.SetTip(input, $"{caption}    {range} {unit}");
+        var line = Columns($"{labelWidth},94,12,*", label, input, new Border(), Label($"{unit}      {range}", "AEAEAE", 12));
+        line.MinHeight = 24;
+        return line;
+    }
+
+    // Test the actual label and field pair without saving the draft or moving the user's cursor.
+    static async Task VerifySettingNumbers(Window window, int expected)
+    {
+        var labels = window.GetVisualDescendants().OfType<TextBlock>().Where(l => l.Tag is TextBox).ToArray();
+        if (labels.Length != expected) throw new InvalidOperationException("数值标签数量不正确");
+        using var pointer = new Pointer(54, PointerType.Mouse, true);
+        var left = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+        foreach (var label in labels)
+        {
+            var input = (TextBox)label.Tag!;
+            var original = input.Text!;
+            var start = label.TranslatePoint(new Point(8, 6), window)!.Value;
+            var before = float.Parse(original, CultureInfo.InvariantCulture);
+            // Either direction may clamp if this project uses the upper or lower limit.
+            foreach (var dx in new[] { 20, -20 })
+            {
+                var end = start.WithX(start.X + dx);
+                label.RaiseEvent(new PointerPressedEventArgs(label, pointer, window, start, 0, left, KeyModifiers.None, 1));
+                label.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, label, pointer, window, end, 0, left, KeyModifiers.None));
+                label.RaiseEvent(new PointerReleasedEventArgs(label, pointer, window, end, 0, new(), KeyModifiers.None, MouseButton.Left));
+                if (float.Parse(input.Text!, CultureInfo.InvariantCulture) != before) break;
+            }
+            if (float.Parse(input.Text!, CultureInfo.InvariantCulture) == before)
+                throw new InvalidOperationException($"拖动 {label.Text} 未更新数值");
+            input.Text = original;
+        }
+        window.Focus();
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     async Task VerifySettings(string dir)
@@ -25,6 +71,7 @@ sealed partial class Studio
             try
             {
                 await Task.Delay(200);
+                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, _ => 0 });
                 using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
                 capture.Render(dialog);
                 capture.Save(Path.Combine(dir, file + ".png"), new PngBitmapEncoderOptions());
@@ -94,7 +141,8 @@ sealed partial class Studio
             ToolTip.SetTip(label, value);
             return label;
         }
-        static void Section(StackPanel panel, string name, params (string Caption, Control Input)[] fields)
+        static Grid Setting(string caption, Control input) => Columns("150,*", Label(caption, Gray, 12), input);
+        static void Section(StackPanel panel, string name, params Grid[] fields)
         {
             var title = Box(Label(name, White, 12, true), "454545", 0);
             title.Padding = new(17, 6);
@@ -102,9 +150,8 @@ sealed partial class Studio
             title.BorderThickness = new(0, 1);
             panel.Children.Add(title);
             var content = new StackPanel { Spacing = 5, Margin = new(24, 9, 20, 12) };
-            foreach (var (caption, input) in fields)
+            foreach (var line in fields)
             {
-                var line = Columns("150,*", Label(caption, Gray, 12), input);
                 line.MinHeight = 23;
                 content.Children.Add(line);
             }
@@ -143,28 +190,27 @@ sealed partial class Studio
         var projectPage = new StackPanel();
         var qualityPage = new StackPanel();
         var buildPage = new StackPanel();
-        var resolution = Columns("*,24,*", width, Label("  ×", Gray, 12), height);
-        ToolTip.SetTip(width, "窗口宽度  640–3840");
-        ToolTip.SetTip(height, "窗口高度  480–2160");
-        Section(projectPage, "项目信息", ("项目目录", Value(project.Root)),
-            ("游戏模块", Value(project.ModuleName + ".dll")), ("启动场景", Value(Path.GetFileName(project.ScenePath))));
-        Section(projectPage, "独立播放器", ("脚本后端", projectSlot), ("窗口标题", title), ("窗口尺寸", resolution),
-            ("显示模式", fullscreen), ("窗口缩放", resizable), ("全屏快捷键", switchFullscreen));
-        projectPage.Children.Add(Note("窗口尺寸以逻辑像素为单位。全屏启动时，此尺寸用于返回窗口模式。"));
-        Section(qualityPage, "渲染与刷新", ("图形接口", Value("Vulkan 1.3")), ("渲染分辨率上限", limits),
-            ("目标帧率", Columns("*,50", rate, Label("   FPS", Gray, 12))), ("逻辑更新", Value("固定 60 Hz")));
-        qualityPage.Children.Add(Note("独立播放器保持窗口宽高比，按需降低内部分辨率。目标帧率可设为 24–240，实际帧率取决于设备和负载。"));
-        Section(qualityPage, "运行行为", ("后台运行", background), ("游戏界面", hudEnabled), ("操作提示", showHints));
+        Section(projectPage, "项目信息", Setting("项目目录", Value(project.Root)),
+            Setting("游戏模块", Value(project.ModuleName + ".dll")), Setting("启动场景", Value(Path.GetFileName(project.ScenePath))));
+        Section(projectPage, "独立播放器", Setting("脚本后端", projectSlot), Setting("窗口标题", title),
+            NumberSetting("窗口宽度", width, "逻辑像素", 1, 640, 3840, 150),
+            NumberSetting("窗口高度", height, "逻辑像素", 1, 480, 2160, 150),
+            Setting("显示模式", fullscreen), Setting("窗口缩放", resizable), Setting("全屏快捷键", switchFullscreen));
+        projectPage.Children.Add(Note("左右拖动宽度或高度标签可调整数值。全屏启动时，此尺寸用于返回窗口模式。"));
+        Section(qualityPage, "渲染与刷新", Setting("图形接口", Value("Vulkan 1.3")), Setting("渲染分辨率上限", limits),
+            NumberSetting("目标帧率", rate, "FPS", 1, 24, 240, 150), Setting("逻辑更新", Value("固定 60 Hz")));
+        qualityPage.Children.Add(Note("独立播放器保持窗口宽高比，按需降低内部分辨率。实际帧率取决于设备和负载。"));
+        Section(qualityPage, "运行行为", Setting("后台运行", background), Setting("游戏界面", hudEnabled), Setting("操作提示", showHints));
         qualityPage.Children.Add(Note("关闭后台运行时，切走窗口会暂停游戏，按空格继续。隐藏 HUD 后仍会显示暂停和游戏结果。"));
 
         var suffix = Label(" .exe", Gray, 12);
         var output = Value("");
         var backendNote = Note("");
         var summary = Value("");
-        Section(buildPage, "目标平台", ("平台", Value("Windows   /   x64")), ("脚本后端", buildSlot),
-            ("启动场景", Value(Path.GetFileName(project.ScenePath))), ("播放器预览", summary));
-        Section(buildPage, "输出", ("可执行文件名", Columns("*,32", executable, suffix)),
-            ("构建目录", Value(Path.Combine(Program.Root, "Builds"))), ("相对路径预览", output));
+        Section(buildPage, "目标平台", Setting("平台", Value("Windows   /   x64")), Setting("脚本后端", buildSlot),
+            Setting("启动场景", Value(Path.GetFileName(project.ScenePath))), Setting("播放器预览", summary));
+        Section(buildPage, "输出", Setting("可执行文件名", Columns("*,32", executable, suffix)),
+            Setting("构建目录", Value(Path.Combine(Program.Root, "Builds"))), Setting("相对路径预览", output));
         buildPage.Children.Add(backendNote);
 
         var message = Label("", Gray, 12);

@@ -14,6 +14,12 @@ public interface IGameModule : IDisposable
     IPlaySession Start(Document scene);
     List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview);
 }
+/// <summary>Optional runtime geometry for accurate scene selection, excluding background and other objects.</summary>
+public interface ISceneGeometry
+{
+    Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index);
+}
+
 public interface IPlaySession : IDisposable
 {
     void Step(Vector2 input);
@@ -39,7 +45,12 @@ public sealed record ObjectField(string Group, string Key, string Label, float D
     }
 }
 
-public record Prefab(string Kind, string Title, float Height, float Extent, bool Unique = false, bool Grounded = false, bool FixedSize = false, bool Scriptable = true, string Tint = "9FAFFD");
+public record Prefab(string Kind, string Title, float Height, float Extent, bool Unique = false, bool Grounded = false, bool FixedSize = false, bool Scriptable = true, string Tint = "9FAFFD")
+{
+    public bool RootOnly { get; init; } = Grounded;
+    public float MinScale { get; init; } = Grounded ? .5f : .05f;
+    public float MaxScale { get; init; } = Grounded ? 2f : 10f;
+}
 public record Node(string Name, string Kind, float X = 0, float Z = 0, float Y = 0, float Yaw = 0, float Scale = 1, string Script = "", float Pitch = 0, float Roll = 0, float ScaleY = 1, float ScaleZ = 1)
 {
     public Guid Id { get; init; } = Guid.NewGuid();

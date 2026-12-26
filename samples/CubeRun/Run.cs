@@ -79,7 +79,7 @@ public sealed class Run : ILiveEditSession
 
     private BoardPhysics CreateBoard(Vector2 position, Document scene)
         => host.CreateBoard(position, scene.Items.Where(i => i.Kind == "Wall")
-            .Select(i => new Obstacle(i.Position, i.Scale, i.Yaw * MathF.PI / 180)));
+            .Select(i => new Obstacle(i.Position, i.Scaling, i.Yaw * MathF.PI / 180)));
 
     public void ApplyEdit(Document previous, Document next)
     {
@@ -125,6 +125,15 @@ public sealed class Run : ILiveEditSession
 
     internal Matrix4x4 Matrix(Node item) => world.Find(item.Id)!.Transform.WorldMatrix;
 
+    // Keep the 0.7 unit pickup radius at unit scale. Only the trigger scales, not the player.
+    bool InsideTrigger(Node item)
+    {
+        var d = Position - item.Position;
+        var local = Vector3.Transform(new Vector3(d.X, 0, d.Y), Quaternion.Conjugate(item.Rotation));
+        var radii = new Vector2(.36f) + .34f * new Vector2(item.Scaling.X, item.Scaling.Z);
+        return (new Vector2(local.X, local.Z) / radii).LengthSquared() <= 1;
+    }
+
     public void Step(Vector2 direction)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -133,9 +142,9 @@ public sealed class Run : ILiveEditSession
         world.Tick(StepSeconds);
         Ticks++;
         foreach (var gem in gems)
-            if (Vector2.DistanceSquared(gem.Position, Position) <= .7f * .7f)
+            if (InsideTrigger(gem))
                 collected.Add(gem.Id);
-        Won = Unlocked && Vector2.DistanceSquared(goal.Position, Position) <= .7f * .7f;
+        Won = Unlocked && InsideTrigger(goal);
     }
 
     public void Dispose()

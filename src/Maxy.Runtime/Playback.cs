@@ -213,6 +213,9 @@ public static class Playback
         else if (inner is ILiveEditSession live) live.ApplyEdit(Snapshot(previous), draft);
     }
 
+    public static (Document Scene, IPlaySession? Game) VisualState(Document scene, IPlaySession? game)
+        => game is Session s ? (s.Visuals, s.Inner) : (scene, game);
+
     public static List<Vertex> Build(IGameModule module, Document scene, IPlaySession? game, float time)
         => game is Session s ? module.Build(s.Visuals, s.Inner, time, false) : module.Build(scene, game, time, false);
 

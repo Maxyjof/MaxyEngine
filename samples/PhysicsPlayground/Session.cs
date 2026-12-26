@@ -7,12 +7,14 @@ namespace PhysicsPlayground;
 
 sealed class Session : ILiveEditSession
 {
-    internal sealed class Cargo(BodyID id, Entity entity, Vector3 start, float size, int tint)
+    internal sealed class Cargo(BodyID id, Entity entity, Node stack, Vector3 start, Vector3 size, int tint)
     {
         public readonly BodyID Body = id;
         public readonly Entity Entity = entity;
+        public readonly Guid Stack = stack.Id;
         public Vector3 Start = start;
-        public float Size = size;
+        public Quaternion InitialOrientation = stack.Rotation;
+        public Vector3 Size = size;
         public readonly int Tint = tint;
         public int HitFrame = -1;
     }
@@ -63,32 +65,30 @@ sealed class Session : ILiveEditSession
                 ObjectVsBroadPhaseLayerFilter = filter
             });
             physics.Gravity = new(0, -13.5f, 0);
-            Box(new(0, -.3f, 0), new(7.5f, .3f, 5.5f), 0);
+            Box(new(0, -.3f, 0), new(7.5f, .3f, 5.5f), Quaternion.Identity);
             foreach (int side in new[] { -1, 1 })
             {
-                Box(new(7.25f * side, 5, 0), new(.25f, 5.5f, 5.5f), 0);
-                Box(new(0, 5, 5.25f * side), new(7.5f, 5.5f, .25f), 0);
+                Box(new(7.25f * side, 5, 0), new(.25f, 5.5f, 5.5f), Quaternion.Identity);
+                Box(new(0, 5, 5.25f * side), new(7.5f, 5.5f, .25f), Quaternion.Identity);
             }
             var player = scene.Items.Single(i => i.Kind == "Driver");
             speed = GameModule.DriverSpeed.Read(player);
             Vehicle = world.CreateEntity(player.Name, player.Id);
             var position = new Vector3(player.X, .51f, player.Z);
-            var yaw = player.Yaw * MathF.PI / 180;
-            driver = Box(position, new(.62f, .48f, .62f), yaw, true, true);
+            driver = Box(position, new(.62f, .48f, .62f), player.Rotation, true, true);
             Vehicle.Transform.Position = position;
-            Vehicle.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+            Vehicle.Transform.Rotation = player.Rotation;
             foreach (var stack in scene.Items.Where(n => n.Kind != "Driver"))
             {
                 for (int i = 0; i < GameModule.Count(stack.Kind); i++)
                 {
-                    float size = GameModule.Side * stack.Scale;
-                    var start = new Vector3(stack.X, (size + .005f) * i + size / 2 + .003f, stack.Z);
-                    float radians = stack.Yaw * MathF.PI / 180;
-                    var body = Box(start, new(size / 2), radians, true);
+                    var size = GameModule.Side * stack.Scaling;
+                    var start = GameModule.CrateCenter(stack, i);
+                    var body = Box(start, size / 2, stack.Rotation, true);
                     var entity = world.CreateEntity($"{stack.Name} • {i + 1}");
                     entity.Transform.Position = start;
-                    entity.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, radians);
-                    Crates.Add(new(body, entity, start, size, Yard.Tint(stack.Kind, i)));
+                    entity.Transform.Rotation = stack.Rotation;
+                    Crates.Add(new(body, entity, stack, start, size, Yard.Tint(stack.Kind, i)));
                 }
             }
             physics.OptimizeBroadPhase();
@@ -100,10 +100,10 @@ sealed class Session : ILiveEditSession
         }
     }
 
-    private BodyID Box(Vector3 center, Vector3 half, float yaw, bool dynamic = false, bool isDriver = false)
+    private BodyID Box(Vector3 center, Vector3 half, Quaternion rotation, bool dynamic = false, bool isDriver = false)
     {
         using var shape = new BoxShape(half, .025f) { Density = isDriver ? 1200f : 125f };
-        using var settings = new BodyCreationSettings(shape, center, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw),
+        using var settings = new BodyCreationSettings(shape, center, rotation,
             dynamic ? MotionType.Dynamic : MotionType.Static, dynamic ? 1u : 0u);
         settings.Friction = isDriver ? .1f : .52f;
         settings.Restitution = dynamic ? .15f : .02f;
@@ -148,14 +148,15 @@ sealed class Session : ILiveEditSession
             {
                 var crate = Crates[crateIndex++];
                 if (prior.Local == node.Local) continue;
-                float size = GameModule.Side * node.Scale;
+                var size = GameModule.Side * node.Scaling;
                 if (crate.Size != size)
                 {
-                    using var shape = new BoxShape(new Vector3(size / 2), .025f) { Density = 125f };
+                    using var shape = new BoxShape(size / 2, .025f) { Density = 125f };
                     api.SetShape(crate.Body, shape, true, Activation.Activate);
                     crate.Size = size;
                 }
-                crate.Start = new(node.X, (size + .005f) * j + size / 2 + .003f, node.Z);
+                crate.Start = GameModule.CrateCenter(node, j);
+                crate.InitialOrientation = node.Rotation;
                 api.SetPositionAndRotation(crate.Body, crate.Start, node.Rotation, Activation.Activate);
                 api.SetLinearAndAngularVelocity(crate.Body, Vector3.Zero, Vector3.Zero);
                 crate.Entity.Transform.Position = crate.Start;
@@ -180,8 +181,10 @@ sealed class Session : ILiveEditSession
             transform.Position = api.GetPosition(crate.Body);
             transform.Rotation = api.GetRotation(crate.Body);
             if (crate.HitFrame >= 0) continue;
-            bool tipped = Vector3.Transform(Vector3.UnitY, transform.Rotation).Y < .62f;
-            if (tipped || Vector3.DistanceSquared(transform.Position, crate.Start) > crate.Size * crate.Size * .81f)
+            bool tipped = Vector3.Dot(Vector3.Transform(Vector3.UnitY, transform.Rotation),
+                Vector3.Transform(Vector3.UnitY, crate.InitialOrientation)) < .62f;
+            var displacement = Vector3.Transform(transform.Position - crate.Start, Quaternion.Conjugate(crate.InitialOrientation));
+            if (tipped || (displacement / crate.Size).LengthSquared() > .81f)
             {
                 crate.HitFrame = Frame;
                 if (++Hits == Target) winFrame = Frame;

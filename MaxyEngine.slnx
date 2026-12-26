@@ -21,6 +21,7 @@
     <Project Path="tests/Maxy.Automation.Checks/Maxy.Automation.Checks.csproj" />
     <Project Path="tests/Maxy.Checks/Maxy.Checks.csproj" />
     <Project Path="tests/Maxy.Core.Checks/Maxy.Core.Checks.csproj" />
+    <Project Path="tests/Maxy.CubeRun.Checks/Maxy.CubeRun.Checks.csproj" />
     <Project Path="tests/Maxy.Generators.Checks/Maxy.Generators.Checks.csproj" />
     <Project Path="tests/Maxy.Mcp.Checks/Maxy.Mcp.Checks.csproj" />
     <Project Path="tests/Maxy.Native.Checks/Maxy.Native.Checks.csproj" />

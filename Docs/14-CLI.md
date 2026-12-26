@@ -46,7 +46,7 @@ $game = Join-Path $PWD 'MyCliGame'
 | tree | 返回平铺的 data.items 数组。通过 parent 与 id 重建层级，根对象的 parent 为空 |
 | get | --id 接受 GUID 或唯一对象名。同名对象必须用 GUID。显示局部变换、项目字段、组件启用状态及应用默认值后的脚本字段 |
 | create-object | --kind 必须来自 project 列表，--name、--parent 可选。受游戏规则及唯一对象限制 |
-| set | --id、--field、--value。对象可用 Name、X、Y、Z、Pitch、Yaw、Roll、Scale、ScaleY、ScaleZ 和项目定义的字段，如访客的 MoveSpeed。旋转用度，ScaleY、ScaleZ 是相对 Scale 的乘数 |
+| set | --id、--field、--value。对象可用 Name、X、Y、Z、Pitch、Yaw、Roll、Scale、ScaleX、ScaleY、ScaleZ 和项目定义的字段，如访客的 MoveSpeed。旋转用度，Scale 按比例缩放至指定 X，0.3.4 起 ScaleX/Y/Z 均为检查器中的局部轴值，旧脚本的 Y、Z 乘数需先乘以 Scale |
 | add-component、remove-component | --id 和 --component。组件名是注册键，区分大小写 |
 | set 配合 --component | --field 选择脚本属性或 enabled。数值用小数点，启用状态用 true 或 false |
 | validate | 检查场景结构、模块规则、脚本挂载、组件字段及项目对象参数 |

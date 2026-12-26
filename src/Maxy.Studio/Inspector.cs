@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -82,22 +81,13 @@ sealed partial class Studio
 
     TextBox InspectorNumber(Func<float?> read, Action<float> apply, Func<bool> current)
     {
-        var field = InspectorInput(() => read()?.ToString("0.#####", CultureInfo.InvariantCulture) ?? "", s =>
+        var field = InspectorInput(() => FormatNumber(read()), s =>
         {
             if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && float.IsFinite(value)) apply(value);
             else Log("请输入有效数字");
         }, current);
         field.PlaceholderText = "—";
         return field;
-    }
-
-    static Grid InspectorAxis(int index, TextBox input)
-    {
-        var color = index switch { 0 => "EE8E8A", 1 => "9DCB86", _ => "87B9EF" };
-        var label = Label("XYZ"[index].ToString(), input.IsEnabled ? color : "919191", 11, true);
-        label.HorizontalAlignment = HorizontalAlignment.Center;
-        input.Padding = new Thickness(3, 0);
-        return Columns("16,*", label, input);
     }
 
     void Inspect()
@@ -126,7 +116,6 @@ sealed partial class Studio
         if (playing)
             body.Add(Box(Label("运行中   ·   停止后还原临时修改", "BAD8FB", 11), "344A60", 5, 2));
 
-        TextBox Number(Func<float> read, Action<float> apply) => InspectorNumber(() => read(), apply, Current);
         const string axes = AxesIcon;
         const string code = CodeIcon;
         const string sliders = "M0 4 H4 M8 4 H16 M4 2 H8 V6 H4 Z M0 12 H9 M13 12 H16 M9 10 H13 V14 H9 Z";
@@ -306,7 +295,7 @@ sealed partial class Studio
         body.Add(Columns("38,7,*", preview, new Border(), identity));
 
 
-        if (!def.Grounded)
+        if (!def.RootOnly)
         {
             // A node cannot become its own ancestor. Scene validation remains authoritative.
             var children = scene.Items.ToLookup(n => n.Parent);
@@ -324,41 +313,13 @@ sealed partial class Studio
         }
 
         Section("变换", axes, "重置变换", () => Change(node with { X = 0, Y = 0, Z = 0, Yaw = 0, Pitch = 0, Roll = 0, Scale = 1, ScaleY = 1, ScaleZ = 1 }));
-        void VectorField(string title, Func<Vector3> read, Action<int, float> apply, int disabled = -1)
+        int[] indices = [selected];
+        void Sync()
         {
-            Control Axis(int i)
-            {
-                var entry = Number(() => read()[i], v => apply(i, v));
-                entry.IsEnabled = disabled < 0 || (disabled & (1 << i)) == 0;
-                return InspectorAxis(i, entry);
-            }
-            body.Add(Columns("56,*,*,*", Label(title, Gray, 12), Axis(0), Axis(1), Axis(2)));
+            scene = view.Scene;
+            node = scene.Items[selected];
         }
-        VectorField("位置", () => node.Translation, (i, v) => Change(i switch
-        {
-            0 => node with { X = v },
-            1 => node with { Y = v },
-            _ => node with { Z = v }
-        }), def.Grounded ? 2 : 0);
-        VectorField("旋转", () => new(node.Pitch, node.Yaw, node.Roll), (i, v) => Change(i switch
-        {
-            0 => node with { Pitch = v % 360 },
-            1 => node with { Yaw = v % 360 },
-            _ => node with { Roll = v % 360 }
-        }), def.Grounded ? 5 : 0);
-        if (!def.FixedSize)
-        {
-            if (def.Grounded)
-                body.Add(Columns("84,*", Label("等比缩放", Gray, 12), Number(() => node.Scale, v => Change(node with { Scale = Math.Clamp(v, .5f, 2f) }))));
-            else
-                VectorField("缩放", () => node.Scaling, (i, v) =>
-                {
-                    var scale = node.Scaling;
-                    scale[i] = Math.Clamp(v, .05f, 10);
-                    Change(node with { Scale = scale.X, ScaleY = scale.Y / scale.X, ScaleZ = scale.Z / scale.X });
-                });
-        }
-        if (def.Grounded) body.Add(Label("地面约束  ·  仅沿 XZ 平面移动", Gray, 11));
+        TransformFields(body, indices, Current, Sync);
         foreach (var group in project.Module.Fields(scene, node).GroupBy(field => field.Group))
         {
             Section(group.Key, sliders, "恢复默认值", () =>
@@ -369,14 +330,12 @@ sealed partial class Studio
             });
             foreach (var field in group)
             {
-                var input = Number(() => field.Read(node), value =>
-                {
-                    try { Change(field.Write(node, value)); }
-                    catch (InvalidDataException ex) { Log(ex.Message); }
-                });
+                var label = Label(field.Label, Gray, 12);
+                var input = SelectionNumber(indices, Current, Sync, field.Read, field.Write, label, field.Label,
+                    min: field.Min, max: field.Max);
                 input.Tag = field.Key;
                 ToolTip.SetTip(input, $"{field.Min} – {field.Max} {field.Unit}，Enter 或失焦确认");
-                body.Add(Columns("84,*,40", Label(field.Label, Gray, 12), input, Label("  " + field.Unit, Gray, 11)));
+                body.Add(Columns("84,*,40", label, input, Label("  " + field.Unit, Gray, 11)));
             }
         }
         if (def.Scriptable && node.Script.Length > 0)
@@ -416,12 +375,12 @@ sealed partial class Studio
                 {
                     var unit = Playback.Unit(project.Module, type, key);
                     var name = Label(Playback.Title(project.Module, type, key) + (unit.Length == 0 ? "" : " (" + unit + ")"), Gray, 12); name.TextTrimming = TextTrimming.CharacterEllipsis;
-                    ToolTip.SetTip(name, key);
-                    var input = Number(() => node.Components[type].GetValueOrDefault(key, initial), v =>
-                    {
-                        var copy = new Dictionary<string, float>(node.Components[type]) { [key] = v };
-                        Component(type, copy);
-                    });
+                    var input = SelectionNumber(indices, Current, Sync,
+                        n => n.Components[type].GetValueOrDefault(key, initial), (n, v) =>
+                        {
+                            var copy = new Dictionary<string, float>(n.Components[type]) { [key] = v };
+                            return n with { Components = new(n.Components) { [type] = copy } };
+                        }, name, key);
                     input.Tag = type + "." + key;
                     body.Add(Columns("84,*", name, input));
                 }

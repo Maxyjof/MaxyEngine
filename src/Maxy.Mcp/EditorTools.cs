@@ -52,7 +52,7 @@ internal sealed class EditorTools
         new("get", "Inspect an object by GUID or unique exact name.", true, "id"),
         new("validate", "Validate the current in-memory scene.", true),
         new("studio.select", "Select an object by GUID or unique exact name.", false, "id"),
-        new("set", "Set an object field (Name, X, Y, Z, Yaw, Pitch, Roll, Scale, ScaleY, ScaleZ or project parameter). For scripts specify component and field, including enabled.", false, "id field value", "component"),
+        new("set", "Set an object field (Name, X, Y, Z, Yaw, Pitch, Roll, Scale (proportional), ScaleX, ScaleY, ScaleZ (absolute local axes) or project parameter). For scripts specify component and field, including enabled.", false, "id field value", "component"),
         new("create-object", "Create an object of a project kind, optionally under a parent GUID or unique name.", false, "kind", "name parent"),
         new("add-component", "Attach a registered script by component key.", false, "id component"),
         new("remove-component", "Remove an attached script by component key.", false, "id component"),

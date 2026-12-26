@@ -96,12 +96,15 @@ sealed class Island
         terrainCount = mesh.Count;
     }
 
-    public List<Vertex> Build(Document scene, Run? run, float time)
+    public List<Vertex> Build(Document scene, Run? run, float time, int? only = null)
     {
         mesh.RemoveRange(terrainCount, mesh.Count - terrainCount);
         run?.SyncVisuals(scene);
-        foreach (var item in scene.Items)
+        // Selection uses exactly the same geometry, including collected gems and animated actors.
+        var end = only.HasValue ? only.Value + 1 : scene.Items.Length;
+        for (int index = only ?? 0; index < end; index++)
         {
+            var item = scene.Items[index];
             if (run?.Collected.Contains(item.Id) == true) continue;
             local = run?.Matrix(item) ?? scene.Matrix(item);
             switch (item.Kind)

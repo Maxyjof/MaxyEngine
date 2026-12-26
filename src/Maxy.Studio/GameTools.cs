@@ -1,0 +1,314 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Controls.Primitives;
+
+namespace Maxy.Studio;
+
+sealed partial class Studio
+{
+    static readonly GameFormat[] formats =
+    [
+        default, new(16, 9), new(16, 10), new(4, 3), new(3, 2), new(1, 1), new(21, 9), new(9, 16),
+        new(960, 540, true), new(1280, 720, true), new(1920, 1080, true), new(2560, 1440, true),
+        new(720, 1280, true), new(1080, 1920, true)
+    ];
+    GameFormat outputFormat;
+    double outputZoom;
+    bool showPerformance, showGameHud = true;
+    Control sceneStrip = null!, gameStrip = null!;
+    Action<Viewport, bool>? syncMainBar, syncDualBar;
+    Border? dualBadge;
+
+    Control WithGameTools(Control scene, Grid screen)
+    {
+        sceneStrip = scene;
+        gameStrip = GameToolbar(false, screen);
+        gameStrip.IsVisible = false;
+        view.BindGameInput(z => { outputZoom = z; SyncGameControls(true); });
+        return new Grid { Children = { scene, gameStrip } };
+    }
+
+    void ShowGameTools(bool game)
+    {
+        sceneStrip.IsVisible = !game;
+        gameStrip.IsVisible = game;
+        SyncGameControls(true);
+    }
+
+    void SyncGameControls(bool immediate = false)
+    {
+        if (view.GameTab)
+        {
+            overlay.IsVisible = help.IsVisible = showGameHud && view.Game != null;
+            overlay.HorizontalAlignment = showPerformance ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            overlay.MaxWidth = Math.Max(100, view.Bounds.Width - (showPerformance ? 292 : 36));
+        }
+        syncMainBar?.Invoke(view, immediate);
+        if (second != null)
+        {
+            if (dualBadge != null)
+            {
+                dualBadge.IsVisible = showGameHud;
+                dualBadge.HorizontalAlignment = showPerformance ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+                dualBadge.MaxWidth = Math.Max(100, second.Bounds.Width - (showPerformance ? 282 : 28));
+            }
+            syncDualBar?.Invoke(second, immediate);
+        }
+    }
+
+    void SetGameOutput(GameFormat format, double zoom)
+    {
+        outputFormat = format;
+        outputZoom = zoom;
+        view.SetOutput(format, zoom);
+        second?.SetOutput(format, zoom);
+        SyncGameControls(true);
+    }
+
+    async void CustomOutput()
+    {
+        var current = (second ?? view).GameRenderSize;
+        var dialog = new Window
+        {
+            Title = "自定义游戏分辨率", Width = 342, Height = 221,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false, Background = Ink(PanelColor), FontFamily = FontFamily, Icon = Icon
+        };
+        var body = new StackPanel { Margin = new(18, 12), Spacing = 8 };
+        TextBox Pixels(string name, int value, int maximum)
+        {
+            var label = Label(name, Gray, 12);
+            var input = new TextBox
+            {
+                Text = value.ToString(), MinHeight = 0, Height = 26, FontSize = 12,
+                Padding = new(6, 2), Background = Ink(Inset), CornerRadius = new(2)
+            };
+            BindNumberDrag(label, input, 1, 64, maximum);
+            body.Children.Add(Columns("91,*,30", label, input, Label("  px", Gray, 12)));
+            return input;
+        }
+        body.Children.Add(Label("固定渲染像素", White, 13, true));
+        var width = Pixels("宽度", Math.Clamp(current.Width, 64, 3840), 3840);
+        var height = Pixels("高度", Math.Clamp(current.Height, 64, 3840), 3840);
+        var note = Label("每边 64–3840 px，最多 829 万像素。", Gray, 12);
+        body.Children.Add(note);
+        void Apply()
+        {
+            if (!int.TryParse(width.Text, out int x) || !int.TryParse(height.Text, out int y) ||
+                x is < 64 or > 3840 || y is < 64 or > 3840 || x * y > 3840 * 2160 || x > 10 * y || y > 10 * x)
+            {
+                note.Text = "尺寸无效，单边不超过 3840，长宽比不超过 10。";
+                note.Foreground = Ink("FFC573");
+                return;
+            }
+            SetGameOutput(new(x, y, true), 0);
+            dialog.Close();
+        }
+        var buttons = Row(6);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Children.Add(Btn("取消", dialog.Close));
+        buttons.Children.Add(Btn("应用并适配", Apply, true));
+        body.Children.Add(buttons);
+        dialog.Content = body;
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Apply();
+            else if (e.Key == Key.Escape) dialog.Close();
+        };
+        await dialog.ShowDialog(this);
+    }
+
+    void FormatMenu(Button anchor)
+    {
+        var menu = new ContextMenu();
+        bool fixedSize = false;
+        foreach (var format in formats)
+        {
+            if (format.Fixed != fixedSize) { menu.Items.Add(new Separator()); fixedSize = true; }
+            var item = new MenuItem { Header = (format == outputFormat ? "✓  " : "     ") + format.Title + (format.Fixed ? "  px" : "") };
+            item.Click += (_, _) => SetGameOutput(format, 0);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var custom = new MenuItem { Header = "自定义分辨率…" };
+        custom.Click += (_, _) => CustomOutput();
+        menu.Items.Add(custom);
+        menu.Open(anchor);
+    }
+
+    Control GameToolbar(bool dual, Grid screen)
+    {
+        var left = Row(3);
+        var right = Row(3);
+        right.HorizontalAlignment = HorizontalAlignment.Right;
+        Button Small(StackPanel destination, string title, string tip, Action run)
+        {
+            var button = Btn(title, run);
+            button.Padding = new(6, 0);
+            button.Height = 20;
+            button.MinHeight = 0;
+            button.Background = Ink("494949");
+            Describe(button, tip);
+            destination.Children.Add(button);
+            return button;
+        }
+        var label = Caption("M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15", "游戏", White, 12);
+        if (dual) left.Children.Add(label);
+        var format = Small(left, "", "游戏宽高比或固定渲染像素", () => { });
+        format.Click += (_, _) => FormatMenu(format);
+        var resolution = Label("", "C4C9CE", 11);
+        resolution.Margin = new(4, 0);
+        ToolTip.SetTip(resolution, "按比例预览时显示实际像素，固定分辨率时显示实际宽高比");
+        left.Children.Add(resolution);
+        bool changing = false;
+        var scale = new Slider { Minimum = Math.Log(.05), Maximum = Math.Log(10), Width = 284, Height = 40 };
+        var track = new Viewbox { Width = 142, Height = 20, Child = scale };
+        scale.ValueChanged += (_, _) => { if (!changing) SetGameOutput(outputFormat, Math.Exp(scale.Value)); };
+        scale.Focusable = false;
+        ToolTip.SetTip(scale, "缩放游戏画面 · 滚轮缩放，中键拖动画面");
+        left.Children.Add(track);
+        var zoom = Small(left, "", "实际像素倍率 · 滚轮缩放，中键拖动", () => { });
+        zoom.Click += (_, _) =>
+        {
+            var menu = new ContextMenu();
+            foreach (var multiplier in new[] { 0d, .25, .5, .75, 1, 1.5, 2, 4, 8, 10 })
+            {
+                var item = new MenuItem { Header = multiplier == 0 ? "适配窗口" : multiplier + "×" };
+                item.Click += (_, _) => SetGameOutput(outputFormat, multiplier);
+                menu.Items.Add(item);
+            }
+            menu.Open(zoom);
+        };
+        var fit = Small(left, "适配", "适配窗口并居中", () => SetGameOutput(outputFormat, 0));
+        var hudToggle = Small(right, "HUD", "显示或隐藏游戏叠加信息", () => { showGameHud = !showGameHud; SyncGameControls(true); });
+        var statsToggle = Small(right, "统计", "显示或隐藏此视图的性能统计", () => { showPerformance = !showPerformance; SyncGameControls(true); });
+
+        var heading = Label("游戏视图统计", White, 12, true);
+        var rate = Label("", "A4D9FB", 12, true);
+        rate.HorizontalAlignment = HorizontalAlignment.Right;
+        var lines = Label("", "E0E2E6", 12);
+        lines.LineHeight = 19;
+        var perf = Box(new StackPanel { Spacing = 5, Children = { Columns("*,Auto", heading, rate), lines } }, "EE23262B", 10, 3);
+        perf.BorderBrush = Ink("50555D"); perf.BorderThickness = new(1);
+        perf.HorizontalAlignment = HorizontalAlignment.Right;
+        perf.VerticalAlignment = VerticalAlignment.Top;
+        perf.Margin = new(8);
+        perf.IsVisible = false;
+        perf.IsHitTestVisible = false;
+        screen.Children.Add(perf);
+        var strip = Box(Columns("*,Auto", left, right), "393939", 0);
+        strip.Padding = new(5, 0);
+        strip.ClipToBounds = true;
+        strip.SizeChanged += (_, e) =>
+        {
+            double w = e.NewSize.Width;
+            label.IsVisible = w >= 440;
+            resolution.IsVisible = w >= 485;
+            track.IsVisible = w >= 620;
+            track.Width = Math.Clamp(w - 525, 80, 148);
+            scale.Width = 2 * track.Width;
+            fit.IsVisible = w >= 380;
+            hudToggle.IsVisible = w >= 285;
+            zoom.IsVisible = w >= 242;
+        };
+
+        long previous = 0;
+        double sampleTime = -1;
+        string fps = "—";
+        void Update(Viewport camera, bool immediate)
+        {
+            bool visible = dual || view.GameTab;
+            perf.IsVisible = visible && showPerformance;
+            if (!visible) return;
+            var now = clock.Elapsed.TotalSeconds;
+            if (!immediate && now - sampleTime < .32) return;
+            if (now - sampleTime >= .32)
+            {
+                if (sampleTime >= 0 && camera.RenderedFrames >= previous)
+                    fps = ((camera.RenderedFrames - previous) / (now - sampleTime)).ToString("F1");
+                sampleTime = now;
+                previous = camera.RenderedFrames;
+            }
+            changing = true;
+            scale.Value = Math.Clamp(Math.Log(Math.Max(.05, camera.GameScale)), scale.Minimum, scale.Maximum);
+            changing = false;
+            zoom.Content = $"{camera.GameScale:0.00}× ▾";
+            fit.Background = Ink(outputZoom == 0 ? Blue : "494949");
+            statsToggle.Background = Ink(showPerformance ? Blue : "494949");
+            hudToggle.Background = Ink(showGameHud ? Blue : "494949");
+            format.Content = outputFormat.Title + "   ▾";
+            var size = camera.GameRenderSize;
+            int x = size.Width, y = size.Height;
+            while (y != 0) (x, y) = (y, x % y);
+            resolution.Text = outputFormat.Fixed
+                ? $"{size.Width / x} : {size.Height / x}"
+                : $"{size.Width} × {size.Height}";
+            if (!showPerformance) return;
+            var state = camera.Game == null ? "预览" : paused ? "暂停" : camera.Game.Result != null ? "结束" : fps + " FPS";
+            var details = new List<string>
+            {
+                $"渲染目标     {size.Width} × {size.Height} px",
+                $"渲染耗时     {camera.FrameMilliseconds:F2} ms",
+                $"三角形         {camera.TriangleCount:N0}",
+                $"顶点数         {camera.TriangleCount * 3:N0}",
+                $"场景对象     {camera.Scene.Items.Length:N0}",
+                $"逻辑时间     {(camera.Game == null ? 0 : camera.Time):F2} s",
+                $"托管堆         {GC.GetTotalMemory(false) / 1048576d:F1} MiB",
+                $"GC 次数       {GC.CollectionCount(0)} / {GC.CollectionCount(1)} / {GC.CollectionCount(2)}",
+                camera.Adapter
+            };
+            int count = Math.Clamp((int)((camera.Bounds.Height - 66) / 19), 2, details.Count);
+            rate.Text = state;
+            lines.Text = string.Join('\n', details.Take(count));
+            perf.Width = Math.Clamp(camera.Bounds.Width - 16, 175, 250);
+            lines.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        if (dual) syncDualBar = Update;
+        else syncMainBar = Update;
+        return strip;
+    }
+
+    async Task VerifyGameTools(Action<string> screenshot)
+    {
+        if (dock.Dual) { await VerifyDualGameTools(screenshot); return; }
+        bool previous = view.GameTab;
+        Tab(true);
+        try { await CheckGameOutput(view, screenshot, "game-stats"); }
+        finally { Tab(previous); }
+    }
+
+    async Task VerifyDualGameTools(Action<string> screenshot)
+    {
+        if (second == null) throw new InvalidOperationException("缺少双视图游戏面板");
+        await CheckGameOutput(second, screenshot, "game-stats-dual");
+    }
+
+    async Task CheckGameOutput(Viewport camera, Action<string> screenshot, string name)
+    {
+        var old = (outputFormat, outputZoom, showPerformance, showGameHud);
+        try
+        {
+            showPerformance = true;
+            showGameHud = false;
+            SetGameOutput(new(1280, 720, true), 0);
+            await Task.Delay(420);
+            screenshot(name);
+            if (camera.PixelWidth != 1280 || camera.PixelHeight != 720) throw new Exception("Fixed resolution failed");
+            SetGameOutput(outputFormat, 1.5);
+            await Task.Delay(95);
+            if (camera.PixelWidth != 1280 || camera.PixelHeight != 720 || camera.GameScale != 1.5)
+                throw new Exception("Game magnification changed render resolution");
+            SetGameOutput(new(4, 3), 0);
+            await Task.Delay(120);
+            if (camera.PixelWidth * 3 != camera.PixelHeight * 4) throw new Exception("Game aspect ratio failed");
+        }
+        finally
+        {
+            (outputFormat, outputZoom, showPerformance, showGameHud) = old;
+            SetGameOutput(outputFormat, outputZoom);
+        }
+    }
+}

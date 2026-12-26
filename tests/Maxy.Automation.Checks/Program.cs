@@ -40,6 +40,10 @@ try
     Ok("create-object", "--kind", "Torus", "--name", "圆环", "--parent", guid, "--save");
     var entries = Ok("tree").GetProperty("data").GetProperty("items");
     Check(entries.GetArrayLength() == 2 && entries[1].GetProperty("parent").GetString() == guid, "Bad tree");
+    var axes = Ok("set", "--id", guid, "--field", "ScaleX", "--value", "2")
+        .GetProperty("data").GetProperty("transform");
+    Check(axes.GetProperty("scaleX").GetSingle() == 2 && axes.GetProperty("scaleY").GetSingle() == 1
+        && axes.GetProperty("scaleZ").GetSingle() == 1, "X axis changed other axes");
     var original = File.ReadAllText(scene);
     var preview = Ok("set", "--id", guid, "--field", "MoveSpeed", "--value", "6.25");
     Check(!preview.GetProperty("saved").GetBoolean() &&

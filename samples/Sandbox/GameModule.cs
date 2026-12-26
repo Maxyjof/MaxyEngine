@@ -6,7 +6,7 @@ using static System.MathF;
 namespace Sandbox;
 
 /// <summary>Small project template. It has no dependency on the editor or a physics backend.</summary>
-public sealed partial class GameModule : IGameModule
+public sealed partial class GameModule : IGameModule, ISceneGeometry
 {
     public Prefab[] Prefabs { get; } =
     [
@@ -65,6 +65,15 @@ public sealed partial class GameModule : IGameModule
                 frame.Add(new Vertex(Vector3.Transform(v.Position, m), v.Color));
         }
         return frame;
+    }
+
+    public Vertex[] WorldVertices(Document scene, IPlaySession? game, float time, int index)
+    {
+        var node = scene.Items[index];
+        var matrix = scene.Matrix(node);
+        if (game is Tour tour && tour.Moving.Contains(node.Id))
+            matrix.Translation += new Vector3(tour.Offset.X, 0, tour.Offset.Y);
+        return models[node.Kind].Select(v => new Vertex(Vector3.Transform(v.Position, matrix), v.Color)).ToArray();
     }
 
     public void Dispose() { }

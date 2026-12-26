@@ -518,6 +518,7 @@ sealed class DockWorkspace : UserControl
 
     public void SaveLayout()
     {
+        if (Program.Args.Any(a => a is "--verify" or "--verify-all" or "--verify-iteration")) return;
         Remember();
         try
         {

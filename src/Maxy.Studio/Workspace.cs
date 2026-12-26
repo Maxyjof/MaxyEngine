@@ -96,10 +96,13 @@ sealed partial class Studio
                 ToolTip.SetTip(label, line); log.Children.Add(Box(label, log.Children.Count % 2 == 0 ? "393939" : "414141", 6));
             }
         };
-        Put(liveGame, Box(Label("  ▣  游戏", White, 12), Inset, 3), 0);
+        var dualScreen = new Grid { ClipToBounds = true };
         var host = new Grid { ClipToBounds = true };
-        Put(liveGame, host, 0, 1);
+        dualScreen.Children.Add(host);
+        Put(liveGame, GameToolbar(true, dualScreen), 0);
+        Put(liveGame, dualScreen, 0, 1);
         var badge = Box(previewHud, "CD202020", 5, 2);
+        dualBadge = badge; badge.IsHitTestVisible = false;
         badge.HorizontalAlignment = HorizontalAlignment.Center; badge.VerticalAlignment = VerticalAlignment.Top; badge.Margin = new Thickness(7);
         void Change(bool dual)
         {
@@ -117,7 +120,9 @@ sealed partial class Studio
             host.Children.Clear(); second?.Dispose(); second = null;
             if (dual)
             {
-                second = new Viewport(project.Module) { GameTab = true, Scene = view.Scene, Game = view.Game };
+                second = new Viewport(project.Module) { FrameData = view.FrameData, GameTab = true, Scene = view.Scene, Game = view.Game };
+                second.BindGameInput(z => { outputZoom = z; view.SetOutput(outputFormat, z); SyncGameControls(true); });
+                second.SetOutput(outputFormat, outputZoom);
                 host.Children.Add(second); host.Children.Add(badge);
                 consoleChanged();
             }
@@ -132,6 +137,7 @@ sealed partial class Studio
     }
     void UpdateGameView()
     {
+        SyncGameControls();
         if (second == null) return;
         if (second.Scene != view.Scene || second.Game != view.Game || second.Time != view.Time)
         {

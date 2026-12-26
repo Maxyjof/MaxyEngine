@@ -102,7 +102,7 @@ sealed partial class Studio
         if (!read)
         {
             if (!preferences.McpAllowEdits) throw new InvalidOperationException("MCP 为只读，请在偏好设置中允许编辑。");
-            if (closing || !IsEnabled || drag != null || activeInspectorField != null || OwnedWindows.Any(w => w.IsVisible && !w.ShowInTaskbar && w.IsActive))
+            if (closing || !IsEnabled || drag != null || numericStart != null || activeInspectorField != null || OwnedWindows.Any(w => w.IsVisible && !w.ShowInTaskbar && w.IsActive))
                 throw new InvalidOperationException("请先完成编辑器中的当前操作。");
         }
         switch (command)

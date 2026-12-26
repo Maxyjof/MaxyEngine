@@ -53,8 +53,8 @@ public static class SceneCommands
                     ?? throw new ArgumentException($"未知预制体 {kind}");
                 int count = scene.Items.Count(n => n.Kind == kind);
                 if (prefab.Unique && count > 0) throw new ArgumentException($"{kind} 只能有一个实例");
-                if (prefab.Grounded && args.TryGetProperty("parent", out _))
-                    throw new ArgumentException("有地面约束的对象不能指定父对象");
+                if (prefab.RootOnly && args.TryGetProperty("parent", out _))
+                    throw new ArgumentException("此预制体必须位于场景根层级");
                 var child = new Node(Optional(args, "name") ?? $"{prefab.Title} {count + 1}", kind)
                 {
                     Parent = Optional(args, "parent") is { } parent ? scene.Items[Find(scene, parent)].Id : null
@@ -108,7 +108,7 @@ public static class SceneCommands
         {
             id = n.Id, name = n.Name, kind = n.Kind, parent = n.Parent, script = n.Script,
             transform = new { x = n.X, y = n.Y, z = n.Z, pitch = n.Pitch, yaw = n.Yaw, roll = n.Roll,
-                scale = n.Scale, scaleY = n.ScaleY, scaleZ = n.ScaleZ },
+                scale = n.Scale, scaleX = n.Scaling.X, scaleY = n.Scaling.Y, scaleZ = n.Scaling.Z },
             parameters = module.Fields(scene, n).ToDictionary(f => f.Key, f => f.Read(n)),
             components
         };
@@ -154,16 +154,24 @@ public static class SceneCommands
         float v = Number(value, field);
         string keyName = field.ToLowerInvariant();
         var prefab = module.Prefabs.SingleOrDefault(p => p.Kind == node.Kind);
-        if (prefab?.FixedSize == true && keyName is "scale" or "scaley" or "scalez")
-            throw new ArgumentException("对象尺寸固定，不能设置缩放");
-        if (prefab?.Grounded == true && (keyName is "y" or "pitch" or "roll" or "scaley" or "scalez" ||
-            (keyName == "scale" && (v < 0.5f || v > 2))))
-            throw new ArgumentException("地面约束仅允许在 XZ 上移动、绕 Y 旋转和 0.5 至 2 倍等比缩放");
+        if (keyName is "scale" or "scalex" or "scaley" or "scalez")
+        {
+            if (prefab?.FixedSize == true) throw new ArgumentException("对象尺寸固定，不能设置缩放");
+            var axes = node.Scaling;
+            if (keyName == "scale") axes *= v / node.Scale;
+            else axes["xyz".IndexOf(keyName[^1])] = v;
+            for (int i = 0; i < 3; i++)
+                if (!float.IsFinite(axes[i]) || axes[i] <= 0 ||
+                    prefab != null && (axes[i] < prefab.MinScale || axes[i] > prefab.MaxScale))
+                    throw new ArgumentException("缩放超出预制体允许的范围");
+            return node with { Scale = axes.X, ScaleY = axes.Y / axes.X, ScaleZ = axes.Z / axes.X };
+        }
+        if (prefab?.Grounded == true && keyName is "y" or "pitch" or "roll")
+            throw new ArgumentException("该玩法对象固定高度与倾斜角。");
         return keyName switch
         {
             "x" => node with { X = v }, "y" => node with { Y = v }, "z" => node with { Z = v },
             "pitch" => node with { Pitch = v }, "yaw" => node with { Yaw = v }, "roll" => node with { Roll = v },
-            "scale" => node with { Scale = v }, "scaley" => node with { ScaleY = v }, "scalez" => node with { ScaleZ = v },
             _ => module.Fields(scene, node).SingleOrDefault(f => f.Key == field)?.Write(node, v)
                 ?? throw new ArgumentException($"未知对象字段 {field}")
         };
