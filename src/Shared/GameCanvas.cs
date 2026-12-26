@@ -266,8 +266,12 @@ public sealed class GameCanvas : Grid
 
     Slider CreateSlider(UI.Slider slider)
     {
-        var view = Field(new Slider { Minimum = slider.Min, Maximum = slider.Max });
-        view.MinWidth = 80;
+        // Fluent centers the thumb in a 40-DIP track. Field's 30-DIP box clips its bottom.
+        var view = new Slider
+        {
+            Minimum = slider.Min, Maximum = slider.Max, MinWidth = 80, MinHeight = 40,
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center
+        };
         view.ValueChanged += (_, _) =>
         {
             if (!AcceptInput || slider.Value == view.Value) return;

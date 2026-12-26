@@ -83,7 +83,7 @@ sealed partial class Studio
             nodes[i] = n with { Components = new(n.Components) { [pair.Key] = new(pair.Value) } };
             Edit(view.Scene with { Items = nodes });
         }))).ToArray());
-        Group("窗口", ("包管理器…", OpenPackages), ("UI 设计器…", OpenUIDesigner), ("游戏 UI 控件…", OpenUIShowcase), ("场景", () => ShowView(false)), ("游戏", () => ShowView(true)),
+        Group("窗口", ("包管理器…", OpenPackages), ("UI 设计器", OpenUIDesigner), ("游戏 UI 控件…", OpenUIShowcase), ("场景", () => ShowView(false)), ("游戏", () => ShowView(true)),
             ("层级", () => dock.ShowPane(0)), ("检查器", () => dock.ShowPane(1)),
             ("项目", () => { dock.ShowPane(2); showProjectTab?.Invoke(); }),
             ("最大化 / 还原      Shift+Space", () => MaximizePanel(activePanel)),

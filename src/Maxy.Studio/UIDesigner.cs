@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Maxy.Presentation;
 using Maxy.Runtime;
 using UI = Maxy.Runtime.GameUI;
@@ -14,30 +15,62 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
-    async void OpenUIDesigner()
+    readonly Border uiHost = new() { IsVisible = false };
+    readonly Border uiMenu = new() { IsVisible = false };
+    readonly Button uiSwitch = Btn("", () => { });
+    LayoutEditor? designer;
+    bool Designing => uiHost.IsVisible;
+    bool returnToUI;
+
+    void SetDesigning(bool active)
     {
-        try { await ShowUIDesigner(); }
+        keys.Clear();
+        view.CancelNavigation();
+        tutorial.IsVisible = false;
+        dock.IsVisible = menuHost.IsVisible = extensionBar.IsVisible = !active;
+        uiHost.IsVisible = uiMenu.IsVisible = active;
+        uiSwitch.Content = active ? "返回场景" : "UI 设计";
+        uiSwitch.Background = Ink(active ? Blue : "414244");
+        if (active) designer!.FocusCanvas();
+        else view.Focus();
+    }
+
+    void OpenUIDesigner()
+    {
+        try
+        {
+            if (view.Game != null) { Log("请先停止试玩，再编辑游戏 UI。", LogLevel.Warning); return; }
+            CommitInspectorEdit();
+            if (designer == null)
+            {
+                var editor = new LayoutEditor(this);
+                uiHost.Child = editor.Surface;
+                uiMenu.Child = editor.MenuBar();
+                designer = editor;
+            }
+            SetDesigning(true);
+        }
         catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
     }
 
-    async Task ShowUIDesigner(string? verify = null)
+    async Task ShowUIDesigner(string verify)
     {
-        if (view.Game != null)
-        {
-            Log("请先停止试玩，再编辑游戏 UI。保存的布局将在下一次试玩时加载。", LogLevel.Warning);
-            return;
-        }
-        var designer = new LayoutEditor(this);
-        var closed = designer.Window.ShowDialog(this);
-        if (verify != null)
-        {
-            try { await designer.Verify(verify); }
-            finally { designer.CloseTest(); }
-        }
-        await closed;
+        OpenUIDesigner();
+        if (!Designing || designer == null) throw new Exception("UI workspace did not open");
+        await designer.Verify(verify);
+        SetDesigning(false);
+        if (!dock.IsVisible || uiHost.IsVisible) throw new Exception("Scene did not resume");
+        OpenUIDesigner();
+        if (!Designing || designer.Dirty) throw new Exception("Layout did not survive workspace switch");
+        ToggleSession();
+        if (Designing || view.Game == null) throw new Exception("UI workspace play failed");
+        await Task.Delay(420);
+        ToggleSession();
+        if (!Designing || view.Game != null) throw new Exception("UI workspace did not resume after play");
+        SetDesigning(false);
     }
 
-    sealed class LayoutEditor
+    sealed partial class LayoutEditor
     {
         const string Body = "2B2C2F", Head = "353639";
         static readonly (int Width, int Height)[] Sizes = [(960,540), (1280,720), (1920,1080), (1024,768), (540,960), (1080,1920)];
@@ -63,10 +96,11 @@ sealed partial class Studio
         string? disk;
         UiDocument document, saved;
         string? selected;
-        bool interactive, closing, confirming;
+        bool interactive, confirming;
         (UiNode Panel, Point Start, IPointer Pointer)? drag;
         UI.Root? layout;
-        public Window Window { get; }
+        readonly Studio Window;
+        internal Grid Surface { get; }
 
         static Button Tool(string icon, string title, string tip, Action run, bool accent = false)
         {
@@ -84,15 +118,10 @@ sealed partial class Studio
             disk = ReadDisk();
             document = saved = UiDocument.Load(root) ?? new();
             selected = document.Panels.FirstOrDefault()?.Id;
-            Window = new Window
-            {
-                Title = "游戏 UI 设计器  —  " + owner.project.Name, Icon = owner.Icon,
-                FontFamily = owner.FontFamily, Background = Ink("1F2023"),
-                Width = 1210, Height = 735, MinWidth = 985, MinHeight = 550,
-                ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
+            Window = owner;
             var shell = new Grid { RowDefinitions = new("46,1,*,1,33") };
-            Window.Content = shell;
+            Surface = shell;
+            shell.Background = Ink("1F2023");
             var tools = Row(5);
             saveButton = Tool(DiskPath, "保存", "保存项目 UI   Ctrl+S", Save, true);
             undoButton = Tool("M7 3L1 9L7 15 M1 9H12Q19 9 18 17", "", "撤销   Ctrl+Z", () => History(undo, redo));
@@ -147,7 +176,7 @@ sealed partial class Studio
             Put(middle, fit, 0, 1);
             welcome = StartPanel();
             Put(middle, welcome, 0, 1);
-            var tips = Label("单击选择控件    ·    拖动移动面板    ·    Shift 对齐 8 px 网格", Gray, 12);
+            var tips = Label("单击选择控件    ·    拖动画布面板或层级控件    ·    Shift 对齐 8 px 网格", Gray, 12);
             tips.Margin = new(12,0); tips.TextTrimming = TextTrimming.CharacterEllipsis;
             Put(middle, tips, 0, 2);
             Put(shell, Columns("225,1,*,1,280", left, new Border(), middle, new Border(), right), 0, 2);
@@ -161,13 +190,6 @@ sealed partial class Studio
             canvas.PointerMoved += MoveDrag;
             canvas.PointerReleased += (_, e) => { if (drag?.Pointer == e.Pointer) EndDrag(true); };
             canvas.PointerCaptureLost += (_, _) => EndDrag(false);
-            Window.KeyDown += Keys;
-            Window.Closing += (_, e) =>
-            {
-                if (closing || !Dirty) return;
-                e.Cancel = true;
-                if (!confirming) Dispatcher.UIThread.Post(AskClose);
-            };
             Refresh();
         }
 
@@ -373,7 +395,7 @@ sealed partial class Studio
             Refresh();
         }
 
-        bool Dirty => !ReferenceEquals(saved, document);
+        internal bool Dirty => !ReferenceEquals(saved, document);
         void Notify(string message, bool error = false)
         {
             status.Text = message;
@@ -426,6 +448,7 @@ sealed partial class Studio
                 fold.Background = Brushes.Transparent;
                 var line = Box(Columns("20,*",fold,row), active ? Blue : Body, 0);
                 line.Padding = new(5 + Math.Min(9, item.Depth) * 15,0,5,0);
+                BindTreeDrag(line, row, item);
                 tree.Children.Add(line);
                 if (active) line.Loaded += (_, _) => line.BringIntoView();
             }
@@ -505,8 +528,9 @@ sealed partial class Studio
             Refresh();
         }
 
-        void Keys(object? sender, KeyEventArgs e)
+        internal void Keys(object? sender, KeyEventArgs e)
         {
+            if (HandleTreeDragKey(e)) return;
             if (drag != null)
             {
                 if (e.Key == Key.Escape) EndDrag(false);
@@ -577,10 +601,38 @@ sealed partial class Studio
             finally { confirming = false; }
         }
 
-        async void AskClose()
+        internal void FocusCanvas() => stage.Focus();
+
+        internal Control MenuBar()
         {
-            if (confirming || !await Confirm(true)) return;
-            closing = true; Window.Close();
+            var menu = new Menu { Background = Ink("303030"), FontSize = 12 };
+            void Group(string title, params (string Label, Action Run)[] items)
+            {
+                var group = new MenuItem { Header = title, Padding = new Thickness(8, 1), FontSize = 12 };
+                foreach (var (label, run) in items)
+                {
+                    var item = new MenuItem { Header = label };
+                    item.Click += (_, _) => run();
+                    group.Items.Add(item);
+                }
+                menu.Items.Add(group);
+            }
+            Group("文件", ("保存布局    Ctrl+S", Save), ("重载布局", Reload), ("退出", Window.Close));
+            Action Edit(Action command) => () => { if (!interactive) command(); };
+            Group("编辑", ("撤销    Ctrl+Z", Edit(() => History(undo, redo))), ("重做    Ctrl+Y", Edit(() => History(redo, undo))),
+                ("复制    Ctrl+D", Edit(Duplicate)), ("删除    Delete", Edit(Delete)));
+            Group("窗口", ("场景", () => Window.ShowView(false)), ("游戏", () => Window.ShowView(true)));
+            return menu;
+        }
+
+        internal async Task<bool> CanLeave() => !Dirty || (!confirming && await Confirm(true));
+
+        internal bool ReadyToPlay()
+        {
+            if (Window.Designing) stage.Focus();
+            if (!Dirty) return true;
+            Notify("有未保存的 UI 修改。请先按 Ctrl+S 保存，或重载后再试玩。", true);
+            return false;
         }
 
         async void Reload()
@@ -600,12 +652,15 @@ sealed partial class Studio
             catch (Exception ex) { Notify(ex.GetBaseException().Message, true); }
         }
 
-        internal void CloseTest() { closing = true; Window.Close(); }
-
         internal async Task Verify(string dir)
         {
             if (disk != null) throw new Exception("The designer test requires a clean temporary project.");
             Example();
+            var draft = document;
+            Window.SetDesigning(false);
+            Window.OpenUIDesigner();
+            if (!ReferenceEquals(draft, document) || !Dirty || ReadyToPlay()) throw new Exception("UI draft lost");
+            await VerifyTreeDrag();
             Add(UiKind.Label);
             Duplicate(); Reorder(-1); Delete();
             History(undo,redo); History(redo,undo);
@@ -628,6 +683,20 @@ sealed partial class Studio
                 throw new Exception("UI designer hit test failed");
             TogglePreview();
             if (canvas.ControlFor("volume") is not Slider slider) throw new Exception("Slider missing");
+            foreach (var index in new[] { 0, 2, 4 })
+            {
+                resolution.SelectedIndex = index;
+                foreach (var value in new[] { 0, 50, 100 })
+                {
+                    slider.Value = value;
+                    await Task.Delay(85);
+                    var thumb = slider.GetVisualDescendants().OfType<Thumb>().Single(t => t.IsEffectivelyVisible);
+                    var origin = thumb.TranslatePoint(default, slider) ?? throw new Exception("Detached slider thumb");
+                    if (thumb.Bounds.Height <= 0 || origin.Y < 0 || origin.Y + thumb.Bounds.Height > slider.Bounds.Height + .01)
+                        throw new Exception($"Clipped slider thumb at {index}, {value}: {origin} {thumb.Bounds} / {slider.Bounds}");
+                }
+            }
+            resolution.SelectedIndex = 0;
             slider.Value = 84;
             TogglePreview();
             if (layout?.Find<UI.Slider>("volume")?.Value != 72) throw new Exception("Preview was not reset");

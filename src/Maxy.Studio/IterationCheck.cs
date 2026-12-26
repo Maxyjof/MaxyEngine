@@ -24,12 +24,30 @@ sealed partial class Studio
         try
         {
             dock.SetDual(false);
+            if (Designing)
+            {
+                await Task.Delay(300);
+                shot("counter-workspace");
+            }
             Toggle();
             await Wait(() => view.Game != null && view.Time > .2);
             bool custom = Playback.VisualState(view.Scene, view.Game).Game is IGameUI || UiDocument.Load(project.Root)?.Panels.Length > 0;
             if (mainUI.IsVisible != custom || overlay.IsVisible || help.IsVisible)
                 throw new Exception("Unexpected default game overlays");
             shot("project-ui");
+            if (Program.Args.Contains("--verify-counter"))
+            {
+                var button = (Avalonia.Controls.Button)mainUI.ControlFor("collect")!;
+                var label = (Avalonia.Controls.TextBlock)mainUI.ControlFor("countLabel")!;
+                if (label.Text != "已收集 0") throw new Exception("Initial counter");
+                for (int i = 1; i <= 3; i++)
+                {
+                    button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                    if (label.Text != $"已收集 {i}") throw new Exception("Counter callback");
+                }
+                await Task.Delay(180);
+                shot("counter-clicked");
+            }
             if (Program.Args.Contains("--verify-ui-events"))
             {
                 var speed = (Avalonia.Controls.Slider)mainUI.ControlFor("speed")!;
@@ -57,6 +75,8 @@ sealed partial class Studio
             Toggle();
             if (dualUI.Children.Count != 0 || mainUI.Children.Count != 0)
                 throw new Exception("Project UI retained on stop");
+            if (Program.Args.Contains("--ui-designer") && !Designing)
+                throw new Exception("Designer lost after stopping");
         }
         finally { dock.SetDual(dual); }
     }

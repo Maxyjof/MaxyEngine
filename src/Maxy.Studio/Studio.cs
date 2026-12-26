@@ -168,6 +168,12 @@ sealed partial class Studio : Window
             menu.Open(projects);
         };
         brand.Children.Add(projects);
+        uiSwitch.Content = "UI 设计";
+        uiSwitch.Height = 22;
+        uiSwitch.Padding = new(9, 1);
+        Describe(uiSwitch, "在场景与 UI 设计之间切换，保留未保存的布局。");
+        uiSwitch.Click += (_, _) => { if (Designing) SetDesigning(false); else OpenUIDesigner(); };
+        brand.Children.Add(uiSwitch);
         var stateBadge = Row(5);
         stateBadge.Margin = new Thickness(5, 0, 0, 0);
         stateBadge.Children.Add(stateLight);
@@ -267,7 +273,7 @@ sealed partial class Studio : Window
         Put(center, WithGameTools(sceneTools, screen), 0, 1); Put(center, screen, 0, 2);
         var left = SplitVertical(Hierarchy(), consoleRows, "*,0,0");
         var middle = SplitVertical(center, liveGame, "*,0,0");
-        Closing += (_, e) => { CommitInspectorEdit(); if (!closing && saved != EditableScene) { e.Cancel = true; Dispatcher.UIThread.Post(async () => { if (await CanLeave()) { closing = true; Close(); } }); } };
+        Closing += (_, e) => { CommitInspectorEdit(); if (!closing && (saved != EditableScene || designer?.Dirty == true)) { e.Cancel = true; Dispatcher.UIThread.Post(async () => { if (await CanLeave()) { closing = true; Close(); } }); } };
         dock = new(this, left, middle, new ScrollViewer { Content = inspector }, Assets(), Path.Combine(Program.Root, "layout.json"));
         var root = new Grid { RowDefinitions = new("23,32,*,21") };
         transport.HorizontalAlignment = HorizontalAlignment.Center;
@@ -276,6 +282,13 @@ sealed partial class Studio : Window
         var bar = Box(Columns("*,Auto,*", brand, transport, actions), "242424", 0); bar.Padding = new Thickness(7, 0);
         Put(root, bar, 0, 1);
         Put(root, dock, 0, 2);
+        Put(root, uiHost, 0, 2);
+        Put(root, uiMenu, 0);
+        uiHost.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty)
+                actions.IsVisible = multiplayer.IsVisible = stateBadge.IsVisible = !Designing;
+        };
         status.TextTrimming = TextTrimming.CharacterEllipsis;
         Put(root, StatusBar(), 0, 3);
         Put(root, tutorial, 0, 2);
@@ -307,6 +320,7 @@ sealed partial class Studio : Window
                 }
                 SetDisplay(mode);
             }
+            if (Program.Args.Contains("--ui-designer")) OpenUIDesigner();
             if (Program.Args.Contains("--verify")) Verify();
         };
         Closed += (_, _) => { StopMcp(); projectLease.Dispose(); StopScripts(); timer.Stop(); view.Game?.Dispose(); DisposeAssets(); second?.Dispose(); view.Dispose(); project.Dispose(); };
@@ -451,6 +465,7 @@ sealed partial class Studio : Window
     async Task<bool> CanLeave()
     {
         CommitInspectorEdit();
+        if (designer != null && !await designer.CanLeave()) return false;
         if (view.Game != null) ToggleSession();
         if (saved == view.Scene) return true;
         var dialog = new Window { Title = "未保存的场景", Width = 400, Height = 155, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -519,6 +534,11 @@ sealed partial class Studio : Window
     void Toggle()
     {
         CommitInspectorEdit();
+        if (view.Game == null && designer != null && !designer.ReadyToPlay())
+        {
+            SetDesigning(true);
+            return;
+        }
         if (view.Game == null && compiler != null) { RequestScripts(true); return; }
         ToggleSession();
         if (scriptsPending) RequestScripts(false);
@@ -529,6 +549,7 @@ sealed partial class Studio : Window
         {
             try
             {
+                if (designer != null && !designer.ReadyToPlay()) { SetDesigning(true); return; }
                 if (clearOnPlay) ClearConsole();
                 pauseRequested = false;
                 var session = Playback.Start(project.Module, view.Scene, OnScriptLog);
@@ -539,6 +560,8 @@ sealed partial class Studio : Window
                 playUndo.Clear(); playRedo.Clear();
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
                 Transport();
+                returnToUI = Designing;
+                if (returnToUI) SetDesigning(false);
                 Log("试玩中   ·   可调整检查器，停止后还原   ·   Ctrl+P 停止"); Tab(true);
                 FocusGameOnPlay();
             }
@@ -554,6 +577,7 @@ sealed partial class Studio : Window
             playUndo.Clear(); playRedo.Clear();
             paused = false; Transport();
             Tab(false); Log("已停止   ·   场景已恢复");
+            if (returnToUI) { returnToUI = false; SetDesigning(true); }
         }
         UpdateGameView(); Refresh();
         if (view.Game != null && dock.Dual) second?.Focus();
@@ -571,6 +595,12 @@ sealed partial class Studio : Window
         if (e.Handled || view.IsFlying || drag != null || numericStart != null) return;
         var mods = e.KeyModifiers;
         const KeyModifiers ctrl = KeyModifiers.Control;
+        if (Designing)
+        {
+            if (e.Key == Key.F5 || (e.Key == Key.P && mods == ctrl)) { Toggle(); e.Handled = true; }
+            else designer!.Keys(sender, e);
+            return;
+        }
         if (!view.GameTab && mods == KeyModifiers.Shift && e.Key == Key.G && e.Source is not TextBox && !view.IsFlying)
         {
             ToggleSheet(SceneSheet.Display);

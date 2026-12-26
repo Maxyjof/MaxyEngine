@@ -80,7 +80,7 @@ sealed partial class Studio
         AddHandler(PointerPressedEvent, (_, e) => Track(e.Source), RoutingStrategies.Tunnel, true);
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Handled || view.IsFlying || drag != null || numericStart != null || tutorial.IsVisible ||
+            if (Designing || e.Handled || view.IsFlying || drag != null || numericStart != null || tutorial.IsVisible ||
                 openSheet != null || e.Source is TextBox) return;
             if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Shift)
                 MaximizePanel(activePanel);
@@ -123,6 +123,7 @@ sealed partial class Studio
 
     void ShowView(bool game)
     {
+        if (Designing) SetDesigning(false);
         dock.ShowPane(3);
         activePanel = new(3, dock.Dual && game);
         if (!dock.Dual) Tab(game);
