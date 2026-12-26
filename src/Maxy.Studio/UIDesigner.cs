@@ -457,7 +457,10 @@ sealed partial class Studio
             down.IsEnabled = entry is { } x && x.Index + 1 < (x.Parent?.Children ?? document.Panels).Length;
             if (inspector)
                 properties.Child = entry == null ? Box(Label("选择一个控件以编辑属性",Gray,12),Body,16)
-                    : BuildUIInspector(entry.Value.Node, n => { if (Current() is { } prior) Edit(prior, n, true); });
+                    : BuildUIInspector(entry.Value.Node, Window.view.Scene.Items, n =>
+                    {
+                        if (Current() is { } prior) Edit(prior, n, prior.Node.WorldTarget == n.WorldTarget);
+                    });
             Notify(interactive ? "交互预览    ·    退出预览将重置输入值" :
                 entry is { } e ? $"{e.Panel.Name}   /   {e.Node.Name}      ·      {e.Node.Id}" : "请选择控件或添加面板");
             Locate();
@@ -601,7 +604,12 @@ sealed partial class Studio
             finally { confirming = false; }
         }
 
-        internal void FocusCanvas() => stage.Focus();
+        internal void FocusCanvas()
+        {
+            stage.Focus();
+            // Scene objects may have been renamed, created or removed while the workspace was hidden.
+            if (Current()?.Node.Kind == UiKind.Panel) Select(selected);
+        }
 
         internal Control MenuBar()
         {
@@ -650,6 +658,23 @@ sealed partial class Studio
                 Notify("已重新加载布局");
             }
             catch (Exception ex) { Notify(ex.GetBaseException().Message, true); }
+        }
+
+        internal async Task VerifyPlacement()
+        {
+            var original = document;
+            ComboBox Field(string name) => properties.GetVisualDescendants().OfType<ComboBox>()
+                .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == name);
+            Field("显示方式").SelectedIndex = 0;
+            await Task.Delay(100);
+            if (Current()?.Node.WorldTarget != null) throw new Exception("Screen mode failed");
+            Field("显示方式").SelectedIndex = 1;
+            await Task.Delay(100);
+            Field("跟随对象").SelectedIndex = 1;
+            if (Current()?.Node.WorldTarget != Window.view.Scene.Items[1].Id) throw new Exception("Target selection failed");
+            for (int i = 0; i < 3; i++) History(undo, redo);
+            if (!ReferenceEquals(document, original) || Dirty) throw new Exception("World UI undo failed");
+            await Task.Delay(160);
         }
 
         internal async Task Verify(string dir)

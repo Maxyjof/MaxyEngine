@@ -189,6 +189,11 @@ sealed partial class Viewport : Control, IDisposable
         InvalidateVisual();
     }
 
+    internal void ProjectMarkers(Maxy.Presentation.GameCanvas canvas)
+    {
+        if (canvas.HasMarkers) canvas.ProjectMarkers(module, Scene, Game, GameProjection(GameAspect));
+    }
+
     Matrix4x4 Camera
     {
         get

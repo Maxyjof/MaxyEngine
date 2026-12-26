@@ -12,7 +12,7 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
-    static Control BuildUIInspector(UiNode node, Action<UiNode> change)
+    static Control BuildUIInspector(UiNode node, Node[] objects, Action<UiNode> change)
     {
         var root = new Grid { RowDefinitions = new("*,Auto") };
         var content = new StackPanel();
@@ -171,6 +171,60 @@ sealed partial class Studio
             }, number: true, placeholder: auto == null ? "" : "自动");
         }
 
+        void Choice(string title, string tip, string[] labels, int index, Func<int, UiNode> choose)
+        {
+            var box = new ComboBox
+            {
+                ItemsSource = labels, SelectedIndex = index, MinWidth = 0, MinHeight = 0,
+                FontSize = 12, Height = 24, Padding = new(6, 0), Background = Ink(Inset),
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            box.SelectionChanged += (_, _) =>
+            {
+                int selected = box.SelectedIndex;
+                if (selected < 0 || selected == index) return;
+                if (Apply(() => choose(selected))) index = selected;
+                else box.SelectedIndex = index;
+            };
+            Add(title, tip, box);
+        }
+
+        void Placement()
+        {
+            Choice("显示方式", "屏幕固定使用九点锚定。世界跟随将面板底部中心对齐到对象的投影位置，保持屏幕尺寸。",
+                ["屏幕固定", "世界跟随"], node.WorldTarget == null ? 0 : 1, i =>
+                {
+                    if (i == 0) return node with { WorldTarget = null, WorldHeight = 0 };
+                    if (objects.Length == 0) throw new InvalidDataException("请先返回场景，添加一个跟随对象。");
+                    return node with { WorldTarget = objects[0].Id, WorldHeight = 1.5 };
+                });
+
+            if (node.WorldTarget is not Guid target)
+            {
+                Anchors();
+                return;
+            }
+
+            var duplicateNames = objects.GroupBy(o => o.Name).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+            var labels = objects.Select(o => duplicateNames.Contains(o.Name)
+                ? $"{o.Name} · {o.Id.ToString("N")[..8]}" : o.Name).ToList();
+            var index = Array.FindIndex(objects, o => o.Id == target);
+            bool missing = index < 0;
+            if (missing)
+            {
+                index = labels.Count;
+                labels.Add($"已丢失 · {target.ToString("N")[..8]}");
+            }
+            Choice("跟随对象", $"按对象 ID 绑定，重命名不影响跟随。{target}", labels.ToArray(), index,
+                i => node with { WorldTarget = objects[i].Id });
+            var hint = Label(missing ? "目标已丢失，试玩时将隐藏此面板。请重新选择对象。"
+                : "画布中心代表目标位置。按 F5 查看实际跟随效果。", missing ? "FFBF85" : Gray, 12);
+            hint.TextWrapping = TextWrapping.Wrap;
+            fields.Children.Add(hint);
+            Number("局部高度", "沿对象局部 Y 轴的偏移，受旋转和缩放影响。单位为场景单位，范围 ±10000。",
+                () => node.WorldHeight, v => node with { WorldHeight = v });
+        }
+
         void Anchors()
         {
             string[] names = ["左上", "上方居中", "右上", "左侧居中", "居中", "右侧居中", "左下", "下方居中", "右下"];
@@ -221,9 +275,9 @@ sealed partial class Studio
         Section("布局");
         if (node.Kind == UiKind.Panel)
         {
-            Anchors();
-            Number("水平偏移", "相对锚点的水平偏移，向右为正。", () => node.X, v => node with { X = v });
-            Number("垂直偏移", "相对锚点的垂直偏移，向下为正。", () => node.Y, v => node with { Y = v });
+            Placement();
+            Number("水平偏移", "相对锚点或投影点的水平偏移，单位为逻辑像素，向右为正。", () => node.X, v => node with { X = v });
+            Number("垂直偏移", "相对锚点或投影点的垂直偏移，单位为逻辑像素，向下为正。", () => node.Y, v => node with { Y = v });
         }
         Number("宽度", "固定宽度，清空后自动布局。", () => node.Width, v => node with { Width = v }, () => node with { Width = null });
         Number("高度", "固定高度，清空后自动布局。", () => node.Height, v => node with { Height = v }, () => node with { Height = null });
@@ -232,7 +286,8 @@ sealed partial class Studio
         const string colorHelp = "输入 #RRGGBB 或 #AARRGGBB。前两位 AA 表示透明度，00 全透明，FF 不透明。";
         if (node.Kind == UiKind.Panel)
         {
-            Number("外边距", "面板与锚定边缘之间的距离。", () => node.Margin, v => node with { Margin = v });
+            if (node.WorldTarget == null)
+                Number("外边距", "面板与锚定边缘之间的距离。", () => node.Margin, v => node with { Margin = v });
             Number("内边距", "面板边缘到内容的留白。", () => node.Padding, v => node with { Padding = v });
             Section("外观");
             Number("圆角", "背景圆角半径，设为 0 使用直角。", () => node.Radius, v => node with { Radius = v });

@@ -7,6 +7,29 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    void VerifyMarkerTargets()
+    {
+        var canvas = new Maxy.Presentation.GameCanvas();
+        var marker = new Node("标记", "Visitor");
+        var parent = new Node("父级", "Cube");
+        var child = marker with { Parent = parent.Id };
+        var projection = GameCamera.DefaultProjection(1);
+        canvas.Bind(new GameUI.Root(new GameUI.Panel(GameUI.Anchor.Center, new GameUI.Label("测试"))
+            { Id = "marker", WorldTarget = marker.Id }));
+        void Expect(bool visible, params Node[] nodes)
+        {
+            canvas.ProjectMarkers(project.Module, new Document(nodes), null, projection);
+            if (canvas.ControlFor("marker")?.IsVisible != visible) throw new Exception("Unexpected marker visibility");
+        }
+        Expect(true, marker);
+        Expect(true, marker with { Name = "改名" });
+        Expect(false, marker with { Inactive = true });
+        Expect(false, child, parent with { Inactive = true });
+        Expect(false, new Node("标记", "Visitor"));
+        Expect(false);
+        Expect(true, child, parent);
+    }
+
     async Task VerifyProjectUI(Action<string> shot)
     {
         var timeout = Stopwatch.StartNew();
@@ -27,7 +50,12 @@ sealed partial class Studio
             if (Designing)
             {
                 await Task.Delay(300);
-                shot("counter-workspace");
+                if (Program.Args.Contains("--verify-world-ui"))
+                {
+                    await designer!.VerifyPlacement();
+                    VerifyMarkerTargets();
+                }
+                shot(Program.Args.Contains("--verify-world-ui") ? "world-workspace" : "counter-workspace");
             }
             Toggle();
             await Wait(() => view.Game != null && view.Time > .2);
@@ -35,6 +63,24 @@ sealed partial class Studio
             if (mainUI.IsVisible != custom || overlay.IsVisible || help.IsVisible)
                 throw new Exception("Unexpected default game overlays");
             shot("project-ui");
+            if (Program.Args.Contains("--verify-world-ui"))
+            {
+                Rect Marker() => mainUI.ElementBounds("visitor") ?? throw new Exception("Missing visitor marker");
+                var start = Marker();
+                var hud = mainUI.ElementBounds("hud") ?? throw new Exception("Missing screen HUD");
+                for (int i = 0; i < 40; i++) Simulate(view.Game!, System.Numerics.Vector2.UnitX);
+                await Task.Delay(330);
+                var moved = Marker();
+                if (moved.X <= start.X + 10 || mainUI.ElementBounds("hud") != hud)
+                    throw new Exception($"Marker or HUD drift: {start} -> {moved}");
+                shot("world-moved");
+                for (int i = 0; i < 400; i++) Simulate(view.Game!, System.Numerics.Vector2.UnitX);
+                await Task.Delay(260);
+                if (mainUI.ControlFor("visitor")!.IsVisible) throw new Exception("Offscreen marker retained");
+                for (int i = 0; i < 440; i++) Simulate(view.Game!, -System.Numerics.Vector2.UnitX);
+                await Task.Delay(300);
+                if (Math.Abs(Marker().X - start.X) > 1) throw new Exception("Marker failed to return");
+            }
             if (Program.Args.Contains("--verify-counter"))
             {
                 var button = (Avalonia.Controls.Button)mainUI.ControlFor("collect")!;
@@ -71,6 +117,8 @@ sealed partial class Studio
             if (Program.Args.Contains("--verify-ui-events") &&
                 (dualUI.ControlFor("settings")!.IsVisible || dualUI.ControlFor("progress") is not Avalonia.Controls.ProgressBar { Value: 39 }))
                 throw new Exception("UI state lost after switching layout");
+            if (Program.Args.Contains("--verify-world-ui") && dualUI.ElementBounds("visitor") == null)
+                throw new Exception("Missing dual-view marker");
             shot("project-ui-dual");
             Toggle();
             if (dualUI.Children.Count != 0 || mainUI.Children.Count != 0)

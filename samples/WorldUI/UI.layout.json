@@ -1,0 +1,20 @@
+{
+  "Panels": [
+    {
+      "Id": "visitor", "Kind": "Panel", "Name": "访客头顶标记",
+      "WorldTarget": "10000000-0000-0000-0000-000000000001", "WorldHeight": 1.85, "Y": -6,
+      "Width": 124, "Padding": 10, "Spacing": 6, "Background": "#ED1A242F",
+      "Children": [
+        { "Id": "name", "Kind": "Label", "Name": "角色名", "Text": "小小访客", "Bold": true },
+        { "Id": "hp", "Kind": "Progress", "Name": "生命值", "Value": 78 }
+      ]
+    },
+    {
+      "Id": "hud", "Kind": "Panel", "Name": "操作提示", "Anchor": "TopLeft",
+      "Children": [
+        { "Id": "title", "Kind": "Label", "Text": "海岸展厅", "FontSize": 17, "Bold": true },
+        { "Id": "hint", "Kind": "Label", "Text": "W A S D    移动访客", "Color": "#8EE6CE" }
+      ]
+    }
+  ]
+}

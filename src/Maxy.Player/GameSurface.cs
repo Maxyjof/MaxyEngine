@@ -45,7 +45,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public long FarProbeWrites { get; private set; }
     public PixelSize TargetSize => bitmap?.PixelSize ?? default;
 
-    public bool Present(GameProject project, IPlaySession play, float seconds)
+    public bool Present(GameProject project, IPlaySession play, float seconds, Maxy.Presentation.GameCanvas ui)
     {
         if (Bounds.Width < 2 || Bounds.Height < 2) return false;
         double scale = Math.Min(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
@@ -66,6 +66,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
         scene = DebugScene ?? scene;
 #endif
         var matrix = GameCamera.Projection(project.Module, scene, play, aspect);
+        ui.ProjectMarkers(project.Module, scene, play, matrix);
 #if MAXY_NETWORK
         network = play as NetworkSession;
         camera = matrix;

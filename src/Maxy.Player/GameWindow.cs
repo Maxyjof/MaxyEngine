@@ -296,7 +296,7 @@ sealed partial class GameWindow : Window
         }
         UpdateLabels();
         var start = Stopwatch.GetTimestamp();
-        if (!surface.Present(project, play, (float)(steps * FixedStep))) return;
+        if (!surface.Present(project, play, (float)(steps * FixedStep), gameUI)) return;
         ReportFrame(interval);
         drawnSize = surface.Bounds.Size;
 #if MAXY_NETWORK

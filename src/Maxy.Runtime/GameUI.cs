@@ -64,6 +64,9 @@ public static class GameUI
     public sealed class Panel(Anchor anchor, Element content) : Element
     {
         public Anchor Anchor { get; } = anchor;
+        /// <summary>Pin the panel's bottom center to this object's local Y axis. Null uses screen anchors.</summary>
+        public Guid? WorldTarget { get; init; }
+        public double WorldHeight { get; set; }
         public double X { get; set; }
         public double Y { get; set; }
         public Element Content { get; } = content;

@@ -22,6 +22,7 @@ sealed partial class Studio
         var bounds = viewport.GameImageBounds(viewport.GameRenderSize);
         canvas.Margin = new Thickness(bounds.Left, bounds.Top, viewport.Bounds.Width - bounds.Right, viewport.Bounds.Height - bounds.Bottom);
         canvas.Refresh();
+        viewport.ProjectMarkers(canvas);
     }
 
     readonly Grid consoleRows = new() { RowDefinitions = new("25,*") };
@@ -159,13 +160,14 @@ sealed partial class Studio
         SyncGameControls();
         var ui = sessionUI?.Current;
         PresentUI(mainUI, view.GameTab ? view : null, ui);
-        PresentUI(dualUI, second, ui);
+
         view.GamePreviewAspect = second?.PreviewAspect ?? 0;
-        if (second == null) return;
+        if (second == null) { PresentUI(dualUI, null, null); return; }
         if (second.Scene != view.Scene || second.Game != view.Game || second.Time != view.Time)
         {
             second.Scene = view.Scene; second.Game = view.Game; second.Time = view.Time; second.InvalidateVisual();
         }
+        PresentUI(dualUI, second, ui);
         previewHud.Text = view.Game == null ? "游戏预览   ·   F5 运行" : paused ? "已暂停   ·   空格继续" : view.Game.Result ?? view.Game.Hud;
     }
 }

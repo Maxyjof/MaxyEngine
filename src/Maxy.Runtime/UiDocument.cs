@@ -18,6 +18,10 @@ public sealed record UiNode(
     public UiNode[] Children { get; init => field = value ?? []; } = [];
     public double? Width { get; init; }
     public double? Height { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? WorldTarget { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double WorldHeight { get; init; }
     public UI.Anchor Anchor { get; init; }
     public double X { get; init; }
     public double Y { get; init; }
@@ -147,6 +151,8 @@ public sealed record UiDocument
             Require(n.Text != null && n.Name != null && n.Placeholder != null && n.Tooltip != null, "文字不能为空值。");
             Require(n.Width == null || In(n.Width.Value, 1, 32768), "宽度应为 1–32768 或自动。");
             Require(n.Height == null || In(n.Height.Value, 1, 32768), "高度应为 1–32768 或自动。");
+            Require(n.WorldTarget != Guid.Empty && (n.WorldTarget == null ? n.WorldHeight == 0 :
+                n.Kind == UiKind.Panel && In(n.WorldHeight, -10000, 10000)), "世界跟随需要有效的面板目标和 ±10000 内的局部高度。");
             Require(In(n.X, -32768, 32768) && In(n.Y, -32768, 32768), "偏移超出 ±32768。");
             Require(In(n.Margin, 0, 4096) && In(n.Padding, 0, 4096) && In(n.Radius, 0, 4096) && In(n.Spacing, 0, 4096),
                 "间距和圆角应为 0–4096。");
@@ -181,6 +187,7 @@ public sealed record UiDocument
             {
                 UiKind.Panel => new UI.Panel(node.Anchor, new UI.Column(Children()) { Spacing = node.Spacing })
                 {
+                    WorldTarget = node.WorldTarget, WorldHeight = node.WorldHeight,
                     X = node.X, Y = node.Y, Margin = node.Margin, Padding = node.Padding,
                     Radius = node.Radius, Background = node.Background
                 },

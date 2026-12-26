@@ -1,6 +1,6 @@
 # Maxy 设计记录
 
-[场景显示与虚拟几何](56-SceneDisplay.md) · [UI 设计器](57-UIDesigner.md) · [从 Canvas 到第一个按钮](58-UIFromGameObjects.md) · [模板与内置包](44-Packages.md) · [游戏 UI 控件](55-GameUI.md) · [异步地图](45-AsyncMaps.md) · [调试协议](46-DebugApi.md) · [运行时检查器](47-LiveStudio.md) · [网络预制体](48-NetworkPrefabs.md)
+[场景显示与虚拟几何](56-SceneDisplay.md) · [UI 设计器](57-UIDesigner.md) · [世界跟随与头顶血条](59-WorldUI.md) · [从 Canvas 到第一个按钮](58-UIFromGameObjects.md) · [模板与内置包](44-Packages.md) · [游戏 UI 控件](55-GameUI.md) · [异步地图](45-AsyncMaps.md) · [调试协议](46-DebugApi.md) · [运行时检查器](47-LiveStudio.md) · [网络预制体](48-NetworkPrefabs.md)
 
 [四级几何](49-Streaming.md) · [光追实例](50-Instance.md) · [动态 GI](51-GI.md) · [预测校正](52-Prediction.md) · [骨骼同步](53-Bones.md) · [在线房间服务](54-Online.md)
 

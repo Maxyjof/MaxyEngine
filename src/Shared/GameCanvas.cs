@@ -5,6 +5,8 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using UI = Maxy.Runtime.GameUI;
+using Maxy.Runtime;
+using System.Numerics;
 
 namespace Maxy.Presentation;
 
@@ -18,12 +20,57 @@ public sealed class GameCanvas : Grid
     readonly List<Action> bindings = [];
     readonly Dictionary<Control, UI.Element> elements = [];
     readonly Dictionary<string, Control> named = new(StringComparer.Ordinal);
+    readonly List<Marker> markers = [];
+    readonly Dictionary<Guid, Node> targets = [];
+    Document? indexedScene;
+    public bool HasMarkers => markers.Count != 0;
     UI.Root? current;
+
+    sealed class Marker(UI.Panel panel, Border view, TranslateTransform offset)
+    {
+        public UI.Panel Panel => panel;
+        public Vector2 UV = new(.5f, .5f);
+        public bool InView = true;
+
+        public void Position(Size size)
+        {
+            view.IsVisible = panel.Visible && InView;
+            if (!view.IsVisible) return;
+            offset.X = (UV.X - .5) * size.Width + panel.X;
+            offset.Y = (UV.Y - 1) * size.Height + panel.Y;
+        }
+    }
+
+    public void ProjectMarkers(IGameModule module, Document scene, IPlaySession? game, Matrix4x4 camera)
+    {
+        if (!HasMarkers) return;
+        var (visuals, session) = Playback.VisualState(scene, game);
+        if (!ReferenceEquals(indexedScene, visuals))
+        {
+            targets.Clear();
+            var inactive = visuals.InactiveIds();
+            foreach (var node in visuals.Items)
+                if (!inactive.Contains(node.Id)) targets[node.Id] = node;
+            indexedScene = visuals;
+        }
+        foreach (var marker in markers)
+        {
+            marker.InView = false;
+            if (targets.TryGetValue(marker.Panel.WorldTarget!.Value, out var node))
+            {
+                var matrix = module is IGizmoPose pose ? pose.GizmoMatrix(visuals, session, node) : visuals.Matrix(node);
+                var world = Vector3.Transform(new Vector3(0, (float)marker.Panel.WorldHeight, 0), matrix);
+                marker.InView = WorldUI.TryProject(world, camera, out marker.UV);
+            }
+            marker.Position(Bounds.Size);
+        }
+    }
     bool updating;
 
     public GameCanvas()
     {
         ClipToBounds = true;
+        SizeChanged += (_, _) => { foreach (var marker in markers) marker.Position(Bounds.Size); };
         Resources["SliderTrackValueFill"] = Accent;
         Resources["SliderThumbBackground"] = Accent;
         Resources["CheckBoxCheckBackgroundFillChecked"] = Accent;
@@ -80,6 +127,9 @@ public sealed class GameCanvas : Grid
     void ClearTree()
     {
         current = null;
+        markers.Clear();
+        indexedScene = null;
+        targets.Clear();
         bindings.Clear();
         named.Clear();
         elements.Clear();
@@ -160,7 +210,7 @@ public sealed class GameCanvas : Grid
         if (element.Tooltip != null) ToolTip.SetTip(view, element.Tooltip);
         bindings.Add(() =>
         {
-            if (view.IsVisible != element.Visible) view.IsVisible = element.Visible;
+            if (element is not UI.Panel { WorldTarget: not null } && view.IsVisible != element.Visible) view.IsVisible = element.Visible;
             if (view.IsEnabled != element.Enabled) view.IsEnabled = element.Enabled;
         });
         return view;
@@ -178,21 +228,32 @@ public sealed class GameCanvas : Grid
         return translation;
     }
 
-    Border CreatePanel(UI.Panel panel) => new()
+    Border CreatePanel(UI.Panel panel)
+    {
+        if (!panel.WorldTarget.HasValue) return PanelView(panel, panel.Anchor, Offset(panel), panel.Margin);
+        var translation = new TranslateTransform();
+        var view = PanelView(panel, UI.Anchor.BottomCenter, translation, 0);
+        var marker = new Marker(panel, view, translation);
+        markers.Add(marker);
+        bindings.Add(() => marker.Position(Bounds.Size));
+        return view;
+    }
+
+    Border PanelView(UI.Panel panel, UI.Anchor anchor, TranslateTransform transform, double margin) => new()
     {
         Child = Create(panel.Content),
-        RenderTransform = Offset(panel),
-        Margin = new Thickness(panel.Margin),
+        RenderTransform = transform,
+        Margin = new Thickness(margin),
         Padding = new Thickness(panel.Padding),
         Background = Brush.Parse(panel.Background),
         CornerRadius = new CornerRadius(panel.Radius),
-        HorizontalAlignment = panel.Anchor switch
+        HorizontalAlignment = anchor switch
         {
             UI.Anchor.TopLeft or UI.Anchor.CenterLeft or UI.Anchor.BottomLeft => HorizontalAlignment.Left,
             UI.Anchor.TopRight or UI.Anchor.CenterRight or UI.Anchor.BottomRight => HorizontalAlignment.Right,
             _ => HorizontalAlignment.Center
         },
-        VerticalAlignment = panel.Anchor switch
+        VerticalAlignment = anchor switch
         {
             UI.Anchor.TopLeft or UI.Anchor.TopCenter or UI.Anchor.TopRight => VerticalAlignment.Top,
             UI.Anchor.BottomLeft or UI.Anchor.BottomCenter or UI.Anchor.BottomRight => VerticalAlignment.Bottom,
