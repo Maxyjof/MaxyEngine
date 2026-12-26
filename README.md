@@ -8,6 +8,8 @@
 
 运行开发版或双击完整发布包的 Maxy.exe。在欢迎页新建可编程项目，参照 [Rider 和快速试玩指南](Docs/11-Iteration.md)。也可选择内置 Sandbox 展厅。选中珊瑚色圆环，在检查器中添加「自转」组件，把转速改成 90，按 Enter 后按 F5。停止运行后可继续编辑。左上角项目菜单可新建或切换游戏。项目会加载本地 DLL，请只打开可信项目。
 
+[统一 Vulkan 渲染路线](Docs/25-Rendering-Roadmap.md) · [虚拟几何、雕塑展厅与六阶段联测](Docs/31-VirtualGeometry.md)
+
 [0.3.1 编辑器布局](Docs/09-Studio-0.3.1.md) · [0.3 操作指南、四阶段验收与已知限制](Docs/08-Maxy-0.3.md) · [Vulkan 实测](Docs/Vulkan.md) · [依赖说明](Docs/Dependencies.md) · [历史设计](Docs/README.md)
 
 ## 从源码开始

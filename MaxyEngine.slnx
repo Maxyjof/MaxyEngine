@@ -3,6 +3,7 @@
     <Project Path="samples/CubeRun/CubeRun.csproj" />
     <Project Path="samples/FirstGame/FirstGame.csproj" />
     <Project Path="samples/PhysicsPlayground/PhysicsPlayground.csproj" />
+    <Project Path="samples/GeometryGallery/GeometryGallery.csproj" />
     <Project Path="samples/Sandbox/Sandbox.csproj" />
   </Folder>
   <Folder Name="/src/">

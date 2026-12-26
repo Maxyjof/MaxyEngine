@@ -19,6 +19,14 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     public bool SupportsRayQuery => renderer.SupportsRayQuery;
     public bool ReflectionsActive => renderer.ReflectionsActive;
     public bool UsingHardwareRayTracing => renderer.UsingHardwareRayTracing;
+    public bool SupportsVirtualGeometry => renderer.SupportsVirtualGeometry;
+    public bool GeometryPending => renderer.GeometryPending;
+    public GeometryStats Geometry => renderer.Geometry;
+    public ulong VulkanAllocatedBytes => renderer.AllocatedBytes;
+    public int SourceTriangles { get; private set; }
+    public long PageUploads { get; private set; }
+    public long PageMisses { get; private set; }
+    public long PageEvictions { get; private set; }
     public long NearProbeWrites { get; private set; }
     public long FarProbeWrites { get; private set; }
     public PixelSize TargetSize => bitmap?.PixelSize ?? default;
@@ -47,6 +55,10 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
         var mesh = Playback.Build(project.Module, project.Scene, play, seconds);
         using (var frame = bitmap!.Lock())
             renderer.Draw(CollectionsMarshal.AsSpan(mesh), matrix, distance, false, size.Width, size.Height, frame.Address, frame.RowBytes);
+        SourceTriangles = mesh.Count / 3;
+        PageUploads += Geometry.Uploads;
+        PageMisses += Geometry.Misses;
+        PageEvictions += Geometry.Evictions;
         NearProbeWrites += renderer.LastUpdatedProbes;
         FarProbeWrites += renderer.LastFarUpdatedProbes;
         InvalidateVisual();

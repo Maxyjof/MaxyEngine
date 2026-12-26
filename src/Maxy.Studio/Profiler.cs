@@ -19,7 +19,7 @@ sealed partial class Studio
             prior = camera.RenderedFrames;
             if (draws == 0) return default;
             return new((int)draws, camera.MeshMilliseconds, Math.Max(0, camera.FrameMilliseconds - camera.MeshMilliseconds),
-                camera.GpuMilliseconds, camera.TriangleCount, camera.PixelWidth, camera.PixelHeight, camera.UpdatedProbes, camera.VoxelBytes);
+                camera.GpuMilliseconds, camera.SubmittedTriangles, camera.PixelWidth, camera.PixelHeight, camera.UpdatedProbes, camera.VoxelBytes);
         }
     }
     readonly record struct ProfileFrame(long Id, double Interval, double Simulation, int Steps,

@@ -167,7 +167,7 @@ sealed class GameWindow : Window
         var interval = now - lastTick;
         lastTick = now;
         bool active = !paused && play.Result == null;
-        if (!active && drawnSize == surface.Bounds.Size && verifyDirectory == null) return;
+        if (!active && !surface.GeometryPending && drawnSize == surface.Bounds.Size && verifyDirectory == null) return;
         if (active)
         {
             accumulator += Math.Min(.1, interval);
@@ -226,6 +226,16 @@ sealed class GameWindow : Window
             surface.SupportsRayQuery,
             surface.ReflectionsActive,
             surface.UsingHardwareRayTracing,
+            settings.Lighting.VirtualGeometry,
+            settings.Lighting.GeometryError,
+            settings.Lighting.GeometryPages,
+            surface.SupportsVirtualGeometry,
+            surface.Geometry,
+            surface.SourceTriangles,
+            surface.VulkanAllocatedBytes,
+            surface.PageUploads,
+            surface.PageMisses,
+            surface.PageEvictions,
             surface.NearProbeWrites,
             surface.FarProbeWrites,
             target = surface.TargetSize.ToString(),

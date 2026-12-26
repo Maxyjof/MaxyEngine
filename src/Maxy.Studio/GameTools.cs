@@ -291,29 +291,44 @@ sealed partial class Studio
                 : $"{size.Width} × {size.Height}";
             if (!showPerformance) return;
             var state = camera.Game == null ? "预览" : paused ? "暂停" : camera.Game.Result != null ? "结束" : fps + " FPS";
-            var details = new (string Name, string Value)[]
+            var geometry = camera.Geometry;
+            var details = new List<(string Name, string Value)>
             {
                 ("渲染目标", $"{size.Width} × {size.Height} px"),
                 ("视图总耗时", $"{camera.FrameMilliseconds:F2} ms"),
                 ("GPU 绘制", camera.GpuMilliseconds is double gpu ? $"{gpu:F2} ms" : "不可用"),
+                ("提交三角形", $"{camera.SubmittedTriangles:N0}")
+            };
+            if (geometry.Active)
+            {
+                details.Add(("可见簇 / 总簇", $"{geometry.Visible:N0} / {geometry.Meshlets:N0}"));
+                details.Add(("驻留页 / 预算", $"{geometry.ResidentPages:N0} / {camera.Lighting.GeometryPages:N0}"));
+                details.Add(("驻留容量", $"{geometry.ResidentBytes / 1048576d:F2} MiB"));
+                details.Add(("缺页 / 回退", $"{geometry.Misses:N0} / {geometry.Fallbacks:N0}"));
+                details.Add(("上传 / 淘汰", $"{geometry.Uploads:N0} / {geometry.Evictions:N0}"));
+                details.Add(("间接绘制", $"{geometry.DrawCalls:N0} 次"));
+                details.Add(("原始三角形", $"{camera.TriangleCount:N0}"));
+            }
+            else if (camera.Lighting.VirtualGeometry) details.Add(("虚拟几何", "常规绘制"));
+            details.AddRange([
                 ("实时反射", !camera.ReflectionsActive ? "关闭" : camera.UsingHardwareRayTracing ? "硬件光追" : "软件追踪"),
-                ("三角形", $"{camera.TriangleCount:N0}"),
-                ("顶点数", $"{camera.TriangleCount * 3:N0}"),
+                ("提交顶点", $"{camera.SubmittedTriangles * 3L:N0}"),
                 ("场景对象", $"{camera.Scene.Items.Length:N0}"),
                 ("逻辑时间", $"{(camera.Game == null ? 0 : camera.Time):F2} s"),
                 ("托管堆", $"{GC.GetTotalMemory(false) / 1048576d:F1} MiB"),
                 ("GC 次数", $"{GC.CollectionCount(0)} / {GC.CollectionCount(1)} / {GC.CollectionCount(2)}")
-            };
+            ]);
             bool stackHud = showGameHud && (dual || camera.Game != null) && camera.Bounds.Width <= 465;
             perf.Margin = new Thickness(8, stackHud ? dual ? 36 : 52 : 8, 8, 8);
             int capacity = (int)((camera.Bounds.Height - perf.Margin.Top - 60) / 19);
-            int count = Math.Clamp(capacity, 0, details.Length);
+            int count = Math.Clamp(capacity, 0, details.Count);
             rate.Text = state;
             keys.Text = string.Join('\n', details.Take(count).Select(row => row.Name));
             values.Text = string.Join('\n', details.Take(count).Select(row => row.Value));
-            adapter.IsVisible = capacity > details.Length;
+            adapter.IsVisible = capacity > details.Count;
             adapter.Text = camera.Adapter;
-            perf.Width = Math.Clamp(camera.Bounds.Width - 16, 190, 242);
+            perf.Width = Math.Clamp(camera.Bounds.Width - 16, 0, 242);
+            perf.IsVisible = perf.Width >= 188 && capacity >= 0;
         }
         if (dual) syncDualBar = Update;
         else syncMainBar = Update;

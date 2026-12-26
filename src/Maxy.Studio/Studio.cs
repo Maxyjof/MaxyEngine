@@ -600,8 +600,8 @@ sealed partial class Studio : Window
             hud.Text = session.Hud; hint.Text = paused ? "已暂停   /   空格继续" : session.Result is { } result ? result + "   /   R 重开" : session.Hint;
         }
         UpdateGameView(); last = now;
-        view.RefineLighting();
-        second?.RefineLighting();
+        view.RefineFrame();
+        second?.RefineFrame();
         UpdateBodyInspector();
         if (previousSample > 0) SampleProfiler((now - previousSample) * 1000, simulationCpu, simulationSteps);
         previousSample = now;
@@ -609,7 +609,7 @@ sealed partial class Studio : Window
         simulationSteps = 0;
         if (now > nextStats)
         {
-            stats.Text = $"{view.PixelWidth} × {view.PixelHeight}     {view.TriangleCount:N0} tris     {(view.Cached ? "缓存" : view.FrameMilliseconds.ToString("F2") + " ms")}  ";
+            stats.Text = $"{view.PixelWidth} × {view.PixelHeight}     {view.SubmittedTriangles:N0} tris     {(view.Cached ? "缓存" : view.FrameMilliseconds.ToString("F2") + " ms")}  ";
             nextStats = now + .4;
         }
     }
@@ -671,6 +671,8 @@ sealed partial class Studio : Window
                         {
                             ("lighting-basic", standard), ("lighting-gi", gi),
                             ("lighting-software", reflected), ("lighting-ray", reflected with { HardwareRayTracing = true }),
+                            ("geometry-stats", standard with { VirtualGeometry = true, GeometryError = 0, GeometryPages = 256 }),
+                            ("geometry-lit", reflected with { VirtualGeometry = true, GeometryPages = 8 }),
                             ("lighting-sunset", sunset)
                         })
                         {
@@ -686,13 +688,43 @@ sealed partial class Studio : Window
                                 if (view.ScreenHistoryLength < 3 || game.ScreenHistoryLength < 3)
                                     throw new Exception("Screen GI failed to converge in both views");
                             }
+                            if (lighting.VirtualGeometry)
+                            {
+                                for (int i = 0; i < 90 && (view.GeometryPending || game.GeometryPending); ++i)
+                                    await Task.Delay(40);
+                                if (view.GeometryPending || game.GeometryPending)
+                                    throw new Exception("Geometry streaming did not settle: " + name);
+                            }
                             foreach (var viewport in new[] { view, game })
                             {
+                                bool active = lighting.VirtualGeometry && viewport.SupportsVirtualGeometry;
+                                var stats = viewport.Geometry;
+                                if (stats.Active != active || active && (stats.Visible <= 0 || stats.Visible > stats.Meshlets ||
+                                    stats.Triangles <= 0 || stats.Triangles > viewport.TriangleCount || stats.DrawCalls <= 0 ||
+                                    stats.ResidentBytes <= 0 || stats.ResidentPages > lighting.GeometryPages))
+                                    throw new Exception($"Unexpected geometry in {(viewport.GameTab ? "game" : "scene")} view: {name}, {stats}");
                                 bool hardware = lighting.Reflections && lighting.HardwareRayTracing && viewport.SupportsRayQuery;
                                 if (viewport.ReflectionsActive != lighting.Reflections || viewport.UsingHardwareRayTracing != hardware)
                                     throw new Exception($"Unexpected reflection path in {(viewport.GameTab ? "game" : "scene")} view: {name}");
                             }
-                            Shot(name);
+                            if (lighting.VirtualGeometry)
+                            {
+                                var old = (showPerformance, showGameHud);
+                                try
+                                {
+                                    showPerformance = true;
+                                    showGameHud = false;
+                                    SyncGameControls(true);
+                                    await Task.Delay(80);
+                                    Shot(name);
+                                }
+                                finally
+                                {
+                                    (showPerformance, showGameHud) = old;
+                                    SyncGameControls(true);
+                                }
+                            }
+                            else Shot(name);
                             if (view.Lighting != lighting || game.Lighting != lighting ||
                                 changed && (view.RenderedFrames <= a || game.RenderedFrames <= b))
                                 throw new Exception("Lighting failed to refresh both views: " + name);

@@ -1,0 +1,41 @@
+#version 450
+layout(local_size_x=64) in;
+layout(binding=0) uniform Scene { mat4 camera; };
+layout(push_constant) uniform Options { uint count; float tolerance; vec2 resolution; };
+struct Cluster {
+    vec3 lo; float error;
+    vec3 hi; uint detailCount;
+    uint baseFirst, baseCount, detailFirst, reserved;
+};
+struct Command {
+    uvec4 draw; // VkDrawIndirectCommand
+    uvec4 feedback;
+};
+layout(std430,binding=1) readonly buffer Metadata { Cluster pages[]; };
+layout(std430,binding=2) writeonly buffer Commands { Command commands[]; };
+
+bool outside(vec4 plane,vec3 center,vec3 extent) {
+    return dot(plane,vec4(center,1.))+dot(abs(plane.xyz),extent)<-1.e-5;
+}
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=count) return;
+    Cluster page=pages[i];
+    vec3 center=(page.lo+page.hi)*.5,extent=(page.hi-page.lo)*.5;
+    mat4 m=transpose(camera);
+    // Vulkan clip volume: -w..w for x/y, 0..w for z.
+    if(outside(m[3]+m[0],center,extent)||outside(m[3]-m[0],center,extent)||
+       outside(m[3]+m[1],center,extent)||outside(m[3]-m[1],center,extent)||
+       outside(m[2],center,extent)||outside(m[3]-m[2],center,extent)){
+        commands[i]=Command(uvec4(0),uvec4(0));
+        return;
+    }
+    float nearest=dot(m[3],vec4(center,1.))-dot(abs(m[3].xyz),extent);
+    float scale=.5*max(resolution.x*length(m[0].xyz),resolution.y*length(m[1].xyz));
+    bool request=page.baseCount<page.detailCount &&
+        (tolerance==0. || page.error*scale>tolerance*max(0.,nearest));
+    bool detailed=request && page.detailFirst!=0xffffffffu;
+    uint first=detailed?page.detailFirst:page.baseFirst;
+    uint size=detailed?page.detailCount:page.baseCount;
+    commands[i]=Command(uvec4(size,1,first,0),uvec4(request,request&&!detailed,0,0));
+}

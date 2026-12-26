@@ -7,7 +7,7 @@ unsafe {
     using var api=Shaderc.GetApi();
     var compiler=api.CompilerInitialize();
     try {
-        foreach(var file in new[]{"sky.vert","sky.frag","probe.comp","screen.comp","denoise.comp","compose.comp","world.frag","software.frag","hardware.frag","world.vert","shadow.vert","grid.vert","grid.frag"}) {
+        foreach(var file in new[]{"geometry.comp","sky.vert","sky.frag","probe.comp","screen.comp","denoise.comp","compose.comp","world.frag","software.frag","hardware.frag","world.vert","shadow.vert","grid.vert","grid.frag"}) {
             bool hardware=file=="hardware.frag", software=file=="software.frag";
             var source=File.ReadAllText(hardware||software?"world.frag":file);
             if(hardware||software)

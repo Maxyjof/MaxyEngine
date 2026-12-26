@@ -52,6 +52,7 @@ sealed partial class Viewport : Control, IDisposable
     readonly Dictionary<string, Vertex[]> prefabGeometry = [];
     WriteableBitmap? bitmap;
     Document? drawn;
+    StaticMesh? editMesh;
     Matrix4x4 drawnCamera;
     bool drawnGrid, drawnGame, drawnTab;
     double drawnTime;
@@ -84,9 +85,13 @@ sealed partial class Viewport : Control, IDisposable
     public bool Cached { get; private set; }
     private int settleFrames;
     public int ScreenHistoryLength => renderer.ScreenHistoryLength;
-    public void RefineLighting()
+    public bool SupportsVirtualGeometry => renderer.SupportsVirtualGeometry;
+    public bool GeometryPending { get; private set; }
+    public GeometryStats Geometry { get; private set; }
+    public int SubmittedTriangles => Geometry.Active ? Geometry.Triangles : TriangleCount;
+    public void RefineFrame()
     {
-        if (settleFrames > 0) InvalidateVisual();
+        if (settleFrames > 0 || GeometryPending) InvalidateVisual();
     }
     public string Adapter => renderer.Adapter;
     public bool SupportsRealtimeGI => renderer.SupportsRealtimeGI;
@@ -648,6 +653,7 @@ sealed partial class Viewport : Control, IDisposable
         Cached = spacing == renderer.GridSpacing && ReferenceEquals(drawn, Scene) && camera == drawnCamera && drawnTab == GameTab && grid == drawnGrid && drawnGame == (Game != null) && (Game == null || drawnTime == Time);
         // Let the temporal filter converge for eight frames after the last camera or scene change.
         if (!Cached) settleFrames = Lighting.Denoise && Lighting.ScreenGI && Lighting.RealtimeGI ? 7 : 0;
+        else if (GeometryPending) Cached = false;
         else if (settleFrames > 0) { settleFrames--; Cached = false; }
         if (!Cached)
         {
@@ -655,19 +661,38 @@ sealed partial class Viewport : Control, IDisposable
             renderer.GiFocus = GameTab ? Vector3.Zero : Target;
             long revision = FrameData.Revision;
             long begin = Stopwatch.GetTimestamp();
-            var mesh = Game != null ? FrameData.Read(module, Scene, Game, Time)
-                : CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false));
+            // The editor evaluates an immutable document at time zero. Reuse that snapshot
+            // through camera changes and page refinement, independently of thumbnail draws.
+            Span<Vertex> mesh = default;
+            if (Game == null && Lighting.VirtualGeometry)
+            {
+                if (editMesh == null || !ReferenceEquals(drawn, Scene))
+                    editMesh = new StaticMesh(CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false)));
+            }
+            else
+            {
+                editMesh = null;
+                mesh = Game != null ? FrameData.Read(module, Scene, Game, Time)
+                    : CollectionsMarshal.AsSpan(module.Build(Scene, null, 0, false));
+            }
             LastRevision = Game == null ? 0 : FrameData.Revision;
             MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             using (var frame = bitmap!.Lock())
-                renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: false);
+            {
+                if (editMesh != null)
+                    renderer.Draw(editMesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
+                else
+                    renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes);
+            }
             if (renderer.ScreenHistoryLength == 0) settleFrames = 0;
             // Thumbnails share the renderer. Keep statistics from the viewport draw.
             ReflectionsActive = renderer.ReflectionsActive;
             UsingHardwareRayTracing = renderer.UsingHardwareRayTracing;
+            Geometry = renderer.Geometry;
+            GeometryPending = renderer.GeometryPending;
             UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;
             VoxelBytes = renderer.LastVoxelBytes + renderer.LastFarVoxelBytes;
-            TriangleCount = mesh.Length / 3; RenderedFrames++;
+            TriangleCount = (editMesh?.VertexCount ?? mesh.Length) / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             drawn = Scene; drawnTab = GameTab; drawnCamera = camera; drawnGrid = grid; drawnGame = Game != null; drawnTime = Time;
         }

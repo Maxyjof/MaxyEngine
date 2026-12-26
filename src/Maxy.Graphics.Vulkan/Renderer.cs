@@ -9,6 +9,13 @@ namespace Maxy.Rendering;
 public readonly record struct Vertex(Vector3 Position, Vector3 Color, float Metallic = 0,
     float Roughness = .7f, Vector3 Normal = default);
 
+/// <summary>An immutable world-space snapshot reusable across camera and lighting edits.</summary>
+public sealed class StaticMesh(ReadOnlySpan<Vertex> vertices)
+{
+    internal readonly Vertex[] Data = vertices.ToArray();
+    public int VertexCount => Data.Length;
+}
+
 /// <summary>One Vulkan 1.3 offscreen renderer. Calls and disposal must be serialized on the owner thread.</summary>
 public sealed unsafe partial class Renderer : IDisposable
 {
@@ -34,6 +41,7 @@ public sealed unsafe partial class Renderer : IDisposable
     private DescriptorSet set;
     private Sampler sampler;
     private HostBuffer vertices, uniforms, output;
+    private StaticMesh? uploadedMesh;
     private Texture lightMap, color, depth;
     private int width, height;
     private bool disposed;
@@ -48,10 +56,15 @@ public sealed unsafe partial class Renderer : IDisposable
     } = 1;
     private bool supportsCompute;
 
+    /// <summary>Sum of live VkDeviceMemory allocations, including mapped host-visible buffers.
+    /// Excludes driver-internal allocations and managed scene data.</summary>
+    public ulong AllocatedBytes { get; private set; }
+
     private struct HostBuffer
     {
         public Buffer Handle;
         public DeviceMemory Memory;
+        public ulong AllocationBytes;
         public void* Address;
         public ulong Size;
     }
@@ -60,6 +73,7 @@ public sealed unsafe partial class Renderer : IDisposable
     {
         public Image Image;
         public DeviceMemory Memory;
+        public ulong AllocationBytes;
         public ImageView View;
         public ImageSubresourceRange Range;
     }
@@ -108,6 +122,7 @@ public sealed unsafe partial class Renderer : IDisposable
                     if (priorityScore <= best || (families[i].QueueFlags & QueueFlags.GraphicsBit) == 0) continue;
                     best = priorityScore;
                     gpu = candidate;
+                    geometryDrawLimit = features.Features.MultiDrawIndirect ? properties.Limits.MaxDrawIndirectCount : 1;
                     storageLimit = properties.Limits.MaxStorageBufferRange;
                     Adapter = Marshal.PtrToStringUTF8((nint)properties.DeviceName) ?? "Vulkan";
                     family = (uint)i;
@@ -122,7 +137,8 @@ public sealed unsafe partial class Renderer : IDisposable
             float priority = 1;
             DeviceQueueCreateInfo q = new() { SType = StructureType.DeviceQueueCreateInfo, QueueCount = 1, QueueFamilyIndex = family, PQueuePriorities = &priority };
             PhysicalDeviceVulkan13Features required = new() { SType = StructureType.PhysicalDeviceVulkan13Features, DynamicRendering = true };
-            DeviceCreateInfo dc = new() { SType = StructureType.DeviceCreateInfo, PNext = &required, PQueueCreateInfos = &q, QueueCreateInfoCount = 1 };
+            PhysicalDeviceFeatures enabled = new() { MultiDrawIndirect = geometryDrawLimit > 1 };
+            DeviceCreateInfo dc = new() { SType = StructureType.DeviceCreateInfo, PEnabledFeatures = &enabled, PNext = &required, PQueueCreateInfos = &q, QueueCreateInfoCount = 1 };
             if (!allowRayQuery || !supportsCompute || !TryCreateRayDevice(dc))
                 Check(vk.CreateDevice(gpu, in dc, null, out device));
             vk.CurrentDevice = device;
@@ -159,6 +175,7 @@ public sealed unsafe partial class Renderer : IDisposable
             MemoryAllocateFlagsInfo address = new() { SType = StructureType.MemoryAllocateFlagsInfo, Flags = MemoryAllocateFlags.DeviceAddressBit };
             if (deviceAddress) ai.PNext = &address;
             Check(vk.AllocateMemory(device, in ai, null, out var memory));
+            AllocatedBytes += req.Size;
             return memory;
         }
         throw new NotSupportedException("No memory type for " + flags);
@@ -175,13 +192,15 @@ public sealed unsafe partial class Renderer : IDisposable
             const MemoryPropertyFlags mapped = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
             var preferred = local ? MemoryPropertyFlags.DeviceLocalBit : mapped | (usage switch
             {
-                BufferUsageFlags.TransferDstBit | BufferUsageFlags.StorageBufferBit => MemoryPropertyFlags.HostCachedBit,
+                BufferUsageFlags.TransferDstBit | BufferUsageFlags.StorageBufferBit or
+                BufferUsageFlags.IndirectBufferBit | BufferUsageFlags.StorageBufferBit => MemoryPropertyFlags.HostCachedBit,
                 BufferUsageFlags.StorageBufferBit => MemoryPropertyFlags.DeviceLocalBit,
                 _ => 0
             });
             bool address = (usage & BufferUsageFlags.ShaderDeviceAddressBit) != 0;
             try { b.Memory = Allocate(req, preferred, address); }
             catch (NotSupportedException) when (preferred != mapped) { b.Memory = Allocate(req, mapped, address); }
+            b.AllocationBytes = req.Size;
             Check(vk.BindBufferMemory(device, b.Handle, b.Memory, 0));
             if (!local) Check(vk.MapMemory(device, b.Memory, 0, bytes, 0, &b.Address));
             return b;
@@ -209,6 +228,7 @@ public sealed unsafe partial class Renderer : IDisposable
             Check(vk.CreateImage(device, in ci, null, out t.Image));
             vk.GetImageMemoryRequirements(device, t.Image, out var req);
             t.Memory = Allocate(req, MemoryPropertyFlags.DeviceLocalBit);
+            t.AllocationBytes = req.Size;
             Check(vk.BindImageMemory(device, t.Image, t.Memory, 0));
             t.Range = new(z ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit, 0, 1, 0, 1);
             ImageViewCreateInfo vi = new()
@@ -230,6 +250,7 @@ public sealed unsafe partial class Renderer : IDisposable
         if (b.Address != null) vk.UnmapMemory(device, b.Memory);
         vk.DestroyBuffer(device, b.Handle, null);
         vk.FreeMemory(device, b.Memory, null);
+        AllocatedBytes -= b.AllocationBytes;
         b = default;
     }
     private void Release(ref Texture t)
@@ -237,6 +258,7 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.DestroyImageView(device, t.View, null);
         vk.DestroyImage(device, t.Image, null);
         vk.FreeMemory(device, t.Memory, null);
+        AllocatedBytes -= t.AllocationBytes;
         t = default;
     }
 
@@ -247,6 +269,7 @@ public sealed unsafe partial class Renderer : IDisposable
         if (device.Handle != 0)
         {
             vk.DeviceWaitIdle(device);
+            DisposeGeometry();
             DisposeReflections();
             DisposeScreen();
             vk.DestroyCommandPool(device, pool, null);
@@ -324,7 +347,8 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdSetViewport(cmd, 0, 1, in viewport);
         vk.CmdSetScissor(cmd, 0, 1, in region);
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : activeWorldPipeline);
-        if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
+        if (!shadow && Geometry.Active) geometryDraws = DrawGeometry(meshlets.Length);
+        else if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
         if (!shadow && !transparent && !preview)
         {
             vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, skyPipeline);
@@ -342,6 +366,13 @@ public sealed unsafe partial class Renderer : IDisposable
         => Draw(mesh, camera, distance, grid, w, h, dest, pitch, false);
 
     public void Draw(ReadOnlySpan<Vertex> mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch, bool transparent)
+        => DrawFrame(mesh, null, camera, distance, grid, w, h, dest, pitch, transparent);
+
+    public void Draw(StaticMesh mesh, Matrix4x4 camera, float distance, bool grid, int w, int h, nint dest, int pitch)
+        => DrawFrame(mesh.Data, mesh, camera, distance, grid, w, h, dest, pitch, false);
+
+    private void DrawFrame(ReadOnlySpan<Vertex> mesh, StaticMesh? snapshot, Matrix4x4 camera, float distance,
+        bool grid, int w, int h, nint dest, int pitch, bool transparent)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || pitch < w * 4 || dest == 0) throw new ArgumentException("Invalid BGRA output surface");
@@ -355,7 +386,10 @@ public sealed unsafe partial class Renderer : IDisposable
             output = NewBuffer((ulong)w * (ulong)h * 4, BufferUsageFlags.TransferDstBit | BufferUsageFlags.StorageBufferBit);
             width = w; height = h;
         }
-        ulong bytes = (ulong)mesh.Length * (ulong)sizeof(Vertex);
+        Lighting.Validate();
+        bool preview = distance < 0 || transparent;
+        bool fullStream = PrepareGeometry(mesh, snapshot, preview);
+        ulong bytes = fullStream ? (ulong)mesh.Length * (ulong)sizeof(Vertex) : 0;
         if (vertices.Size < bytes)
         {
             Release(ref vertices);
@@ -363,8 +397,12 @@ public sealed unsafe partial class Renderer : IDisposable
                 BufferUsageFlags.VertexBufferBit | BufferUsageFlags.StorageBufferBit |
                 (SupportsRayQuery ? BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr : 0));
         }
-        if (bytes != 0)
+        if (!fullStream && vertices.Size != 0) Release(ref vertices);
+        if (bytes != 0 && (snapshot == null || snapshot != uploadedMesh) &&
+            (!Geometry.Active || geometryChanged || !fullStreamCached))
             fixed (Vertex* src = mesh) System.Buffer.MemoryCopy(src, vertices.Address, vertices.Size, bytes);
+        uploadedMesh = fullStream ? snapshot : null;
+        fullStreamCached = Geometry.Active && fullStream;
         // Numerics uses row vectors. The matching transposed GLSL matrices are column-major.
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
@@ -385,6 +423,7 @@ public sealed unsafe partial class Renderer : IDisposable
             vk.CmdResetQueryPool(cmd, timestamps, 0, 2);
             vk.CmdWriteTimestamp(cmd, PipelineStageFlags.TopOfPipeBit, timestamps, 0);
         }
+        if (Geometry.Active) RecordGeometry(meshlets.Length);
         if (UsingHardwareRayTracing) BuildRayScene();
         ulong offset = 0;
         if (bytes != 0) vk.CmdBindVertexBuffers(cmd, 0, 1, in vertices.Handle, in offset);
@@ -427,6 +466,7 @@ public sealed unsafe partial class Renderer : IDisposable
         Check(vk.ResetFences(device, 1, in fence));
         Check(vk.QueueSubmit(queue, 1, in submit, fence));
         Check(vk.WaitForFences(device, 1, in fence, true, ulong.MaxValue));
+        if (Geometry.Active) ReadGeometryFeedback();
         // The existing readback fence also guarantees query completion. Do not insert an extra wait.
         GpuMilliseconds = null;
         if (timestamps.Handle != 0)

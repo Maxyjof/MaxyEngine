@@ -11,7 +11,9 @@
 | 3 | 级联网格、距离场加速、远距离 GI | 超出原覆盖区仍有可测反弹，跨级联和传送时不沿用错误数据，距离场与保守参考对比 | [实测记录](27-Cascades.md) |
 | 4 | 深度与重建法线、屏幕追踪、历史重投影、时空降噪 | 镜头静止时方差、物体运动与遮挡变化、相机跳切清历史、屏幕外回退 | [实测记录](29-ScreenGI.md) |
 | 5 | 物理材质、实时反射、可选硬件加速光追 | 粗糙度和金属度球阵、镜面屏幕内外物体、光追设备和强制软件回退对照、动态实例更新 | [首轮实测](30-Pbr-Reflections.md)，当前动态几何整场重建 |
-| 6 | Meshlet 分簇、层级简化、GPU 可见性与间接绘制、按需流送 | 高面数场景前进后退，记录提交三角形、绘制批次、驻留内存、流送缺页与回退，确认阴影和 GI 不因可见性剔除丢失 | 待完成 |
+| 6 | Meshlet 分簇、层级简化、GPU 可见性与间接绘制、按需流送 | 高面数场景前进后退，记录提交三角形、绘制批次、驻留内存、流送缺页与回退，确认阴影和 GI 不因可见性剔除丢失 | [实测记录](31-VirtualGeometry.md)，两级 CPU 到 Vulkan 页流送 |
+
+六阶段已在本机通过当前验收。合并后的独立播放器分配、时间分布和后续工程限制见[六阶段联测](31-VirtualGeometry.md#六阶段联测)。
 
 ## 执行规则
 
@@ -24,5 +26,6 @@
 - 在仓库根运行 `dotnet run -c Release --file tests/Verify-Lighting.cs` 和 `dotnet run -c Release --file tests/Verify-ProbeChanges.cs`。着色器须先在 Shaders 目录用 `dotnet run --file Compile.cs` 更新。
 - 运行 `dotnet run -c Release --file tests/Verify-Cascades.cs` 和 `dotnet run -c Release --file tests/Verify-ScreenGI.cs`，检查远近级联与时间稳定性。
 - 按[物理材质与反射](30-Pbr-Reflections.md)运行球阵、反射、强制软件及播放器后端对照。
+- 按[虚拟几何](31-VirtualGeometry.md)运行高面数展厅、页预算、光照保真及真实播放器组合测试。
 - 执行 `pwsh -NoProfile -File Develop.ps1 -BuildOnly`，用编译后的 Maxy.exe 运行 `--verify-welcome` 及 `--verify-all --inspect --layouts`。保留与场景、脚本、CLI、MCP、Native AOT 相关的回归。
 - [GI 研究依据](23-GI-Research.md)和[虚拟几何技术评估](24-VirtualGeometry.md)记录可复用项目与许可。新增依赖需区分代码、样例资产及发行许可。

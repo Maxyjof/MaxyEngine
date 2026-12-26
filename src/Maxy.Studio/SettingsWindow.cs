@@ -92,7 +92,15 @@ sealed partial class Studio
             try
             {
                 await Task.Delay(200);
-                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, "lighting-settings" => 8, _ => 0 });
+                await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 3, "lighting-settings" => 8, _ => 0 });
+                if (file == "quality-settings")
+                {
+                    if (!view.Lighting.VirtualGeometry) throw new Exception("虚拟几何预览未开启");
+                    var temp = Directory.CreateDirectory(Path.Combine(dir, "GeometryRoundtrip")).FullName;
+                    var draft = new BuildSettings { Lighting = view.Lighting };
+                    draft.Save(temp);
+                    if (BuildSettings.Load(temp) != draft) throw new Exception("虚拟几何设置磁盘回读不一致");
+                }
                 if (file == "lighting-settings")
                 {
                     if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true, Reflections: true, HardwareRayTracing: true })
@@ -250,6 +258,21 @@ sealed partial class Studio
             NumberSetting("目标帧率", "独立播放器每秒计划绘制的帧数。降低它可以减轻渲染负担，逻辑仍按 60 Hz 更新。", rate, "FPS", 1, 24, 240, 150),
             Setting("逻辑更新", "每秒执行 60 次固定步长更新，与画面刷新频率分开。", Value("固定 60 Hz")));
         qualityPage.Children.Add(Note("独立播放器保持窗口宽高比，按需降低内部分辨率。实际帧率取决于设备和负载。"));
+        var virtualGeometry = ToggleField("启用虚拟几何");
+        var errorPixels = Field();
+        var pageBudget = Field();
+        var errorDraft = new DraftNumber(errorPixels, false);
+        var pagesDraft = new DraftNumber(pageBudget);
+        const string geometryHelp = "将三角形分簇，交给 GPU 判断可见性并间接绘制。细节按需加载，阴影和间接光仍使用完整场景。";
+        Help(virtualGeometry, "虚拟几何", geometryHelp);
+        var geometryPath = Value(view.SupportsVirtualGeometry ? "本机支持 GPU 间接绘制" : "本机将使用常规绘制");
+        Help(geometryPath, "本机几何能力", "独立播放器会在启动时重新判断设备能力。");
+        var errorRow = NumberSetting("屏幕误差", "简化几何在画面中允许的投影误差。越小越精细，通常需要更多细节页。", errorPixels, "像素", .1f, 0, 32, 150);
+        var pagesRow = NumberSetting("细节页预算", "同时驻留的高精度几何页数上限。超出预算或等待加载时使用常驻的粗略几何。", pageBudget, "页", 1, 1, 8192, 150);
+        Section(qualityPage, "虚拟几何",
+            Setting("绘制方式", geometryHelp, Columns("138,*", virtualGeometry, geometryPath)),
+            errorRow, pagesRow);
+        qualityPage.Children.Add(Note("在游戏视图打开「统计」，可查看提交的三角形数量、可见簇与驻留页。"));
         Section(qualityPage, "运行行为",
             Setting("后台运行", "切换到其他窗口后仍继续运行游戏，可能增加后台功耗。", background),
             Setting("游戏界面", "控制独立播放器的游戏信息和操作提示。关闭后仍可看到暂停和结果界面。", hudEnabled),
@@ -390,6 +413,9 @@ sealed partial class Studio
         void Populate(BuildSettings settings)
         {
             var light = settings.Lighting;
+            virtualGeometry.IsChecked = light.VirtualGeometry;
+            errorDraft.Reset(light.GeometryError);
+            pagesDraft.Reset(light.GeometryPages);
             giMode.SelectedIndex = light.RealtimeGI ? 1 : 0;
             screenGI.IsChecked = light.ScreenGI;
             denoise.IsChecked = light.Denoise;
@@ -457,6 +483,11 @@ sealed partial class Studio
             save.IsEnabled = export.IsEnabled = false;
             showHints.IsEnabled = hudEnabled.IsChecked == true;
             // Keep invalid drafts editable even after switching off their effect.
+            bool geometry = virtualGeometry.IsChecked == true;
+            bool validError = errorDraft.TryFloat(out float pixels) && pixels is >= 0 and <= 32;
+            bool validPages = pagesDraft.TryInt(out int pages) && pages is >= 1 and <= 8192;
+            errorRow.IsEnabled = geometry || !validError;
+            pagesRow.IsEnabled = geometry || !validPages;
             bool realtime = giMode.SelectedIndex == 1;
             bool trace = realtime && screenGI.IsChecked == true;
             screenRow.IsEnabled = realtime;
@@ -473,6 +504,11 @@ sealed partial class Studio
             Help(summary, "播放器预览", previewHelp);
             if (loadError != null) { Warn(loadError); return null; }
             if (backend.SelectedIndex < 0) { Warn("请选择脚本后端。"); return null; }
+            if (!validError || !validPages)
+            {
+                Warn("请在质量与运行中填写 0 至 32 像素的误差和 1 至 8192 的整数页数。");
+                return null;
+            }
             if (!rateDraft.TryInt(out int fps) || limits.SelectedIndex < 0)
             {
                 Warn("请在质量与运行中选择渲染上限并填写整数帧率。");
@@ -495,6 +531,7 @@ sealed partial class Studio
             {
                 Lighting = new LightingSettings
                 {
+                    VirtualGeometry = geometry, GeometryError = pixels, GeometryPages = pages,
                     RealtimeGI = realtime, Sky = sky.IsChecked == true,
                     Reflections = reflections.IsChecked == true, HardwareRayTracing = hardware.IsChecked == true,
                     ScreenGI = screenGI.IsChecked == true, Denoise = denoise.IsChecked == true, ScreenStrength = gain,
@@ -554,8 +591,9 @@ sealed partial class Studio
             dialog.Close();
             if (runExport) ExportNow();
         }
-        foreach (var field in new[] { title, width, height, executable, rate, elevation, azimuth, sun, ambient, bounce, screenStrength, fog, exposure })
+        foreach (var field in new[] { title, width, height, executable, rate, errorPixels, pageBudget, elevation, azimuth, sun, ambient, bounce, screenStrength, fog, exposure })
             field.TextChanged += (_, _) => Check();
+        virtualGeometry.IsCheckedChanged += (_, _) => Check();
         giMode.SelectionChanged += (_, _) => Check();
         screenGI.IsCheckedChanged += (_, _) => Check();
         denoise.IsCheckedChanged += (_, _) => Check();
@@ -586,6 +624,7 @@ sealed partial class Studio
             var original = Check() ?? throw new InvalidDataException(message.Text);
             var custom = original with { Lighting = new LightingSettings
             {
+                VirtualGeometry = true, GeometryError = 1.5f, GeometryPages = 128,
                 RealtimeGI = true, Sky = false, SkyPreset = 2, Shadows = false, SunElevation = 66.5f,
                 ScreenGI = true, Denoise = false, ScreenStrength = 1.5f,
                 Reflections = true, HardwareRayTracing = true,
@@ -593,6 +632,20 @@ sealed partial class Studio
             }};
             Populate(custom);
             if (Check() != custom || view.Lighting != custom.Lighting) throw new Exception("环境设置预览与回读不一致");
+            if (!HasHelp(virtualGeometry) || !HasHelp(geometryPath)) throw new Exception("虚拟几何缺少提示");
+            errorPixels.Text = "33";
+            if (Check() != null || save.IsEnabled) throw new Exception("未拒绝过大的屏幕误差");
+            errorPixels.Text = "3/2";
+            pageBudget.Text = "5/2";
+            if (Check() != null || save.IsEnabled) throw new Exception("未拒绝非整数页数");
+            pageBudget.Text = "64*2";
+            if (Check() != custom) throw new Exception("虚拟几何表达式未正确计算");
+            virtualGeometry.IsChecked = false;
+            if (errorRow.IsEnabled || pagesRow.IsEnabled || view.Lighting != (custom.Lighting with { VirtualGeometry = false }))
+                throw new Exception("关闭虚拟几何时未保留细节参数");
+            virtualGeometry.IsChecked = true;
+            if (Check() != custom || !errorRow.IsEnabled || !pagesRow.IsEnabled)
+                throw new Exception("重新开启虚拟几何时丢失参数");
             if (!HasHelp(screenGI) || !HasHelp(denoise)) throw new Exception("屏幕追踪或降噪缺少提示");
             screenGI.IsChecked = false;
             if (view.Lighting != (custom.Lighting with { ScreenGI = false }) || denoise.IsEnabled || strengthRow.IsEnabled)
@@ -651,6 +704,7 @@ sealed partial class Studio
             if (Check() != original) throw new InvalidOperationException("设置回读不一致");
             if (previewNative) Populate(original with { Backend = BuildBackend.NativeAot });
         }
+        if (quality) virtualGeometry.IsChecked = true;
         if (lighting)
         {
             giMode.SelectedIndex = 1;
