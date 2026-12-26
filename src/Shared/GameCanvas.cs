@@ -240,7 +240,8 @@ public sealed class GameCanvas : Grid
         var view = Field(new Button
         {
             Background = Brush.Parse("#3B638F"), BorderThickness = default,
-            HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new(12,0)
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center, Padding = new(12,0)
         });
         view.Click += (_, _) => Dispatch(button.Clicked);
         bindings.Add(() => { if (!Equals(view.Content, button.Text)) view.Content = button.Text; });

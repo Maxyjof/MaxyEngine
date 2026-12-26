@@ -686,6 +686,13 @@ sealed partial class Studio
             foreach (var index in new[] { 0, 2, 4 })
             {
                 resolution.SelectedIndex = index;
+                await Task.Delay(85);
+                var button = (Button)canvas.ControlFor("apply")!;
+                var caption = button.GetVisualDescendants().OfType<TextBlock>().Single(t => Equals(t.Text, button.Content));
+                var center = caption.TranslatePoint(new Rect(caption.Bounds.Size).Center, button);
+                if (center is not { } c || caption.Bounds.Height <= 0 ||
+                    Math.Abs(c.Y - button.Bounds.Height / 2) > 1 || Math.Abs(c.X - button.Bounds.Width / 2) > 1)
+                    throw new Exception($"Off-center button caption at {index}: {center} / {button.Bounds.Size}");
                 foreach (var value in new[] { 0, 50, 100 })
                 {
                     slider.Value = value;
