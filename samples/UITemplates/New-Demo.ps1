@@ -1,0 +1,16 @@
+param([Parameter(Mandatory)][string]$Project)
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath $Project) { throw '请选择不存在的目录。' }
+$studio = (Resolve-Path "$PSScriptRoot/../../src/Maxy.Studio/bin/Release/net10.0/win-x64").Path
+& "$studio/Tools/Cli/Maxy.Cli.exe" new --template gallery --project $Project
+if ($LASTEXITCODE) { throw '模板创建失败。' }
+$root = (Resolve-Path -LiteralPath $Project).Path
+Copy-Item "$PSScriptRoot/UI.layout.json" $root
+$game = "$root/Code/GameModule.cs"
+$code = [IO.File]::ReadAllText($game)
+$members = [IO.File]::ReadAllText("$PSScriptRoot/Controller.cs.txt")
+$pattern = 'class Tour : ILiveEditSession, ILookInput\s*\{'
+if ($code -notmatch $pattern) { throw '找不到展厅游戏会话。' }
+[IO.File]::WriteAllText($game, ($code -replace $pattern, ("class Tour : ILiveEditSession, ILookInput, IUiController`n    {`n" + $members)))
+dotnet build "$root/Code/Game.csproj" -c Release
+if ($LASTEXITCODE) { throw '示例编译失败。' }

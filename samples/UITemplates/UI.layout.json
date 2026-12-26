@@ -1,0 +1,78 @@
+{
+  "Templates": [
+    {
+      "Id": "card",
+      "Kind": "Panel",
+      "Name": "状态卡",
+      "Width": 136,
+      "Padding": 10,
+      "Spacing": 7,
+      "Background": "#F01C2531",
+      "Children": [
+        {
+          "Id": "name",
+          "Kind": "Label",
+          "Name": "名称",
+          "Text": "小小访客",
+          "Bold": true
+        },
+        {
+          "Id": "hp",
+          "Kind": "Progress",
+          "Name": "生命值",
+          "Value": 78
+        },
+        {
+          "Id": "heal",
+          "Kind": "Button",
+          "Name": "恢复",
+          "Text": "恢复  +10"
+        }
+      ]
+    }
+  ],
+  "Panels": [
+    {
+      "Id": "visitor",
+      "TemplateId": "card",
+      "Kind": "Panel",
+      "Name": "访客",
+      "Width": 136,
+      "Padding": 10,
+      "Spacing": 7,
+      "Background": "#F01C2531",
+      "WorldTarget": "10000000-0000-0000-0000-000000000001",
+      "WorldHeight": 1.85,
+      "Y": -6
+    },
+    {
+      "Id": "hud",
+      "Name": "操作面板",
+      "Kind": "Panel",
+      "Anchor": "TopLeft",
+      "Width": 168,
+      "Children": [
+        {
+          "Id": "title",
+          "Kind": "Label",
+          "Name": "标题",
+          "Text": "海岸展厅",
+          "Bold": true,
+          "FontSize": 17
+        },
+        {
+          "Id": "hint",
+          "Kind": "Label",
+          "Text": "W A S D    移动访客",
+          "Color": "#87D7BD"
+        },
+        {
+          "Id": "toggle",
+          "Kind": "Button",
+          "Name": "山谷开关",
+          "Text": "移除山谷标记"
+        }
+      ]
+    }
+  ]
+}

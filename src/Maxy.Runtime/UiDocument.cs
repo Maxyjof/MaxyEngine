@@ -20,6 +20,8 @@ public sealed record UiNode(
     public double? Height { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? WorldTarget { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TemplateId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public double WorldHeight { get; init; }
     public UI.Anchor Anchor { get; init; }
@@ -37,6 +39,8 @@ public sealed record UiNode(
 public interface IUiController
 {
     void OnUiReady(UI.Root root) { }
+    /// <summary>Called after OnUiReady for layouts containing reusable templates.</summary>
+    void OnUiTemplates(UiInstances instances) { }
     void OnUiEvent(string id, UI.Element element) { }
 }
 
@@ -45,12 +49,19 @@ public sealed class SessionUI
 {
     readonly IGameUI? source;
     readonly UI.Root? layout;
-    UI.Root? last, combined;
+    readonly UiInstances? instances;
+    UI.Root? last, lastInstances, combined;
 
     public SessionUI(string projectRoot, IPlaySession session)
     {
         source = session as IGameUI;
-        combined = layout = UiDocument.Load(projectRoot)?.Build(session as IUiController);
+        var document = UiDocument.Load(projectRoot);
+        combined = layout = document?.Build(session as IUiController);
+        if (document is { Templates.Length: > 0 } && session is IUiController controller)
+        {
+            instances = new UiInstances(document, controller, layout!, source);
+            controller.OnUiTemplates(instances);
+        }
     }
 
     public UI.Root? Current
@@ -58,10 +69,13 @@ public sealed class SessionUI
         get
         {
             var next = source?.Interface;
-            if (!ReferenceEquals(next, last))
+            var dynamicPanels = instances?.Current;
+            if (!ReferenceEquals(next, last) || !ReferenceEquals(dynamicPanels, lastInstances))
             {
+                instances?.CheckOverlay(next);
                 last = next;
-                combined = UI.Root.Combine(layout, next);
+                lastInstances = dynamicPanels;
+                combined = UI.Root.Combine(UI.Root.Combine(layout, dynamicPanels), next);
             }
             return combined;
         }
@@ -73,6 +87,7 @@ public sealed record UiDocument
     public const string FileName = "UI.layout.json";
     const int MaxBytes = 4 * 1024 * 1024;
     [JsonRequired] public UiNode[] Panels { get; init; } = [];
+    public UiNode[] Templates { get; init => field = value ?? []; } = [];
 
     static readonly ProjectJson Json = new(new JsonSerializerOptions(Document.Json)
     {
@@ -128,6 +143,18 @@ public sealed record UiDocument
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         if (Panels == null) throw new InvalidDataException("面板列表不能为空值。");
+        if (Templates.Length > 256) throw new InvalidDataException("模板数量超过 256 个。");
+        var costs = new Dictionary<string, int>(StringComparer.Ordinal);
+        var defining = true;
+        int total = 0;
+        foreach (var template in Templates)
+        {
+            ids.Clear();
+            Visit(template, 0);
+            if (!costs.TryAdd(template.Id, ids.Count - 1)) throw new InvalidDataException($"重复的模板 ID「{template.Id}」。");
+        }
+        defining = false;
+        ids.Clear();
         foreach (var panel in Panels) Visit(panel, 0);
 
         static bool In(double v, double low, double high) => v >= low && v <= high;
@@ -139,6 +166,14 @@ public sealed record UiDocument
             if (depth >= 24 || ids.Count >= 2048) throw new InvalidDataException("布局最多支持 24 层和 2048 个控件。");
             if (string.IsNullOrWhiteSpace(n.Id) || n.Id.Length > 128 || n.Id.Trim() != n.Id || n.Id.Any(char.IsControl))
                 throw new InvalidDataException("控件 ID 应为 1–128 个字符，不能含控制字符或首尾空白。");
+            if (n.Id.Contains('/')) throw new InvalidDataException("绑定 ID 不能含 /，此符号用于实例内的控件路径。");
+            if (n.TemplateId is { } key)
+            {
+                if (defining || depth != 0 || n.Children.Length != 0 || !costs.TryGetValue(key, out var cost))
+                    throw new InvalidDataException($"模板引用「{key}」无效。仅顶层空面板可以引用已有模板。");
+                total += cost;
+            }
+            if (++total > 16384) throw new InvalidDataException("模板展开后超过 16384 个控件。");
             if (!ids.Add(n.Id)) throw new InvalidDataException($"重复的控件 ID「{n.Id}」。");
             void Require(bool condition, string message)
             {
@@ -174,12 +209,34 @@ public sealed record UiDocument
     public UI.Root Build(IUiController? controller = null)
     {
         Validate();
-        var root = new UI.Root(Panels.Select(p => (UI.Panel)Create(p)).ToArray());
+        var root = new UI.Root(Panels.Select(p => BuildPanel(p, controller)).ToArray());
         controller?.OnUiReady(root);
         return root;
+    }
+
+    public UI.Panel Instantiate(string templateId, string instanceId, Guid? target = null, IUiController? controller = null)
+    {
+        var source = Templates.FirstOrDefault(n => n.Id == templateId)
+            ?? throw new ArgumentException($"找不到 UI 模板「{templateId}」。", nameof(templateId));
+        UiInstances.ValidateId(instanceId);
+        if (target == Guid.Empty) throw new ArgumentException("目标 ID 不能为空。", nameof(target));
+        new UiDocument { Templates = [source] }.Validate();
+        var panel = source with { Id = instanceId, WorldTarget = target ?? source.WorldTarget };
+        return BuildPanel(panel, controller, true);
+    }
+
+    UI.Panel BuildPanel(UiNode panel, IUiController? controller, bool scoped = false)
+    {
+        if (panel.TemplateId is { } key)
+        {
+            panel = panel with { Children = Templates.First(t => t.Id == key).Children };
+            scoped = true;
+        }
+        return (UI.Panel)Create(panel);
 
         UI.Element Create(UiNode node)
         {
+            if (scoped && !ReferenceEquals(node, panel)) node = node with { Id = $"{panel.Id}/{node.Id}" };
             UI.Element element = null!;
             void Notify() => controller?.OnUiEvent(node.Id, element);
             UI.Element[] Children() => node.Children.Select(Create).ToArray();

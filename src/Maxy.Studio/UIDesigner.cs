@@ -75,7 +75,7 @@ sealed partial class Studio
         const string Body = "2B2C2F", Head = "353639";
         static readonly (int Width, int Height)[] Sizes = [(960,540), (1280,720), (1920,1080), (1024,768), (540,960), (1080,1920)];
         readonly string root;
-        readonly Stack<(UiDocument Document, string? Selected)> undo = [], redo = [];
+        readonly Stack<Snapshot> undo = [], redo = [];
         readonly StackPanel tree = new();
         readonly Border properties = new();
         readonly GameCanvas canvas = new() { EditMode = true };
@@ -94,7 +94,7 @@ sealed partial class Studio
         readonly HashSet<string> collapsed = [];
         readonly string path;
         string? disk;
-        UiDocument document, saved;
+        UiDocument document, full, saved;
         string? selected;
         bool interactive, confirming;
         (UiNode Panel, Point Start, IPointer Pointer)? drag;
@@ -116,7 +116,7 @@ sealed partial class Studio
             root = owner.project.Root;
             path = Path.Combine(root, UiDocument.FileName);
             disk = ReadDisk();
-            document = saved = UiDocument.Load(root) ?? new();
+            document = full = saved = UiDocument.Load(root) ?? new();
             selected = document.Panels.FirstOrDefault()?.Id;
             Window = owner;
             var shell = new Grid { RowDefinitions = new("46,1,*,1,33") };
@@ -129,6 +129,8 @@ sealed partial class Studio
             tools.Children.Add(saveButton);
             tools.Children.Add(Tool(RefreshIcon, "重载", "从磁盘重新加载布局", Reload));
             tools.Children.Add(undoButton); tools.Children.Add(redoButton);
+            templates = Tool(StackIcon, "模板 ▾", "将当前面板设为模板、添加实例或编辑共享内容。", TemplateMenu);
+            tools.Children.Add(templates);
             var modes = Row(7);
             resolution = new ComboBox
             {
@@ -255,7 +257,7 @@ sealed partial class Studio
                     Make(UiKind.Button) with { Name = "应用设置", Id = "apply", Text = "应用设置" }
                 ]
             };
-            Change(new UiDocument { Panels = [hud, menu] }, menu.Id);
+            Change(document with { Panels = [hud, menu] }, menu.Id);
             Notify("示例只定义外观与初始值。通过 IUiController 绑定按钮和选项。");
         }
 
@@ -331,6 +333,7 @@ sealed partial class Studio
             var parent = kind == UiKind.Panel ? null :
                 item?.Node.Kind is UiKind.Panel or UiKind.Row or UiKind.Column ? item.Value.Node : item?.Parent;
             var n = Make(kind);
+            if (parent?.TemplateId != null) { Notify("请在模板菜单中编辑共享内容。", true); return; }
             if (parent != null) collapsed.Remove(parent.Id);
             if (parent == null)
             {
@@ -371,9 +374,15 @@ sealed partial class Studio
 
         void Change(UiDocument next, string? id, bool fromInspector = false)
         {
-            try { next.Validate(); }
+            UiDocument updated;
+            try
+            {
+                updated = ApplyDocument(next);
+                updated.Validate();
+            }
             catch (InvalidDataException ex) when (!fromInspector) { Notify(ex.Message, true); return; }
-            undo.Push((document, selected));
+            undo.Push(new(full, editing, selected));
+            full = updated;
             redo.Clear();
             document = next;
             selected = id;
@@ -387,15 +396,16 @@ sealed partial class Studio
             Change(Replace(old.Parent?.Id, siblings), node.Id, fromInspector);
         }
 
-        void History(Stack<(UiDocument Document, string? Selected)> from, Stack<(UiDocument Document, string? Selected)> to)
+        void History(Stack<Snapshot> from, Stack<Snapshot> to)
         {
             if (!from.TryPop(out var state)) return;
-            to.Push((document, selected));
-            (document, selected) = state;
+            to.Push(new(full, editing, selected));
+            (full, editing, selected) = state;
+            document = ActiveDocument();
             Refresh();
         }
 
-        internal bool Dirty => !ReferenceEquals(saved, document);
+        internal bool Dirty => !ReferenceEquals(saved, full);
         void Notify(string message, bool error = false)
         {
             status.Text = message;
@@ -413,7 +423,10 @@ sealed partial class Studio
             redoButton.IsEnabled = redo.Count != 0 && !interactive;
             preview.IsEnabled = document.Panels.Length > 0;
             saveButton.IsEnabled = Dirty;
-            file.Text = UiDocument.FileName + (Dirty ? "    •    未保存" : "");
+            templates.IsEnabled = !interactive;
+            file.Text = DocumentTitle;
+            Describe(templates, editing == null ? "制作模板、添加实例或编辑共享内容" : "点击返回主布局");
+            templates.Content = editing == null ? "模板 ▾" : "← 返回布局";
             Select(selected, inspector);
         }
 
@@ -430,6 +443,7 @@ sealed partial class Studio
                 var title = Label(string.IsNullOrEmpty(n.Name) ? caption : n.Name,
                     n.Visible ? White : Gray, 12, active);
                 title.TextTrimming = TextTrimming.CharacterEllipsis;
+                if (n.TemplateId != null) title.Text = "◇  " + title.Text;
                 var row = Btn("", () => Select(n.Id));
                 row.Height = 28;
                 row.Focusable = true;
@@ -486,7 +500,7 @@ sealed partial class Studio
             canvas.Focus();
             var point = e.GetPosition(canvas);
             var hit = canvas.HitElement(point);
-            var id = !string.IsNullOrEmpty(hit?.Id) ? hit.Id :
+            var id = !string.IsNullOrEmpty(hit?.Id) ? hit.Id.Split('/')[0] :
                 document.Panels.LastOrDefault(p => canvas.ElementBounds(p.Id)?.Contains(point) == true)?.Id;
             Select(id);
             if (Current() is not { } item) return;
@@ -568,10 +582,10 @@ sealed partial class Studio
             {
                 stage.Focus();
                 if (disk != ReadDisk()) throw new IOException("文件已在外部修改。请先重载以防覆盖。");
-                document.Save(root);
+                full.Save(root);
                 disk = ReadDisk();
-                saved = document;
-                file.Text = UiDocument.FileName;
+                saved = full;
+                file.Text = DocumentTitle;
                 saveButton.IsEnabled = false;
                 Notify("已保存    " + path);
             }
@@ -649,8 +663,9 @@ sealed partial class Studio
             {
                 if (Dirty && !await Confirm(false)) return;
                 var next = ReadDisk();
-                document = saved = UiDocument.Load(root) ?? new();
+                document = full = saved = UiDocument.Load(root) ?? new();
                 disk = next;
+                editing = null;
                 undo.Clear(); redo.Clear(); collapsed.Clear();
                 selected = document.Panels.FirstOrDefault()?.Id;
                 if (interactive) TogglePreview();
@@ -685,6 +700,19 @@ sealed partial class Studio
             Window.SetDesigning(false);
             Window.OpenUIDesigner();
             if (!ReferenceEquals(draft, document) || !Dirty || ReadyToPlay()) throw new Exception("UI draft lost");
+            MakeTemplate(document.Panels[0]);
+            var source = full.Templates.Single();
+            AddInstance(source);
+            var instance = selected!;
+            SwitchTemplate(source.Id);
+            Select("objective");
+            Edit(Current()!.Value, Current()!.Value.Node with { Text = "模板同步" }, false);
+            SwitchTemplate(null);
+            if (layout!.Find<UI.Label>("mission/objective")?.Text != "模板同步" ||
+                layout.Find<UI.Label>($"{instance}/objective")?.Text != "模板同步")
+                throw new Exception("Template propagation failed");
+            for (int i = 0; i < 3; i++) History(undo, redo);
+            if (!ReferenceEquals(full, draft) || editing != null) throw new Exception("Template undo failed");
             await VerifyTreeDrag();
             Add(UiKind.Label);
             Duplicate(); Reorder(-1); Delete();

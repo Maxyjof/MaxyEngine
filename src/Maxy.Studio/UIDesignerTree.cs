@@ -96,7 +96,7 @@ sealed partial class Studio
                          press.Source.Node.Kind != UiKind.Panel && y is >= .23 and <= .77;
             var parent = inside ? target.Node : target.Parent;
             if ((parent == null) != (press.Source.Node.Kind == UiKind.Panel) ||
-                parent != null && ContainsNode(press.Source.Node, parent))
+                parent != null && (parent.TemplateId != null || ContainsNode(press.Source.Node, parent)))
             {
                 Notify("面板只能在顶层，子控件不能移到顶层或自身内部。", true);
                 return null;

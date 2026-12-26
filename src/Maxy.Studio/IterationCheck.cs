@@ -55,7 +55,12 @@ sealed partial class Studio
                     await designer!.VerifyPlacement();
                     VerifyMarkerTargets();
                 }
-                shot(Program.Args.Contains("--verify-world-ui") ? "world-workspace" : "counter-workspace");
+                if (Program.Args.Contains("--verify-templates"))
+                {
+                    shot("templates-layout");
+                    await designer!.VerifyTemplateView(shot);
+                }
+                else shot(Program.Args.Contains("--verify-world-ui") ? "world-workspace" : "counter-workspace");
             }
             Toggle();
             await Wait(() => view.Game != null && view.Time > .2);
@@ -80,6 +85,34 @@ sealed partial class Studio
                 for (int i = 0; i < 440; i++) Simulate(view.Game!, -System.Numerics.Vector2.UnitX);
                 await Task.Delay(300);
                 if (Math.Abs(Marker().X - start.X) > 1) throw new Exception("Marker failed to return");
+            }
+            if (Program.Args.Contains("--verify-templates"))
+            {
+                Avalonia.Controls.Button Button(string id) => (Avalonia.Controls.Button)mainUI.ControlFor(id)!;
+                double Value(string id) => ((Avalonia.Controls.ProgressBar)mainUI.ControlFor(id + "/hp")!).Value;
+                static void Click(Avalonia.Controls.Button b) => b.RaiseEvent(
+                    new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                var retained = Button("coast/heal");
+                var stale = Button("valley/heal");
+                Click(retained);
+                if (Value("coast") != 45 || Value("valley") != 60 || Value("visitor") != 78)
+                    throw new Exception("Template values leaked");
+                Click(Button("visitor/heal"));
+                if (Value("visitor") != 88) throw new Exception("Static instance event");
+                Click(Button("toggle"));
+                await Wait(() => mainUI.ControlFor("valley/heal") == null);
+                await Task.Delay(160);
+                shot("templates-removed");
+                Click(Button("toggle"));
+                await Wait(() => mainUI.ControlFor("valley/heal") != null);
+                Click(stale);
+                if (!ReferenceEquals(retained, Button("coast/heal")) || ReferenceEquals(stale, Button("valley/heal"))
+                    || Value("valley") != 60 || Value("coast") != 45)
+                    throw new Exception("Template lost retained view or accepted stale callback");
+                Click(Button("valley/heal"));
+                if (Value("valley") != 70) throw new Exception("Recreated view lost callback");
+                await Task.Delay(200);
+                shot("templates-restored");
             }
             if (Program.Args.Contains("--verify-counter"))
             {

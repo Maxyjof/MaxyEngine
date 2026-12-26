@@ -272,6 +272,13 @@ sealed partial class Studio
         Toggle("可交互", "关闭后仍显示控件，但不响应用户操作。", node.Enabled, v => node with { Enabled = v });
         TextField("悬停提示", "玩家将鼠标停在控件上时显示的帮助文字。", () => node.Tooltip, s => node with { Tooltip = s });
 
+        if (node.TemplateId is { } template)
+        {
+            var link = Label($"模板  ·  {template}\n子项绑定  {node.Id}/控件ID", Mint, 12);
+            link.TextWrapping = TextWrapping.Wrap;
+            Help(link, "共享控件", "在顶部模板菜单中编辑共享内容。面板外观和位置由当前实例单独保存。");
+            fields.Children.Add(link);
+        }
         Section("布局");
         if (node.Kind == UiKind.Panel)
         {

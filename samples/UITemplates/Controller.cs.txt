@@ -1,0 +1,36 @@
+        private UiInstances cards = null!;
+        private GameUI.Root hudRoot = null!;
+
+        public void OnUiReady(GameUI.Root root) => hudRoot = root;
+        public void OnUiTemplates(UiInstances instances)
+        {
+            cards = instances;
+            AddCard("coast", "海岸", 35, "10000000-0000-0000-0000-000000000005");
+            AddValley();
+        }
+
+        private void AddValley() => AddCard("valley", "山谷", 60, "10000000-0000-0000-0000-000000000008");
+
+        private void AddCard(string id, string title, int hp, string target)
+        {
+            var card = cards.Add("card", id, Guid.Parse(target));
+            card.WorldHeight = 2.35;
+            card.Y = -8;
+            cards.Find<GameUI.Label>(id, "name")!.Text = title;
+            cards.Find<GameUI.Progress>(id, "hp")!.Value = hp;
+        }
+
+        public void OnUiEvent(string id, GameUI.Element control)
+        {
+            if (id == "toggle" && control is GameUI.Button button)
+            {
+                var removed = cards.Remove("valley");
+                if (!removed) AddValley();
+                button.Text = removed ? "添加山谷标记" : "移除山谷标记";
+            }
+            if (id.Split('/') is [var owner, "heal"])
+            {
+                var hp = cards.Find<GameUI.Progress>(owner, "hp") ?? hudRoot.Find<GameUI.Progress>($"{owner}/hp");
+                if (hp != null) hp.Value += 10;
+            }
+        }

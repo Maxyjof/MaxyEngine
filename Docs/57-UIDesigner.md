@@ -43,4 +43,4 @@ dotnet run -c Release --file tests/Verify-UiDocument.cs --artifacts-path work/ui
 & "$dir/Maxy.exe" --verify --verify-iteration
 ```
 
-文档与导出检查通过 25 项。Studio 迭代检查覆盖缩放画布上的拖动、撤销重做、预览和保存重载。另在有游戏回调的 UIPlayground 项目使用 `--verify --verify-game-ui --verify-ui-events --project "<项目目录>/Game.maxy"` 验证速度滑条、指示器、开始按钮及双视图状态。下一步完善多分辨率布局、画布缩放手柄和可复用布局。
+文档与导出检查通过 25 项。Studio 迭代检查覆盖缩放画布上的拖动、撤销重做、预览和保存重载。另在有游戏回调的 UIPlayground 项目使用 `--verify --verify-game-ui --verify-ui-events --project "<项目目录>/Game.maxy"` 验证速度滑条、指示器、开始按钮及双视图状态。可通过[模板与实例](60-UITemplates.md)复用控件。下一步完善多分辨率布局和画布缩放手柄。

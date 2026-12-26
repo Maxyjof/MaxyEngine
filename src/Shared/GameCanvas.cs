@@ -17,7 +17,17 @@ public sealed class GameCanvas : Grid
     static readonly IBrush Surface = Brush.Parse("#181D25");
     static readonly IBrush Accent = Brush.Parse("#69C9B2");
     static readonly IBrush Stroke = Brush.Parse("#48505D");
-    readonly List<Action> bindings = [];
+    // A root is a snapshot of membership. A panel object owns its live controls and callbacks.
+    sealed class PanelState(UI.Panel model)
+    {
+        public UI.Panel Model => model;
+        public Control View = null!;
+        public readonly List<Action> Bindings = [];
+        public readonly List<(Control View, UI.Element Model)> Controls = [];
+        public readonly List<Marker> Markers = [];
+    }
+
+    readonly List<PanelState> panels = [];
     readonly Dictionary<Control, UI.Element> elements = [];
     readonly Dictionary<string, Control> named = new(StringComparer.Ordinal);
     readonly List<Marker> markers = [];
@@ -130,7 +140,7 @@ public sealed class GameCanvas : Grid
         markers.Clear();
         indexedScene = null;
         targets.Clear();
-        bindings.Clear();
+        panels.Clear();
         named.Clear();
         elements.Clear();
         Children.Clear();
@@ -139,15 +149,48 @@ public sealed class GameCanvas : Grid
     public void Bind(UI.Root? root)
     {
         if (ReferenceEquals(current, root)) return;
-        ClearTree();
-        if (root == null) return;
+        if (root == null) { ClearTree(); return; }
+        current = null; // Suppress input events during visual-tree changes.
         try
         {
+            var available = new Dictionary<UI.Panel, Queue<PanelState>>(ReferenceEqualityComparer.Instance);
+            foreach (var state in panels)
+            {
+                if (!available.TryGetValue(state.Model, out var occurrences))
+                    available[state.Model] = occurrences = new();
+                occurrences.Enqueue(state);
+            }
+            panels.Clear();
+            elements.Clear();
+            named.Clear();
+            markers.Clear();
             foreach (var panel in root.Panels)
             {
-                var child = Create(panel);
-                child.IsHitTestVisible = !EditMode;
-                Children.Add(child);
+                if (!available.TryGetValue(panel, out var queue) || !queue.TryDequeue(out var state))
+                {
+                    state = new(panel);
+                    state.View = Create(panel, state);
+                    state.View.IsHitTestVisible = !EditMode;
+                }
+                panels.Add(state);
+                markers.AddRange(state.Markers);
+                foreach (var (view, model) in state.Controls)
+                {
+                    elements.Add(view, model);
+                    if (!string.IsNullOrEmpty(model.Id)) named[model.Id] = view;
+                }
+            }
+            if (!HasMarkers) { targets.Clear(); indexedScene = null; }
+
+            // Keep unchanged views attached so text focus, caret and pointer capture survive.
+            for (int i = Children.Count - 1; i >= 0; --i)
+                if (!elements.ContainsKey(Children[i])) Children.RemoveAt(i);
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var view = panels[i].View;
+                if (i < Children.Count && ReferenceEquals(Children[i], view)) continue;
+                if (view.Parent == null) Children.Insert(i, view);
+                else Children.Move(Children.IndexOf(view), i);
             }
             current = root;
             Refresh();
@@ -159,11 +202,11 @@ public sealed class GameCanvas : Grid
         }
     }
 
-    bool AcceptInput => !EditMode && !updating && current != null;
+    bool AcceptInput(Control sender) => !EditMode && !updating && current != null && elements.ContainsKey(sender);
 
-    void Dispatch(Action callback)
+    void Dispatch(Control view, Action callback)
     {
-        if (!AcceptInput) return;
+        if (!AcceptInput(view)) return;
         try { callback(); }
         catch (Exception ex)
         {
@@ -179,36 +222,33 @@ public sealed class GameCanvas : Grid
         updating = true;
         try
         {
-            foreach (var update in bindings) update();
+            foreach (var panel in panels)
+                foreach (var update in panel.Bindings) update();
         }
         finally { updating = false; }
     }
 
-    Control Create(UI.Element element)
+    Control Create(UI.Element element, PanelState state)
     {
         Control view = element switch
         {
-            UI.Panel panel => CreatePanel(panel),
-            UI.Layout layout => CreateLayout(layout),
-            UI.Label label => CreateLabel(label),
-            UI.Button button => CreateButton(button),
-            UI.Toggle toggle => CreateToggle(toggle),
-            UI.Input input => CreateInput(input),
-            UI.Slider slider => CreateSlider(slider),
-            UI.Progress progress => CreateProgress(progress),
-            UI.Dropdown dropdown => CreateDropdown(dropdown),
+            UI.Panel panel => CreatePanel(panel, state),
+            UI.Layout layout => CreateLayout(layout, state),
+            UI.Label label => CreateLabel(label, state),
+            UI.Button button => CreateButton(button, state),
+            UI.Toggle toggle => CreateToggle(toggle, state),
+            UI.Input input => CreateInput(input, state),
+            UI.Slider slider => CreateSlider(slider, state),
+            UI.Progress progress => CreateProgress(progress, state),
+            UI.Dropdown dropdown => CreateDropdown(dropdown, state),
             _ => throw new NotSupportedException($"不支持的游戏控件 {element.GetType().Name}")
         };
-        elements.Add(view, element);
-        if (!string.IsNullOrEmpty(element.Id))
-        {
-            view.Tag = element.Id;
-            named[element.Id] = view;
-        }
+        state.Controls.Add((view, element));
+        if (!string.IsNullOrEmpty(element.Id)) view.Tag = element.Id;
         if (!double.IsNaN(element.Width)) view.Width = element.Width;
         if (!double.IsNaN(element.Height)) view.Height = element.Height;
         if (element.Tooltip != null) ToolTip.SetTip(view, element.Tooltip);
-        bindings.Add(() =>
+        state.Bindings.Add(() =>
         {
             if (element is not UI.Panel { WorldTarget: not null } && view.IsVisible != element.Visible) view.IsVisible = element.Visible;
             if (view.IsEnabled != element.Enabled) view.IsEnabled = element.Enabled;
@@ -216,11 +256,11 @@ public sealed class GameCanvas : Grid
         return view;
     }
 
-    TranslateTransform Offset(UI.Panel panel)
+    TranslateTransform Offset(UI.Panel panel, PanelState state)
     {
         // Preserve the measured anchor and available size while dragging the panel.
         var translation = new TranslateTransform(panel.X, panel.Y);
-        bindings.Add(() =>
+        state.Bindings.Add(() =>
         {
             if (translation.X != panel.X) translation.X = panel.X;
             if (translation.Y != panel.Y) translation.Y = panel.Y;
@@ -228,20 +268,20 @@ public sealed class GameCanvas : Grid
         return translation;
     }
 
-    Border CreatePanel(UI.Panel panel)
+    Border CreatePanel(UI.Panel panel, PanelState state)
     {
-        if (!panel.WorldTarget.HasValue) return PanelView(panel, panel.Anchor, Offset(panel), panel.Margin);
+        if (!panel.WorldTarget.HasValue) return PanelView(panel, panel.Anchor, Offset(panel, state), panel.Margin, state);
         var translation = new TranslateTransform();
-        var view = PanelView(panel, UI.Anchor.BottomCenter, translation, 0);
+        var view = PanelView(panel, UI.Anchor.BottomCenter, translation, 0, state);
         var marker = new Marker(panel, view, translation);
-        markers.Add(marker);
-        bindings.Add(() => marker.Position(Bounds.Size));
+        state.Markers.Add(marker);
+        state.Bindings.Add(() => marker.Position(Bounds.Size));
         return view;
     }
 
-    Border PanelView(UI.Panel panel, UI.Anchor anchor, TranslateTransform transform, double margin) => new()
+    Border PanelView(UI.Panel panel, UI.Anchor anchor, TranslateTransform transform, double margin, PanelState state) => new()
     {
-        Child = Create(panel.Content),
+        Child = Create(panel.Content, state),
         RenderTransform = transform,
         Margin = new Thickness(margin),
         Padding = new Thickness(panel.Padding),
@@ -261,18 +301,18 @@ public sealed class GameCanvas : Grid
         }
     };
 
-    StackPanel CreateLayout(UI.Layout group)
+    StackPanel CreateLayout(UI.Layout group, PanelState state)
     {
         var stack = new StackPanel
         {
             Orientation = group is UI.Row ? Orientation.Horizontal : Orientation.Vertical,
             Spacing = group.Spacing
         };
-        foreach (var child in group.Children) stack.Children.Add(Create(child));
+        foreach (var child in group.Children) stack.Children.Add(Create(child, state));
         return stack;
     }
 
-    TextBlock CreateLabel(UI.Label label)
+    TextBlock CreateLabel(UI.Label label, PanelState state)
     {
         var text = new TextBlock
         {
@@ -280,7 +320,7 @@ public sealed class GameCanvas : Grid
             FontWeight = label.Bold ? FontWeight.SemiBold : FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
         };
-        bindings.Add(() => { if (text.Text != label.Text) text.Text = label.Text; });
+        state.Bindings.Add(() => { if (text.Text != label.Text) text.Text = label.Text; });
         return text;
     }
 
@@ -296,7 +336,7 @@ public sealed class GameCanvas : Grid
         return field;
     }
 
-    Button CreateButton(UI.Button button)
+    Button CreateButton(UI.Button button, PanelState state)
     {
         var view = Field(new Button
         {
@@ -304,21 +344,21 @@ public sealed class GameCanvas : Grid
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center, Padding = new(12,0)
         });
-        view.Click += (_, _) => Dispatch(button.Clicked);
-        bindings.Add(() => { if (!Equals(view.Content, button.Text)) view.Content = button.Text; });
+        view.Click += (_, _) => Dispatch(view, button.Clicked);
+        state.Bindings.Add(() => { if (!Equals(view.Content, button.Text)) view.Content = button.Text; });
         return view;
     }
 
-    CheckBox CreateToggle(UI.Toggle toggle)
+    CheckBox CreateToggle(UI.Toggle toggle, PanelState state)
     {
         var view = Field(new CheckBox { Padding = new(6,0,0,0) });
         view.IsCheckedChanged += (_, _) =>
         {
-            if (!AcceptInput || toggle.Value == view.IsChecked) return;
+            if (!AcceptInput(view) || toggle.Value == view.IsChecked) return;
             toggle.Value = view.IsChecked == true;
-            Dispatch(() => toggle.Changed?.Invoke(toggle.Value));
+            Dispatch(view, () => toggle.Changed?.Invoke(toggle.Value));
         };
-        bindings.Add(() =>
+        state.Bindings.Add(() =>
         {
             if (!Equals(view.Content, toggle.Text)) view.Content = toggle.Text;
             if (view.IsChecked != toggle.Value) view.IsChecked = toggle.Value;
@@ -326,7 +366,7 @@ public sealed class GameCanvas : Grid
         return view;
     }
 
-    Slider CreateSlider(UI.Slider slider)
+    Slider CreateSlider(UI.Slider slider, PanelState state)
     {
         // Fluent centers the thumb in a 40-DIP track. Field's 30-DIP box clips its bottom.
         var view = new Slider
@@ -336,26 +376,26 @@ public sealed class GameCanvas : Grid
         };
         view.ValueChanged += (_, _) =>
         {
-            if (!AcceptInput || slider.Value == view.Value) return;
+            if (!AcceptInput(view) || slider.Value == view.Value) return;
             slider.Value = view.Value;
-            Dispatch(() => slider.Changed?.Invoke(slider.Value));
+            Dispatch(view, () => slider.Changed?.Invoke(slider.Value));
         };
-        bindings.Add(() => { if (view.Value != slider.Value) view.Value = slider.Value; });
+        state.Bindings.Add(() => { if (view.Value != slider.Value) view.Value = slider.Value; });
         return view;
     }
 
-    ProgressBar CreateProgress(UI.Progress progress)
+    ProgressBar CreateProgress(UI.Progress progress, PanelState state)
     {
         var view = new ProgressBar
         {
             Maximum = progress.Max, Height = 6, MinHeight = 0, MinWidth = 48, CornerRadius = new(3),
             Background = Stroke, Foreground = Accent, VerticalAlignment = VerticalAlignment.Center
         };
-        bindings.Add(() => { if (view.Value != progress.Value) view.Value = progress.Value; });
+        state.Bindings.Add(() => { if (view.Value != progress.Value) view.Value = progress.Value; });
         return view;
     }
 
-    TextBox CreateInput(UI.Input input)
+    TextBox CreateInput(UI.Input input, PanelState state)
     {
         var view = Field(new TextBox
         {
@@ -364,15 +404,15 @@ public sealed class GameCanvas : Grid
         });
         view.PropertyChanged += (_, e) =>
         {
-            if (e.Property != TextBox.TextProperty || !AcceptInput || input.Value == view.Text) return;
+            if (e.Property != TextBox.TextProperty || !AcceptInput(view) || input.Value == view.Text) return;
             input.Value = view.Text ?? "";
-            Dispatch(() => input.Changed?.Invoke(input.Value));
+            Dispatch(view, () => input.Changed?.Invoke(input.Value));
         };
-        bindings.Add(() => { if (view.Text != input.Value) view.Text = input.Value; });
+        state.Bindings.Add(() => { if (view.Text != input.Value) view.Text = input.Value; });
         return view;
     }
 
-    ComboBox CreateDropdown(UI.Dropdown dropdown)
+    ComboBox CreateDropdown(UI.Dropdown dropdown, PanelState state)
     {
         var view = Field(new ComboBox
         {
@@ -381,11 +421,11 @@ public sealed class GameCanvas : Grid
         });
         view.SelectionChanged += (_, _) =>
         {
-            if (!AcceptInput || dropdown.Index == view.SelectedIndex) return;
+            if (!AcceptInput(view) || dropdown.Index == view.SelectedIndex) return;
             dropdown.Index = view.SelectedIndex;
-            Dispatch(() => dropdown.Changed?.Invoke(dropdown.Index));
+            Dispatch(view, () => dropdown.Changed?.Invoke(dropdown.Index));
         };
-        bindings.Add(() => { if (view.SelectedIndex != dropdown.Index) view.SelectedIndex = dropdown.Index; });
+        state.Bindings.Add(() => { if (view.SelectedIndex != dropdown.Index) view.SelectedIndex = dropdown.Index; });
         return view;
     }
 }
