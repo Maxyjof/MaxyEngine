@@ -27,6 +27,7 @@
     <Project Path="tests/Maxy.Mcp.Checks/Maxy.Mcp.Checks.csproj" />
     <Project Path="tests/Maxy.Native.Checks/Maxy.Native.Checks.csproj" />
     <Project Path="tests/Maxy.Navigation.Checks/Maxy.Navigation.Checks.csproj" />
+    <Project Path="tests/Maxy.Networking.Checks/Maxy.Networking.Checks.csproj" />
     <Project Path="tests/Maxy.Playback.Checks/Maxy.Playback.Checks.csproj" />
     <Project Path="tests/Maxy.Prefab.Checks/Maxy.Prefab.Checks.csproj" />
   </Folder>
