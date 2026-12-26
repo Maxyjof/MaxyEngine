@@ -196,7 +196,8 @@ sealed partial class Studio
                 var path = Label(sample ? Path.GetRelativePath(Program.Root, folder) : folder, "B8BAC5", 12);
                 path.TextTrimming = TextTrimming.CharacterEllipsis;
                 item.Children.Add(path);
-                var mark = Box(VectorIcon(Cube, "FFFFFF", 23), color, 11, 6);
+                var symbol = sample ? name switch { "Sandbox" => PictureIcon, "CubeRun" => GemIcon, "PhysicsPlayground" => StackIcon, _ => Cube } : File.Exists(Path.Combine(folder, "Code", "Game.csproj")) ? CodeIcon : Cube;
+                var mark = Box(VectorIcon(symbol, "FFFFFF", 23), color, 11, 6);
                 mark.VerticalAlignment = VerticalAlignment.Center;
                 var kind = available ? Label(hint, "C5C9D6", 12) : Label("路径失效", "F0B67B", 12);
                 var body = Columns("Auto,*,90", mark, item, kind);

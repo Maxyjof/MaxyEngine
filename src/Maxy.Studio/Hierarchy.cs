@@ -55,19 +55,7 @@ sealed partial class Studio
         HorizontalAlignment = HorizontalAlignment.Center
     };
 
-    static Control ObjectGlyph() => new Grid
-    {
-        Width = 14,
-        Height = 14,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Center,
-        Children =
-        {
-            new PathShape { Data = Geometry.Parse("M0 3 L7 0 14 3 7 6.5 Z"), Fill = Ink("E1E1E1") },
-            new PathShape { Data = Geometry.Parse("M0 4 L6.5 7.5 6.5 14 0 10.5 Z"), Fill = Ink("BDBDBD") },
-            new PathShape { Data = Geometry.Parse("M14 4 L7.5 7.5 7.5 14 14 10.5 Z"), Fill = Ink("959595") }
-        }
-    };
+
 
     void HierarchyMenu(Control anchor, bool row)
     {
@@ -94,7 +82,7 @@ sealed partial class Studio
         }
         foreach (var prefab in project.Module.Prefabs)
         {
-            var item = new MenuItem { Header = prefab.Title, Icon = ObjectGlyph() };
+            var item = new MenuItem { Header = prefab.Title, Icon = ObjectGlyph(prefab) };
             item.Click += (_, _) => { sceneFolded = false; Add(prefab); };
             options.Add(item);
         }
@@ -181,7 +169,7 @@ sealed partial class Studio
         var counter = Label(filter ? $"{matches.Count}/{nodes.Length}" : nodes.Length.ToString(), "A9A9A9", 11);
         var toggleScene = Twist(sceneFolded && !filter, () => { sceneFolded = !sceneFolded; Tree(); });
         toggleScene.IsEnabled = !filter;
-        var heading = Columns("16,20,*,Auto", toggleScene, VectorIcon("M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13", White, 13), root, counter);
+        var heading = Columns("16,20,*,Auto", toggleScene, VectorIcon(SceneIcon, White, 13), root, counter);
         heading.Height = 20;
         heading.Margin = new Thickness(5, 0, 8, 0);
         tree.Children.Add(Box(heading, "424242", 0));
@@ -214,12 +202,12 @@ sealed partial class Studio
                 else prefix.Children.Add(new Border { Width = 14 });
                 var name = Label(node.Name, selected ? "FFFFFF" : filter && !matches.Contains(node.Id) ? "9A9A9A" : "D5D5D5", 12);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var entry = Columns("18,*,Auto", ObjectGlyph(), name);
+                var entry = Columns("21,*,Auto", ObjectGlyph(p), name);
                 if (node.Components.Count != 0 || !string.IsNullOrEmpty(node.Script))
                 {
                     var scripts = node.Components.Keys.Select(k => k + (node.DisabledComponents.Contains(k) ? "（已禁用）" : ""))
                         .Append(node.Script).Where(k => !string.IsNullOrEmpty(k));
-                    var glyph = VectorIcon("M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16",
+                    var glyph = VectorIcon(CodeIcon,
                         node.DisabledComponents.Count == node.Components.Count && string.IsNullOrEmpty(node.Script) ? "979797" : "A5D6A9", 13);
                     ToolTip.SetTip(glyph, string.Join("  ·  ", scripts));
                     Put(entry, glyph, 2);

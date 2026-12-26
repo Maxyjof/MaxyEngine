@@ -127,8 +127,8 @@ sealed partial class Studio
             body.Add(Box(Label("运行中   ·   停止后还原临时修改", "BAD8FB", 11), "344A60", 5, 2));
 
         TextBox Number(Func<float> read, Action<float> apply) => InspectorNumber(() => read(), apply, Current);
-        const string axes = "M8 16 V1 M5 4 L8 1 11 4 M8 10 L16 14 M12 15 L16 14 15 10 M8 10 L1 14 M5 15 L1 14 2 10";
-        const string code = "M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16";
+        const string axes = AxesIcon;
+        const string code = CodeIcon;
         const string sliders = "M0 4 H4 M8 4 H16 M4 2 H8 V6 H4 Z M0 12 H9 M13 12 H16 M9 10 H13 V14 H9 Z";
         void Section(string name, string icon, string? command = null, Action? execute = null, string? behaviour = null)
         {

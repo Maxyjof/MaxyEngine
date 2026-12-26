@@ -328,8 +328,11 @@ sealed partial class Studio
             if (item is DirectoryInfo) return VectorIcon(folderIcon, "DABC83");
             return item.Extension.ToLowerInvariant() switch
             {
-                ".cs" or ".csproj" => VectorIcon("M5 3 L0 8 5 13 M11 3 L16 8 11 13 M10 0 L6 16", "A5D6A9"),
-                ".scene" => VectorIcon("M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13", "BBCBDF"),
+                ".cs" => VectorIcon(CodeIcon, "A5D6A9"),
+                ".csproj" => VectorIcon("M1 4H8L10 6H19V18H1Z M8 9L5 12L8 15 M12 9L15 12L12 15", "C4AEFF"),
+                ".maxy" => VectorIcon("M1 17L4 2L10 12L16 2L19 17", "A8B5FF"),
+                ".json" => VectorIcon("M7 1 Q4 1 4 5 V7 Q4 10 1 10 Q4 10 4 13 V15 Q4 19 7 19 M13 1 Q16 1 16 5 V7 Q16 10 19 10 Q16 10 16 13 V15 Q16 19 13 19", "E2C394"),
+                ".scene" => VectorIcon(SceneIcon, "BBCBDF"),
                 ".prefab" => VectorIcon(Cube, "89BDF2"),
                 _ => VectorIcon(fileIcon, Gray)
             };
@@ -376,11 +379,11 @@ sealed partial class Studio
             }
             toolbar.Children.Add(Flat("预制体", () => Go(null), Cube));
             toolbar.Children.Add(Flat("项目文件", () => Go(project.Root), folderIcon));
-            var refresh = Flat("", Files, RotatePath);
-            ToolTip.SetTip(refresh, "刷新资源");
+            var refresh = Flat("", Files, RefreshIcon);
+            Describe(refresh, "刷新资源");
             toolbar.Children.Add(refresh);
             var browse = Flat("", FolderInExplorer, "M8 1 H17 V10 M17 1 L7 11 M6 4 H2 V17 H14 V13");
-            ToolTip.SetTip(browse, "在资源管理器中打开文件夹");
+            Describe(browse, "在资源管理器中打开文件夹");
             toolbar.Children.Add(browse);
             ArrangeTools();
             Files();

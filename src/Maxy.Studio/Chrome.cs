@@ -8,6 +8,7 @@ namespace Maxy.Studio;
 
 sealed partial class Studio
 {
+    const string FlyHint = "透视飞行  右键 + WASD / QE     环绕  Alt + 左键     F1 帮助";
     const string PlayPath = "M4 2 L18 10 4 18 Z";
     const string PausePath = "M4 3 V17 M15 3 V17";
     const string BookPath = "M10 5 Q6 2 1 4 V17 Q6 15 10 18 Q14 15 19 17 V4 Q14 2 10 5 V18";
@@ -16,7 +17,7 @@ sealed partial class Studio
     const string DiskPath = "M2 2 H14 L18 6 V18 H2 Z M6 2 V8 H13 V2 M6 18 V12 H14 V18";
     const string ExportPath = "M10 12 V1 M5 6 L10 1 15 6 M2 10 V18 H18 V10";
     const string MovePath = "M10 1 V19 M1 10 H19 M6 5 L10 1 14 5 M6 15 L10 19 14 15 M5 6 L1 10 5 14 M15 6 L19 10 15 14";
-    const string RotatePath = "M2 9 A8 8 0 1 1 4 15 M2 3 V9 H8";
+    const string RotatePath = "M17 7 A8 8 0 1 0 17 14 M17 1 V7 H11 M8 10 H12 M10 8 V12";
     const string ScalePath = "M1 11 H9 V19 H1 Z M11 9 L19 1 M11 1 H19 V9 M1 8 V1 H8 M12 19 H19 V12";
     readonly TextBlock fileState = Label("", Gray, 12);
     readonly StackPanel rail = new() { Spacing = 1 };
@@ -50,8 +51,7 @@ sealed partial class Studio
         button.Background = primary ? Ink(Blue) : Ink("484848");
         button.Padding = new(7, 1); button.Height = 21; button.CornerRadius = new(2);
         button.BorderThickness = new(0);
-        ToolTip.SetTip(button, tip);
-        Avalonia.Automation.AutomationProperties.SetName(button, tip);
+        Describe(button, tip);
         return button;
     }
     void Transport()
@@ -65,16 +65,12 @@ sealed partial class Studio
         play.Background = Ink(running ? "336C9E" : "494949");
         pause.IsEnabled = running;
         pause.Opacity = running ? 1 : .42; pause.Background = Ink(paused ? Blue : "494949");
-        pause.Content = Symbol("M0 0 H3 V11 H0 Z M7 0 H10 V11 H7 Z", 10, 11);
+        pause.Content = paused ? Symbol(PlayPath, 10, 12) : Symbol("M0 0 H3 V11 H0 Z M7 0 H10 V11 H7 Z", 10, 11);
         advance.Content = Symbol("M0 0 L9 6 L0 12 Z M10 0 H12 V12 H10 Z", 12, 12);
-        void Describe(Button button, string tip)
-        {
-            ToolTip.SetTip(button, tip);
-            Avalonia.Automation.AutomationProperties.SetName(button, tip);
-        }
+
         Describe(play, (running ? "停止运行" : "运行项目") + "    Ctrl + P  /  F5");
         Describe(pause, (paused ? "继续" : "暂停") + "    Ctrl + Shift + P");
-        Describe(advance, "单帧步进    Ctrl + Alt + P");
+        Describe(advance, (running ? "前进一帧并暂停" : "启动并步进一帧") + "    Ctrl + Alt + P");
     }
     void Guide(bool visible)
     {
@@ -118,9 +114,10 @@ sealed partial class Studio
     }
     void BuildRail(Grid screen)
     {
-        foreach (var (name, icon, shortcut) in new[] { ("平移", "M3 9 L1 7 Q0 6 2 5 L6 9 V2 Q7 0 8 2 V7 1 Q10 0 11 1 V7 2 Q13 1 14 2 V8 5 Q16 4 17 6 V13 L14 18 H7 Z", "Q"), ("移动", MovePath, "W"), ("旋转", RotatePath, "E"), ("缩放", ScalePath, "R") })
+        foreach (var (name, icon, shortcut) in new[] { ("平移", HandIcon, "Q"), ("移动", MovePath, "W"), ("旋转", RotatePath, "E"), ("缩放", ScalePath, "R") })
         {
             var item = Command(icon, "", (shortcut == "Q" ? "手形工具" : name) + "   " + shortcut, () => toolShortcut(name));
+            item.Content = VectorIcon(icon, "EBEDF0", 16);
             item.Tag = name; item.Height = 25; item.Width = 30; item.Padding = new(4, 2);
             rail.Children.Add(item);
         }
@@ -128,7 +125,7 @@ sealed partial class Studio
         palette.BoxShadow = BoxShadows.Parse("0 2 5 0 #52000000");
         palette.VerticalAlignment = VerticalAlignment.Top; palette.HorizontalAlignment = HorizontalAlignment.Left;
         screen.Children.Add(palette);
-        navigation = Box(Label("透视飞行  右键 + WASD / QE     环绕  Alt + 左键     F1 帮助", White, 11), "DC272B30", 0, 3);
+        navigation = Box(Label(FlyHint, White, 11), "DC272B30", 0, 3);
         navigation.Padding = new(9, 5);
         navigation.IsHitTestVisible = false; navigation.Margin = new(9); navigation.VerticalAlignment = VerticalAlignment.Bottom;
         navigation.HorizontalAlignment = HorizontalAlignment.Left; screen.Children.Add(navigation);

@@ -84,6 +84,7 @@ sealed partial class Studio
         if (previous?.ShowGrid != preferences.ShowGrid)
         {
             view.GridVisible = preferences.ShowGrid;
+            Describe(gridButton, view.GridVisible ? "隐藏地面网格" : "显示地面网格");
             gridButton.Background = Ink(view.GridVisible ? Blue : "484848");
             view.InvalidateVisual();
         }
@@ -293,7 +294,7 @@ sealed partial class Studio
             sections.Add((title, title + " " + keywords, button, body));
             nav.Children.Add(button);
         }
-        AddPage("场景视图", Cube, "Scene 场景相机 飞行速度 鼠标灵敏度 网格 垂直视角 反转鼠标 Y 轴 常用导航 自由飞行 调整速度 环绕 平移 聚焦选中对象 WASD", scene);
+        AddPage("场景视图", SceneIcon, "Scene 场景相机 飞行速度 鼠标灵敏度 网格 垂直视角 反转鼠标 Y 轴 常用导航 自由飞行 调整速度 环绕 平移 聚焦选中对象 WASD", scene);
         AddPage("脚本与工具", "M6 4 L1 10 6 16 M14 4 L19 10 14 16 M12 1 L8 19", "Rider 路径 脚本编译 合并等待时间 防抖 C# 外部工具", scripts);
         AddPage("MCP 连接", "M5 1 V7 M15 1 V7 M2 7 H18 V10 Q18 16 10 16 Q2 16 2 10 Z M10 16 V20", "自动化 本地访问 客户端 编辑权限 当前会话 进程 指定此窗口 服务状态 自定义技能 --skills --pid", automation);
         void Filter()

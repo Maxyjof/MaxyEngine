@@ -148,19 +148,19 @@ sealed partial class Studio : Window
         actions.Children.Add(back); actions.Children.Add(forward); actions.Children.Add(Divider());
         actions.Children.Add(Command(DiskPath, "保存", "保存场景   Ctrl + S", () => Save()));
         actions.Children.Add(Command(BookPath, "入门", "快速入门   F1", () => Guide(!tutorial.IsVisible)));
-        actions.Children.Add(Command("M2 5H7 M11 5H18 M2 14H11 M15 14H18 M7 3H11V7H7Z M11 12H15V16H11Z", "", "偏好设置   ·   场景导航、Rider、MCP", ShowPreferences));
+        actions.Children.Add(Command(GearIcon, "", "偏好设置   ·   场景导航、Rider、MCP", ShowPreferences));
         var export = Command(ExportPath, "构建设置", "构建设置和导出选项", Export);
         export.Background = Ink("484848"); export.Margin = new Thickness(7, 0, 3, 0);
         actions.Children.Add(export);
         layoutChoice.Click += (_, _) => LayoutPopup(); layoutChoice.Height = 22; layoutChoice.Padding = new(7, 1); actions.Children.Add(layoutChoice);
 
         var tabs = Row(0);
-        sceneTab = Command(Cube, "场景", "编辑场景", () => Tab(false));
+        sceneTab = Command(SceneIcon, "场景", "编辑场景", () => Tab(false));
         gameTab = Command("M1 2 H19 V15 H1 Z M10 15 V19 M5 19 H15", "游戏", "预览游戏相机", () => Tab(true));
         tabs.Children.Add(sceneTab); tabs.Children.Add(gameTab);
         var tools = Row(2); tools.HorizontalAlignment = HorizontalAlignment.Left;
         gridButton = Command(GridPath, "网格", "地面网格", () => { });
-        gridButton.Click += (_, _) => { view.GridVisible = !view.GridVisible; gridButton.Background = view.GridVisible ? Ink("416181") : Ink("484848"); view.InvalidateVisual(); };
+        gridButton.Click += (_, _) => { view.GridVisible = !view.GridVisible; Describe(gridButton, view.GridVisible ? "隐藏地面网格" : "显示地面网格"); gridButton.Background = view.GridVisible ? Ink("416181") : Ink("484848"); view.InvalidateVisual(); };
         var projection = Btn("透视   ▾", () => { });
         projection.Padding = new(8, 1); projection.Height = 21; projection.Background = Ink("484848");
         projection.Click += (_, _) =>
@@ -172,6 +172,8 @@ sealed partial class Studio : Window
                 {
                     view.Orthographic = name != "透视";
                     if (name is "顶视" or "前视" or "右视") { view.Pitch = name == "顶视" ? 1.569f : .08f; view.Yaw = name == "右视" ? MathF.PI / 2 : 0; }
+                    if (navigation.Child is TextBlock guide)
+                        guide.Text = view.Orthographic ? "正交环绕  右键     平移  中键     F1 帮助" : FlyHint;
                     projection.Content = (view.Orthographic ? "正交" : "透视") + "   ▾"; view.InvalidateVisual();
                 }; menu.Items.Add(item);
             }
@@ -180,7 +182,7 @@ sealed partial class Studio : Window
         tools.Children.Add(projection);
         tools.Children.Add(gridButton);
         tools.Children.Add(Command(FocusPath, "", "聚焦选择   F", view.FrameSelection));
-        tools.Children.Add(Command(RotatePath, "复位", "重置相机", view.Reset));
+        tools.Children.Add(Command(HomeIcon, "复位", "恢复场景相机默认视角", view.Reset));
         toolShortcut = SetTool;
         var screen = new Grid { ClipToBounds = true }; screen.Children.Add(view);
         overlay = Box(hud, "DE181C29", 10, 6); help = Box(hint, "DE181C29", 8, 6);
@@ -194,9 +196,9 @@ sealed partial class Studio : Window
         var center = new Grid { RowDefinitions = new("23,24,*") };
         Put(center, Box(tabs, "2B2B2B", 0), 0);
         var sceneActions = Row(2); sceneActions.HorizontalAlignment = HorizontalAlignment.Right;
-        var gizmo = Command(Cube, "Gizmos", "显示或隐藏变换手柄", () => { });
-        gizmo.Click += (_, _) => { view.Gizmos = !view.Gizmos; gizmo.Background = Ink(view.Gizmos ? Blue : "505050"); view.InvalidateVisual(); };
-        gizmo.Background = Ink(Blue); sceneActions.Children.Add(gizmo);
+        var gizmo = Command(AxesIcon, "变换手柄", "显示或隐藏变换手柄", () => { });
+        gizmo.Click += (_, _) => { view.Gizmos = !view.Gizmos; Describe(gizmo, view.Gizmos ? "隐藏变换手柄" : "显示变换手柄"); gizmo.Background = Ink(view.Gizmos ? Blue : "505050"); view.InvalidateVisual(); };
+        Describe(gizmo, "隐藏变换手柄"); gizmo.Background = Ink(Blue); sceneActions.Children.Add(gizmo);
         sceneCommands = tools; sceneExtras = sceneActions;
         var sceneTools = Box(Columns("*,Auto", tools, sceneActions), "393939", 1);
         Put(center, sceneTools, 0, 1); Put(center, screen, 0, 2);
