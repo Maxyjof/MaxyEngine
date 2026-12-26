@@ -121,6 +121,8 @@ sealed partial class Studio
         var b = Btn("", run);
         b.Width = 14;
         b.Height = 18;
+        b.VerticalAlignment = VerticalAlignment.Center;
+        b.BorderThickness = new Thickness(0);
         b.Padding = new Thickness(0);
         b.Background = Brushes.Transparent;
         b.Content = TreeArrow(folded);

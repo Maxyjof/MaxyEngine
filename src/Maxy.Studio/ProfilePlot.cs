@@ -166,6 +166,7 @@ sealed partial class Studio
             if (history.Cursor != chosen) throw new Exception("Profile right key failed");
             await Task.Delay(130);
             using var shot = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height));
+            CheckAlignment(window, "profiler");
             shot.Render(window);
             shot.Save(Path.Combine(Program.Root, "Verification", project.ModuleName, "profiler.png"), new PngBitmapEncoderOptions());
             screenshot("profile-game");

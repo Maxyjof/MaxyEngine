@@ -16,8 +16,10 @@ sealed partial class Studio
     internal static Button ProportionButton(Func<bool> read, Action<bool> set, string hint = "等比缩放")
     {
         var button = Btn("", () => { });
-        button.Width = 22;
-        button.Height = 21;
+        button.Width = 20;
+        button.Height = 20;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.HorizontalAlignment = HorizontalAlignment.Center;
         button.MinHeight = button.MinWidth = 0;
         button.Padding = default;
         button.Focusable = true;
@@ -26,7 +28,7 @@ sealed partial class Studio
         {
             bool linked = read();
             button.Background = linked ? Ink("3B648A") : Brushes.Transparent;
-            button.Content = VectorIcon(linked ? LinkIcon : UnlinkIcon, linked ? White : Gray, 15);
+            button.Content = VectorIcon(linked ? LinkIcon : UnlinkIcon, linked ? White : Gray, 12);
             Describe(button, hint + (linked ? "已开启，点击解除" : "已关闭，点击锁定"));
         }
         button.Click += (_, _) => { set(!read()); Paint(); };

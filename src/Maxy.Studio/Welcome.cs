@@ -133,6 +133,7 @@ sealed partial class Studio
             {
                 await Task.Delay(300);
                 using var capture = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
+                CheckAlignment(this, "welcome");
                 capture.Render(this);
                 string dir = Directory.CreateDirectory(Path.Combine(Program.Root, "Verification")).FullName;
                 capture.Save(Path.Combine(dir, "welcome.png"), new PngBitmapEncoderOptions());

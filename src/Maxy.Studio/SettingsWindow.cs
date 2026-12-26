@@ -73,6 +73,7 @@ sealed partial class Studio
                 await Task.Delay(200);
                 await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, _ => 0 });
                 using var capture = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height));
+                CheckAlignment(dialog, file);
                 capture.Render(dialog);
                 capture.Save(Path.Combine(dir, file + ".png"), new PngBitmapEncoderOptions());
             }

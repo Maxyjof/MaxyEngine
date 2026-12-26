@@ -157,7 +157,8 @@ sealed partial class Studio
         {
             var button = Btn(title, run);
             button.Padding = new(6, 0);
-            button.Height = 21;
+            button.Height = 20;
+            button.VerticalAlignment = VerticalAlignment.Center;
             button.MinHeight = 0;
             button.Background = Ink("494949");
             Describe(button, tip);
@@ -179,7 +180,7 @@ sealed partial class Studio
         left.Children.Add(resolution);
         bool changing = false;
         var scale = new Slider { Minimum = Math.Log(.05), Maximum = Math.Log(10), Width = 284, Height = 40 };
-        var track = new Viewbox { Width = 142, Height = 20, Child = scale };
+        var track = new Viewbox { Width = 142, Height = 20, Child = scale, VerticalAlignment = VerticalAlignment.Center };
         scale.ValueChanged += (_, _) => { if (!changing) SetGameOutput(outputFormat, Math.Exp(scale.Value)); };
         scale.Focusable = false;
         ToolTip.SetTip(scale, "缩放游戏画面 · 滚轮缩放，中键拖动画面");

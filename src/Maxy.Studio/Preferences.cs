@@ -108,6 +108,7 @@ sealed partial class Studio
                 await Task.Delay(130);
                 await VerifySettingNumbers(window, section switch { "scene" => 2, "scripts" => 1, _ => 0 });
                 using var capture = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height));
+                CheckAlignment(window, section);
                 capture.Render(window);
                 capture.Save(Path.Combine(dir, $"preferences-{section}.png"), new PngBitmapEncoderOptions());
             }

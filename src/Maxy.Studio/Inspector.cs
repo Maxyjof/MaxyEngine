@@ -141,11 +141,12 @@ sealed partial class Studio
             var arrow = new Avalonia.Controls.Shapes.Path
             {
                 Fill = Ink(Gray),
-                Width = 9,
-                Height = 9,
+                Width = 10,
+                Height = 10,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            void DrawArrow() => arrow.Data = Geometry.Parse(fields.IsVisible ? "M0 2 L9 2 4.5 8 Z" : "M2 0 L8 4.5 2 9 Z");
+            void DrawArrow() => arrow.Data = Geometry.Parse(fields.IsVisible ? "M1 3 L9 3 5 7 Z" : "M3 1 L7 5 3 9 Z");
             DrawArrow();
             void ShowFields(bool show)
             {
@@ -162,18 +163,20 @@ sealed partial class Studio
                 foreach (var toggle in sectionFolds) toggle(show);
             }
             var tint = icon == code ? "A6D598" : icon == axes ? "A0C7ED" : "C9CDD1";
-            var symbol = VectorIcon(behaviour == null ? icon : ComponentPath(behaviour), behaviour == null ? tint : "CDCDCD", 16);
-            var header = Columns("16,22,*", arrow, symbol, title);
+            var symbol = VectorIcon(behaviour == null ? icon : ComponentPath(behaviour), behaviour == null ? tint : "CDCDCD", 14);
+            var header = Columns("14,22,*", arrow, symbol, title);
+            header.Tag = "Component.Header";
+            title.Margin = new Thickness(3, 0, 0, 0);
             if (behaviour != null)
             {
                 var enabled = new CheckBox { IsChecked = !scene.Items[selected].DisabledComponents.Contains(behaviour), MinHeight = 0, MinWidth = 0, Padding = new Thickness(0) };
                 enabled.Click += (_, _) => { if (Current()) SetEnabled(behaviour, enabled.IsChecked == true); };
                 ToolTip.SetTip(enabled, "启用脚本");
-                var scaled = new Viewbox { Height = 18, Width = 18, Child = enabled, HorizontalAlignment = HorizontalAlignment.Left };
+                CompactCheck(enabled, 14);
                 header.ColumnDefinitions[2].Width = new GridLength(20);
                 header.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
                 Grid.SetColumn(title, 3);
-                Put(header, scaled, 2);
+                Put(header, enabled, 2);
                 if (enabled.IsChecked != true) title.Foreground = Ink("A6ABB0");
             }
             header.Background = Brushes.Transparent;
@@ -181,7 +184,7 @@ sealed partial class Studio
             header.PointerPressed += (_, e) =>
             {
                 if (e.Handled || !e.GetCurrentPoint(header).Properties.IsLeftButtonPressed) return;
-                if (e.Source is Visual v && v.GetVisualAncestors().OfType<CheckBox>().Any()) return;
+                if (e.Source is CheckBox || e.Source is Visual v && v.GetVisualAncestors().OfType<CheckBox>().Any()) return;
                 if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) FoldAll(!fields.IsVisible);
                 else ToggleFold();
                 e.Handled = true;
@@ -273,7 +276,7 @@ sealed partial class Studio
                 BorderBrush = Ink("242424"),
                 BorderThickness = new Thickness(0, 1, 0, 1),
                 Padding = new Thickness(6, 0, 4, 0),
-                Height = 27,
+                Height = 28,
                 Child = Columns("*,22", header, more)
             });
             inspector.Children.Add(fields);
@@ -340,9 +343,10 @@ sealed partial class Studio
         bool inactive = scene.InactiveIds().Contains(node.Id);
         var preview = Btn("", () => { });
         preview.Tag = "Object.Icon";
-        preview.Width = preview.Height = 40;
+        preview.Width = preview.Height = 36;
+        preview.VerticalAlignment = VerticalAlignment.Center;
         preview.Padding = new Thickness(2);
-        preview.Content = ObjectGlyph(def, node, inactive, 23);
+        preview.Content = ObjectGlyph(def, node, inactive, 20);
         preview.IsEnabled = !playing;
         Describe(preview, ObjectStyle(def, node, inactive).Hint + "   ·   单击选择图标");
         preview.Click += (_, _) => { if (Current()) IconMenu(node, Change).Open(preview); };
@@ -357,18 +361,19 @@ sealed partial class Studio
         nameField.PlaceholderText = "对象名称";
         var kind = Label(def.Title == node.Kind ? def.Title : $"{def.Title}   ·   {node.Kind}", Gray, 11);
         kind.TextTrimming = TextTrimming.CharacterEllipsis;
-        kind.Margin = new Thickness(5, 0, 0, 0);
+        kind.Margin = new Thickness(project.Module.SupportsActivation ? 27 : 4, 0, 0, 0);
         Control identityRow = nameField;
         if (project.Module.SupportsActivation)
         {
             var active = new CheckBox { IsChecked = !node.Inactive, Tag = "Object.Active",
                 MinHeight = 0, MinWidth = 0, Padding = new Thickness(0) };
+            CompactCheck(active, 16);
             Describe(active, inactive && !node.Inactive ? "父对象已停用" : "启用对象及其子对象（保留子对象自身开关）");
             active.Click += (_, _) => Change(node with { Inactive = active.IsChecked != true });
             identityRow = Columns("23,*", active, nameField);
         }
         var identity = new StackPanel { Spacing = 3, Children = { identityRow, kind } };
-        body.Add(Columns("41,9,*", preview, new Border(), identity));
+        body.Add(Columns("36,8,*", preview, new Border(), identity));
         if (node.SnapshotSource is { } snapshot)
         {
             bool exists = SourceExists(snapshot);

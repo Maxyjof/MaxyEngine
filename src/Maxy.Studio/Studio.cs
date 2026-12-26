@@ -57,16 +57,25 @@ sealed partial class Studio : Window
         for (int i = 0; i < controls.Length; i++) Put(g, controls[i], i);
         return g;
     }
-    internal static Control VectorIcon(string data, string color = Gray, double size = 16) => new Avalonia.Controls.Shapes.Path
+    // Centre the actual path, including asymmetric whitespace in extension artwork.
+    // Keeping the transform on the geometry leaves the stroke in device-independent units.
+    internal static Control VectorIcon(string data, string color = Gray, double size = 16)
     {
-        Data = Geometry.Parse(data),
-        Stroke = Ink(color),
-        StrokeThickness = 1.5,
-        Width = size,
-        Height = size,
-        Stretch = Stretch.Uniform,
-        VerticalAlignment = VerticalAlignment.Center
-    };
+        var shape = Geometry.Parse(data);
+        var bounds = shape.Bounds;
+        double stroke = size <= 13 ? 1.25 : 1.5;
+        double span = Math.Max(bounds.Width, bounds.Height);
+        double scale = span > 0 ? (size - stroke) / span : 1;
+        shape.Transform = new MatrixTransform(new Matrix(scale, 0, 0, scale,
+            size / 2 - bounds.Center.X * scale, size / 2 - bounds.Center.Y * scale));
+        return new Avalonia.Controls.Shapes.Path
+        {
+            Data = shape, Stroke = Ink(color), StrokeThickness = stroke,
+            Width = size, Height = size, Stretch = Stretch.None,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+    }
     const string Cube = "M1 5 L9 1 17 5 17 14 9 18 1 14 Z M1 5 L9 9 17 5 M9 9 V18";
 
     GameProject project;
@@ -597,6 +606,7 @@ sealed partial class Studio : Window
             void Shot(string name)
             {
                 using var bmp = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
+                CheckAlignment(this, name);
                 bmp.Render(this); bmp.Save(Path.Combine(dir, name + ".png"), new PngBitmapEncoderOptions());
             }
             if (Program.Args.Contains("--verify-scripted"))

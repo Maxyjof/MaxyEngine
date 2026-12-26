@@ -18,6 +18,7 @@ sealed partial class Studio
         static void Capture(Window window, string path)
         {
             using var image = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height));
+            CheckAlignment(window, Path.GetFileNameWithoutExtension(path));
             image.Render(window);
             image.Save(path, new PngBitmapEncoderOptions());
         }

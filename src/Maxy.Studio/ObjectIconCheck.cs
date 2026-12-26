@@ -51,6 +51,14 @@ sealed partial class Studio
             Replace(ring with { EditorIcon = "component:Pulse", Components = new() { ["Pulse"] = new(), ["Spin"] = new() } });
             await Task.Delay(160);
             shot("icons-component");
+            var toggle = inspector.GetVisualDescendants().OfType<CheckBox>().First(c => c.Tag == null);
+            toggle.IsChecked = false;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!view.Scene.Items[index].DisabledComponents.Contains("Pulse"))
+                throw new Exception("Component checkbox did not disable Pulse");
+            await Task.Delay(150);
+            shot("component-disabled");
+            Restore(undo, redo);
             Select([parent], false);
             var active = inspector.GetVisualDescendants().OfType<CheckBox>().Single(b => Equals(b.Tag, "Object.Active"));
             active.IsChecked = false;
