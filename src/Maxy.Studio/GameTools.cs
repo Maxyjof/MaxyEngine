@@ -166,7 +166,11 @@ sealed partial class Studio
         }
         var label = Caption(GameIcon, "游戏", White, 13);
         label.Margin = new Thickness(3, 0, 6, 0);
-        if (dual) left.Children.Add(label);
+        if (dual)
+        {
+            FocusHeader(label, new(3, true));
+            left.Children.Add(label);
+        }
         var format = Small(left, "", "游戏宽高比或固定渲染像素", () => { });
         format.Click += (_, _) => FormatMenu(format);
         var resolution = Label("", "C4C9CE", 11);

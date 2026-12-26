@@ -29,6 +29,13 @@ sealed partial class Studio
         {
             var item = new MenuItem { Header = label }; item.Click += (_, _) => dock.SetDual(dual); menu.Items.Add(item);
         }
+        menu.Items.Add(new Separator());
+        var max = new MenuItem { Header = dock.Maximized < 0 ? "最大化当前面板    Shift+Space" : "还原视图    Shift+Space" };
+        max.Click += (_, _) => MaximizePanel(activePanel);
+        menu.Items.Add(max);
+        var onPlay = new MenuItem { Header = (maximizeOnPlay ? "✓  " : "") + "运行时最大化游戏" };
+        onPlay.Click += (_, _) => maximizeOnPlay = !maximizeOnPlay;
+        menu.Items.Add(onPlay);
         menu.Open(layoutChoice);
     }
     Control MainMenu()
@@ -62,7 +69,11 @@ sealed partial class Studio
             nodes[i] = n with { Components = new(n.Components) { [pair.Key] = new(pair.Value) } };
             Edit(view.Scene with { Items = nodes });
         }))).ToArray());
-        Group("窗口", ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
+        Group("窗口", ("场景", () => ShowView(false)), ("游戏", () => ShowView(true)),
+            ("层级", () => dock.ShowPane(0)), ("检查器", () => dock.ShowPane(1)),
+            ("项目", () => { dock.ShowPane(2); showProjectTab?.Invoke(); }),
+            ("最大化 / 还原      Shift+Space", () => MaximizePanel(activePanel)),
+            ("控制台      Ctrl+Shift+C", OpenConsole), ("默认布局", () => dock.SetDual(false)), ("双视图布局", () => dock.SetDual(true)), ("聚焦选中对象      F", view.FrameSelection), ("重置视角", view.Reset), ("性能分析器   Profiler", ShowProfiler));
         Group("帮助", ("快速入门      F1", () => Guide(true)));
         return menu;
     }
@@ -85,6 +96,7 @@ sealed partial class Studio
     {
         var header = Caption(ConsoleIcon, "控制台", White, 14);
         header.Margin = new(7, 0);
+        FocusHeader(header, new(0, true));
         var expand = Command(ExpandConsoleIcon, "", "独立控制台   Ctrl+Shift+C", OpenConsole);
         expand.Background = Brushes.Transparent;
         Put(consoleRows, Box(Columns("*,Auto", header, expand), Inset, 0), 0);
@@ -123,11 +135,7 @@ sealed partial class Studio
             RefreshConsole();
             Tab(view.Game != null && !dual);
         }
-        dock.StoreRatios = () =>
-        {
-            static double Ratio(Grid g) => g.RowDefinitions[2].Height.Value / Math.Max(.0001, g.RowDefinitions[0].Height.Value);
-            dock.LogRatio = Ratio(left); dock.SceneRatio = Ratio(center);
-        };
+        InstallPanelFocus(left, center);
         dock.DualChanged = Change; Change(dock.Dual);
     }
     void UpdateGameView()

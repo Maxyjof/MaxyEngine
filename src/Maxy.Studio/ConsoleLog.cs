@@ -123,7 +123,7 @@ sealed partial class Studio
         if (index < 0) return false;
         CommitInspectorEdit();
         Select([index], false);
-        if (view.GameTab) Tab(false);
+        ShowView(false);
         view.FrameSelection();
         return true;
     }
@@ -168,6 +168,6 @@ sealed partial class Studio
         }
         counts.Children.Add(Divider());
         stats.Margin = new(4, 0, 9, 0);
-        return Box(Columns("*,Auto,Auto,Auto", message, counts, stats, Label("Vulkan   ·   Maxy 0.3.6   ", Mint, 11)), "242628", 0);
+        return Box(Columns("*,Auto,Auto,Auto", message, counts, stats, Label("Vulkan   ·   Maxy 0.3.7   ", Mint, 11)), "242628", 0);
     }
 }

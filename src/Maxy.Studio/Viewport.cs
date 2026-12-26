@@ -84,6 +84,8 @@ sealed partial class Viewport : Control, IDisposable
     public bool Orthographic;
     readonly Point[] compassTips = new Point[3];
     public Action<int[], bool>? SelectMany;
+    internal Action<int, Vector3?>? SceneContext;
+    long contextStart;
     public Action<Node[], bool>? Move;
     public string Tool = "移动";
     public float Yaw = .42f, Pitch = .63f, Distance = 18.6f;
@@ -312,6 +314,7 @@ sealed partial class Viewport : Control, IDisposable
     void FlightKey(KeyEventArgs e, bool down)
     {
         if (gesture != Gesture.Fly) return;
+        if (down) contextStart = 0;
         if (down && e.Key == Key.Escape) { CancelNavigation(); e.Handled = true; return; }
         e.Handled = true;
         if (e.Key is not (Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.LeftShift or Key.RightShift)) return;
@@ -363,6 +366,7 @@ sealed partial class Viewport : Control, IDisposable
         PointerWheelChanged += (_, e) =>
         {
             if (GameTab) return;
+            contextStart = 0;
             if (gesture == Gesture.Fly) FlySpeed *= Pow(1.25f, (float)e.Delta.Y);
             else Distance = Math.Clamp(Distance * Pow(.9f, (float)e.Delta.Y), 1, 75);
             e.Handled = true; InvalidateVisual();
@@ -370,6 +374,7 @@ sealed partial class Viewport : Control, IDisposable
         PointerPressed += (_, e) =>
         {
             Focus();
+            contextStart = 0;
             if (GameTab || gesture != Gesture.None) return;
             origin = last = e.GetPosition(this);
             var props = e.GetCurrentPoint(this).Properties;
@@ -387,7 +392,11 @@ sealed partial class Viewport : Control, IDisposable
             handle = -1; moved = false;
             if (alt && props.IsLeftButtonPressed) gesture = additive ? Gesture.Pan : Gesture.Orbit;
             else if (alt && props.IsRightButtonPressed) gesture = Gesture.Zoom;
-            else if (props.IsRightButtonPressed) gesture = Orthographic ? Gesture.Orbit : Gesture.Fly;
+            else if (props.IsRightButtonPressed)
+            {
+                if (e.KeyModifiers == KeyModifiers.None) contextStart = Stopwatch.GetTimestamp();
+                gesture = Orthographic ? Gesture.Orbit : Gesture.Fly;
+            }
             else if (props.IsMiddleButtonPressed || (Tool == "平移" && props.IsLeftButtonPressed)) gesture = Gesture.Pan;
             else if (props.IsLeftButtonPressed)
             {
@@ -456,6 +465,8 @@ sealed partial class Viewport : Control, IDisposable
             {
                 if (gesture is Gesture.Fly or Gesture.Orbit)
                 {
+                    if (contextStart != 0 && Gap(p, origin) < 4) return;
+                    contextStart = 0;
                     SceneNavigation.Look(ref Target, ref Yaw, ref Pitch, gesture == Gesture.Fly ? EyeDistance : 0,
                         (float)(p.X - last.X), (float)(p.Y - last.Y), LookSensitivity, InvertLookY);
                 }
@@ -497,7 +508,20 @@ sealed partial class Viewport : Control, IDisposable
         {
             if (e.Pointer != captured) return;
             if (gesture == Gesture.Fly && e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
+            var point = e.GetPosition(this);
+            bool showContext = !GameTab && contextStart != 0 && e.InitialPressMouseButton == MouseButton.Right &&
+                gesture is Gesture.Fly or Gesture.Orbit && e.KeyModifiers == KeyModifiers.None &&
+                Gap(origin, point) < 4 && Stopwatch.GetElapsedTime(contextStart).TotalMilliseconds < 400;
+            contextStart = 0;
             Finish(); e.Pointer.Capture(null);
+            if (showContext && SceneContext != null)
+            {
+                var (eye, direction) = Ray(point);
+                float t = Math.Abs(direction.Y) < .001f ? -1 : -eye.Y / direction.Y;
+                Vector3? ground = t >= 0 && t <= Math.Min(150, FarClip) ? eye + direction * t : null;
+                e.Handled = true;
+                SceneContext(Pick(point), ground);
+            }
         };
         PointerCaptureLost += (_, _) =>
         {

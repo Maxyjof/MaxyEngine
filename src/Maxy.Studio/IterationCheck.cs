@@ -53,6 +53,8 @@ sealed partial class Studio
                 File.AppendAllText(report, $"F5 to first rendered game frame {elapsed.Elapsed.TotalMilliseconds:F1} ms\n");
                 Toggle();
             }
+            assets.VerifyFolderCreation();
+            File.AppendAllText(report, "PASS project folder creation and duplicate rejection\n");
             await VerifyConsolePanel(file, source, dir);
             File.AppendAllText(report, "PASS console levels, search, collapse, source, error pause, clear and detach\n");
             // A successful build with warnings must still load and keep its location in the console.

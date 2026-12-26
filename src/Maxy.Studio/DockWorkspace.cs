@@ -5,17 +5,22 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 namespace Maxy.Studio;
 
 /// <summary>One viewport anchor, four docking edges and independently owned tool windows.</summary>
-sealed class DockWorkspace : UserControl
+sealed partial class DockWorkspace : UserControl
 {
-    enum Edge { Left, Right, Bottom, Top }
+    enum Edge { Left, Right, Bottom, Top, Browser }
     sealed class Placement
     {
         public Edge Side { get; set; }
         public bool Floating { get; set; }
+        public int Slot { get; set; }
+        public bool Active { get; set; }
+        public double Weight { get; set; } = 1;
         public int? X { get; set; }
         public int? Y { get; set; }
         public double Width { get; set; } = 380;
@@ -23,6 +28,7 @@ sealed class DockWorkspace : UserControl
     }
     sealed class Layout
     {
+        public int Version { get; set; }
         public bool Dual { get; set; }
         public double BrowserWidth { get; set; } = 245;
         public double SceneRatio { get; set; } = 1;
@@ -37,14 +43,20 @@ sealed class DockWorkspace : UserControl
     }
 
     static readonly string[] Names = ["层级", "检查器", "项目与控制台"];
-    static readonly string[] Sides = ["左侧", "右侧", "底部", "顶部"];
+    static readonly string[] Sides = ["左侧", "右侧", "底部", "顶部", "视图右侧"];
     static readonly IBrush Surface = Brush.Parse("#383838");
     static readonly IBrush Accent = Brush.Parse("#83B5ED");
-    static readonly IBrush Muted = Brush.Parse("#999999");
     static readonly IBrush Seam = Brush.Parse("#202020");
     readonly Grid grid = new() { ColumnDefinitions = new("0,0,*,0,0"), RowDefinitions = new("0,0,*,0,0") };
     readonly Control[] tools = new Control[3];
-    readonly Button[] floatButtons = new Button[3];
+    readonly Grid[] wells = Enum.GetValues<Edge>().Select(_ => new Grid { ClipToBounds = true }).ToArray();
+    readonly Dictionary<int, Border> groups = [];
+    readonly Control center;
+    readonly Grid zoomHost = new() { IsVisible = false, Background = Surface };
+    Panel? zoomOrigin;
+    int lastFocus = 3;
+    public Action<int>? MaximizedChanged;
+    public int Maximized { get; private set; } = -1;
     readonly Window?[] windows = new Window?[3];
     readonly GridSplitter[] splitters = new GridSplitter[4];
     readonly Window owner;
@@ -77,15 +89,18 @@ sealed class DockWorkspace : UserControl
     public double LogRatio { get => state.LogRatio; set => state.LogRatio = value; }
     public void SetDual(bool enabled)
     {
+        RestoreMaximized();
         foreach (var i in Enumerable.Range(0, windows.Length)) ReleaseWindow(i);
-        state = new Layout { Dual = enabled };
-        if (enabled) state.Sizes = [262, 324, 230, 180];
+        state = new Layout { Dual = enabled, Version = 1 };
+        if (enabled) { state.Sizes = [262, 324, 230, 180]; state.Panes[2].Side = Edge.Browser; }
         Apply(); DualChanged?.Invoke(enabled); SaveLayout();
     }
 
     public DockWorkspace(Window owner, Control hierarchy, Control center, Control inspector, Control assets, string layoutFile)
     {
         this.owner = owner;
+        this.center = center;
+        center.AddHandler(PointerPressedEvent, (_, _) => lastFocus = 3, RoutingStrategies.Tunnel, true);
         this.layoutFile = layoutFile;
         state = ReadLayout();
         ClipToBounds = true;
@@ -96,10 +111,20 @@ sealed class DockWorkspace : UserControl
         projectSplit.PointerEntered += (_, _) => projectSplit.Background = Accent;
         projectSplit.PointerExited += (_, _) => projectSplit.Background = Seam;
         projectSplit.DragCompleted += (_, _) => Dispatcher.UIThread.Post(SaveLayout);
-        tools[0] = Pane(0, hierarchy);
-        tools[1] = Pane(1, inspector);
-        tools[2] = Pane(2, assets);
-        foreach (var edge in Enum.GetValues<Edge>())
+        tools[0] = hierarchy;
+        tools[1] = inspector;
+        tools[2] = assets;
+        for (int i = 0; i < tools.Length; i++)
+        {
+            int id = i;
+            tools[id].AddHandler(PointerPressedEvent, (_, _) => lastFocus = id, RoutingStrategies.Tunnel, true);
+            tools[id].GotFocus += (_, _) => lastFocus = id;
+        }
+        Put(wells[0], 0, 0, 5); Put(wells[1], 4, 0, 5);
+        Put(wells[2], 2, 4); Put(wells[3], 2, 0);
+        Grid.SetColumn(wells[4], 2);
+        centerFrame.Children.Add(wells[4]);
+        foreach (var edge in Enum.GetValues<Edge>().Take(4))
         {
             bool column = edge is Edge.Left or Edge.Right;
             var split = new GridSplitter
@@ -128,7 +153,7 @@ sealed class DockWorkspace : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Padding = new(14, 9)
         };
-        Content = new Grid { Children = { grid, target } };
+        Content = new Grid { Children = { grid, zoomHost, target } };
         Apply();
         SizeChanged += (_, _) => Limits();
         centerFrame.SizeChanged += (_, _) => LimitProjectWidth();
@@ -142,6 +167,7 @@ sealed class DockWorkspace : UserControl
         };
         DetachedFromVisualTree += (_, _) =>
         {
+            RestoreMaximized();
             if (!closing) SaveLayout();
             attached = false;
             owner.Closing -= Closing;
@@ -158,251 +184,11 @@ sealed class DockWorkspace : UserControl
         if (!grid.Children.Contains(c)) grid.Children.Add(c);
     }
 
-    Control Pane(int id, Control child)
-    {
-        bool shelf = id == 2;
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var dots = new Avalonia.Controls.Shapes.Path
-        {
-            Data = Geometry.Parse("M1 1h2M6 1h2M1 6h2M6 6h2M1 11h2M6 11h2"),
-            StrokeThickness = 1.6,
-            Stroke = Muted,
-            Width = 10,
-            Height = 13,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        if (!shelf) title.Children.Add(Studio.VectorIcon(id == 0
-            ? "M2 1H8V6H2Z M5 6V16H10 M5 10H10 M10 8H16V12H10Z M10 14H16V18H10Z"
-            : "M1 4H5 M9 4H17 M5 2H9V6H5Z M1 10H11 M15 10H17 M11 8H15V12H11Z M1 16H5 M9 16H17 M5 14H9V18H5Z",
-            "C8C8C8", 13));
-        if (!shelf) title.Children.Add(new TextBlock
-        {
-            Text = Names[id],
-            Foreground = Brush.Parse("#DDDDDD"),
-            FontWeight = FontWeight.Normal,
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        var grip = new Border
-        {
-            Background = Surface,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Cursor = new Cursor(StandardCursorType.SizeAll),
-            BorderBrush = Brush.Parse("#6D7279"),
-            BorderThickness = shelf ? default : new(0, 2, 0, 0),
-            Padding = new(9, 0, 11, 2),
-            Child = title
-        };
-        title.VerticalAlignment = VerticalAlignment.Center;
-        if (!shelf)
-        {
-            var tabLine = grip.BorderBrush;
-            child.GotFocus += (_, _) => grip.BorderBrush = Accent;
-            child.LostFocus += (_, _) => grip.BorderBrush = tabLine;
-        }
-        const string dragTip = "拖到边缘停靠或交换面板，拖到中间浮动。右键选择位置。";
-        if (!shelf)
-        {
-            ToolTip.SetTip(grip, dragTip);
-            BindDrag(grip, id);
-        }
-
-        var toggle = floatButtons[id] = new Button
-        {
-            Width = 22,
-            Height = 21,
-            Padding = default,
-            Background = Brushes.Transparent,
-            BorderThickness = default,
-            CornerRadius = new(2),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Focusable = false,
-            Foreground = Muted,
-            FontSize = 15,
-            Margin = new(0, 0, 2, 0)
-        };
-        toggle.Click += (_, _) => Move(id, state.Panes[id].Floating ? state.Panes[id].Side : null);
-        var menu = new ContextMenu();
-        foreach (var e in Enum.GetValues<Edge>())
-        {
-            var item = new MenuItem { Header = "停靠至" + Sides[(int)e] };
-            item.Click += (_, _) => Move(id, e);
-            menu.Items.Add(item);
-        }
-        var pop = new MenuItem { Header = "浮动窗口" };
-        pop.Click += (_, _) => Move(id, null);
-        menu.Items.Add(pop);
-        var reset = new MenuItem { Header = "重置全部布局" };
-        reset.Click += (_, _) => ResetLayout();
-        menu.Items.Add(reset);
-        var drag = new Border
-        {
-            Child = dots, Background = Brushes.Transparent, Cursor = grip.Cursor, Width = 22
-        };
-        ToolTip.SetTip(drag, dragTip);
-        BindDrag(drag, id);
-        var chrome = new DockPanel { Background = Brush.Parse("#2B2B2B"), Height = 25, ContextMenu = menu };
-        DockPanel.SetDock(toggle, Dock.Right);
-        chrome.Children.Add(toggle);
-        DockPanel.SetDock(drag, Dock.Right);
-        chrome.Children.Add(drag);
-        if (shelf)
-        {
-            // The project browser supplies its own tabs. Align its docking controls with the other pane headers.
-            chrome.HorizontalAlignment = HorizontalAlignment.Right;
-            chrome.VerticalAlignment = VerticalAlignment.Top;
-            return new Grid { Background = Surface, ClipToBounds = true, Children = { child, chrome } };
-        }
-        chrome.Children.Add(grip);
-        DockPanel.SetDock(chrome, Dock.Top);
-        return new DockPanel { Background = Surface, ClipToBounds = true, Children = { chrome, child } };
-    }
-
-    void BindDrag(Control grip, int id)
-    {
-        PixelPoint? start = null;
-        Point At(PointerEventArgs e) => this.PointToClient(grip.PointToScreen(e.GetPosition(grip)));
-        grip.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-            start = grip.PointToScreen(e.GetPosition(grip));
-            e.Pointer.Capture(grip);
-            e.Handled = true;
-        };
-        grip.PointerMoved += (_, e) =>
-        {
-            if (start is not { } origin) return;
-            var p = At(e);
-            var delta = p - this.PointToClient(origin);
-            if (double.Hypot(delta.X, delta.Y) < 5) return;
-            ShowTarget(id, SideAt(p));
-        };
-        grip.PointerReleased += (_, e) =>
-        {
-            if (start is null) return;
-            bool drop = target.IsVisible;
-            var pos = grip.PointToScreen(e.GetPosition(grip));
-            var side = SideAt(this.PointToClient(pos));
-            start = null;
-            target.IsVisible = false;
-            e.Pointer.Capture(null);
-            if (drop) Move(id, side, pos);
-        };
-        grip.PointerCaptureLost += (_, _) => { start = null; target.IsVisible = false; };
-    }
-
-    Edge? SideAt(Point p)
-    {
-        if (!new Rect(Bounds.Size).Contains(p)) return null;
-        if (p.X < Bounds.Width * .23) return Edge.Left;
-        if (p.X > Bounds.Width * .77) return Edge.Right;
-        if (p.Y < Bounds.Height * .28) return Edge.Top;
-        if (p.Y > Bounds.Height * .72) return Edge.Bottom;
-        return null;
-    }
-
-    void ShowTarget(int id, Edge? side)
-    {
-        double w = Bounds.Width, h = Bounds.Height;
-        target.Margin = side switch
-        {
-            Edge.Left => new(4, 4, w * .77, 4),
-            Edge.Right => new(w * .77, 4, 4, 4),
-            Edge.Top => new(w * .23, 4, w * .23, h * .72),
-            Edge.Bottom => new(w * .23, h * .72, w * .23, 4),
-            _ => new(w * .23, h * .28, w * .23, h * .28)
-        };
-        int other = Array.FindIndex(state.Panes, p => p.Side == side && !p.Floating);
-        dropHint.Text = side == null ? "浮动窗口" :
-            other != -1 && other != id ? "与「" + Names[other] + "」交换" : "停靠至" + Sides[(int)side];
-        target.IsVisible = true;
-    }
-
-    void Move(int id, Edge? destination, PixelPoint? point = null)
-    {
-        if (state.Dual) SetDual(false);
-        Remember();
-        var pane = state.Panes[id];
-        if (destination is { } edge)
-        {
-            var other = state.Panes.FirstOrDefault(p => p.Side == edge);
-            if (other != null) other.Side = pane.Side;
-            pane.Side = edge;
-            pane.Floating = false;
-            ReleaseWindow(id);
-        }
-        else
-        {
-            pane.Floating = true;
-            if (point.HasValue)
-            {
-                pane.X = point.Value.X - 80;
-                pane.Y = point.Value.Y - 16;
-            }
-        }
-        Apply();
-        if (pane.Floating)
-        {
-            if (windows[id] is { } w && point.HasValue) w.Position = new(pane.X!.Value, pane.Y!.Value);
-            else OpenWindow(id);
-        }
-        SaveLayout();
-    }
-
-    void Apply()
-    {
-        grid.ColumnDefinitions[2].MinWidth = state.Dual ? 488 : 365;
-        centerFrame.Children.Remove(tools[2]);
-        projectSplit.IsVisible = state.Dual;
-        centerFrame.ColumnDefinitions[0].MinWidth = state.Dual ? 300 : 0;
-        centerFrame.ColumnDefinitions[1].Width = new GridLength(state.Dual ? 3 : 0);
-        centerFrame.ColumnDefinitions[2].MinWidth = state.Dual ? 185 : 0;
-        centerFrame.ColumnDefinitions[2].Width = new GridLength(state.Dual ? Math.Clamp(state.BrowserWidth, 185, 550) : 0);
-        if (state.Dual)
-        {
-            grid.Children.Remove(tools[2]); Grid.SetColumn(tools[2], 2); Grid.SetRow(tools[2], 0); Grid.SetRowSpan(tools[2], 1); centerFrame.Children.Add(tools[2]);
-        }
-        for (int i = 0; i < tools.Length; i++)
-        {
-            var pane = state.Panes[i];
-            floatButtons[i].Content = Studio.VectorIcon(pane.Floating
-                ? "M2 2H17V17H2Z M2 7H17 M6 7V17"
-                : "M9 2H17V10 M17 2L8 11 M6 4H2V17H15V13", "BBBBBB", 13);
-            ToolTip.SetTip(floatButtons[i], pane.Floating ? "返回停靠" : "浮动窗口");
-            if (pane.Floating) { grid.Children.Remove(tools[i]); continue; }
-            if (i == 2 && state.Dual) continue;
-            switch (pane.Side)
-            {
-                case Edge.Left: Put(tools[i], 0, 0, 5); break;
-                case Edge.Right: Put(tools[i], 4, 0, 5); break;
-                case Edge.Top: Put(tools[i], 2, 0); break;
-                case Edge.Bottom: Put(tools[i], 2, 4); break;
-            }
-        }
-        foreach (var e in Enum.GetValues<Edge>())
-        {
-            bool shown = !(state.Dual && e == Edge.Bottom) && state.Panes.Any(p => p.Side == e && !p.Floating);
-            splitters[(int)e].IsVisible = shown;
-            var length = new GridLength(shown ? state.Sizes[(int)e] : 0);
-            var seam = new GridLength(shown ? 3 : 0);
-            switch (e)
-            {
-                case Edge.Left: grid.ColumnDefinitions[0].Width = length; grid.ColumnDefinitions[1].Width = seam; break;
-                case Edge.Right: grid.ColumnDefinitions[4].Width = length; grid.ColumnDefinitions[3].Width = seam; break;
-                case Edge.Bottom: grid.RowDefinitions[4].Height = length; grid.RowDefinitions[3].Height = seam; break;
-                case Edge.Top: grid.RowDefinitions[0].Height = length; grid.RowDefinitions[1].Height = seam; break;
-            }
-        }
-        Limits();
-    }
-
     void LimitProjectWidth()
     {
-        if (!state.Dual || centerFrame.Bounds.Width <= 0) return;
+        if (!wells[4].IsVisible || centerFrame.Bounds.Width <= 0) return;
         // Reserve a usable viewport when the browser is wide and the window is resized.
-        var max = Math.Clamp(centerFrame.Bounds.Width - 303, 185, 550);
+        var max = Math.Clamp(centerFrame.Bounds.Width - 303, MinimumWidth(Edge.Browser), 550);
         centerFrame.ColumnDefinitions[2].MaxWidth = max;
     }
 
@@ -411,16 +197,15 @@ sealed class DockWorkspace : UserControl
         foreach (var e in new[] { Edge.Left, Edge.Right })
         {
             var column = grid.ColumnDefinitions[e == Edge.Left ? 0 : 4];
-            int tool = Array.FindIndex(state.Panes, p => p.Side == e && !p.Floating);
-            column.MinWidth = tool switch { -1 => 0, 0 => 210, 1 => 282, _ => 245 };
+            column.MinWidth = MinimumWidth(e);
             column.MaxWidth = Math.Max(282, (Bounds.Width - grid.ColumnDefinitions[2].MinWidth - 6) * .5);
         }
-        int count = state.Panes.Count(p => !p.Floating && p.Side is Edge.Top or Edge.Bottom);
+        int count = splitters.Skip(2).Count(s => s.IsVisible);
         foreach (var e in new[] { Edge.Top, Edge.Bottom })
         {
             var row = grid.RowDefinitions[e == Edge.Top ? 0 : 4];
-            row.MinHeight = splitters[(int)e].IsVisible ? 140 : 0;
-            row.MaxHeight = Math.Max(160, (Bounds.Height - 245) / Math.Max(1, count));
+            row.MinHeight = !splitters[(int)e].IsVisible ? 0 : state.Dual && state.Panes[0].Side == e ? 285 : 140;
+            row.MaxHeight = Math.Max(row.MinHeight, (Bounds.Height - 245) / Math.Max(1, count));
         }
     }
 
@@ -439,7 +224,7 @@ sealed class DockWorkspace : UserControl
         {
             Title = Names[id] + "  /  Maxy",
             Background = Surface,
-            Content = tools[id],
+            Content = Pane([id], id),
             Width = Math.Clamp(p.Width, 285, 1800),
             Height = Math.Clamp(p.Height, 175, 1200),
             MinWidth = id == 1 ? 282 : 265,
@@ -464,14 +249,25 @@ sealed class DockWorkspace : UserControl
         window.Closed += (_, _) =>
         {
             if (windows[id] != window) return;
+            Unparent(tools[id]);
             window.Content = null;
             windows[id] = null;
             if (attached && !closing && owner.IsVisible)
             {
+                RestoreMaximized();
                 p.Floating = false;
+                Activate(id);
                 Apply();
                 SaveLayout();
             }
+        };
+        window.KeyDown += (_, e) =>
+        {
+            if (e.Handled) return;
+            if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Shift) ToggleMaximize(id);
+            else if (e.Key == Key.Escape && window.WindowState == WindowState.Maximized) window.WindowState = WindowState.Normal;
+            else return;
+            e.Handled = true;
         };
         window.Show(owner);
     }
@@ -480,6 +276,7 @@ sealed class DockWorkspace : UserControl
     {
         if (windows[id] is not { } window) return;
         windows[id] = null;
+        Unparent(tools[id]);
         window.Content = null;
         window.Close();
     }
@@ -493,8 +290,11 @@ sealed class DockWorkspace : UserControl
 
     void Remember()
     {
-        if (state.Dual) { state.BrowserWidth = centerFrame.ColumnDefinitions[2].Width.Value; StoreRatios?.Invoke(); }
-        foreach (var e in Enum.GetValues<Edge>())
+        if (Maximized >= 0) return;
+        if (wells[4].IsVisible) state.BrowserWidth = centerFrame.ColumnDefinitions[2].Width.Value;
+        if (state.Dual) StoreRatios?.Invoke();
+        foreach (var edge in Enum.GetValues<Edge>()) RememberSplits(edge);
+        foreach (var e in Enum.GetValues<Edge>().Take(4))
         {
             if (!splitters[(int)e].IsVisible) continue;
             state.Sizes[(int)e] = e switch
@@ -512,6 +312,7 @@ sealed class DockWorkspace : UserControl
     void Closing(object? sender, WindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        RestoreMaximized();
         SaveLayout();
         closing = true;
     }
@@ -525,12 +326,17 @@ sealed class DockWorkspace : UserControl
             var data = JsonSerializer.Deserialize<Layout>(File.ReadAllText(layoutFile));
             if (data?.Panes is { Length: 3 } &&
                 data.Panes.All(p => p != null && Enum.IsDefined(p.Side) && double.IsFinite(p.Width) && double.IsFinite(p.Height)) &&
-                data.Panes.Select(p => p.Side).Distinct().Count() == 3 &&
+                data.Panes.All(p => p.Slot is >= 0 and < 3 && p.Weight is > 0 and < 1e6) &&
+                double.IsFinite(data.SceneRatio) && double.IsFinite(data.LogRatio) && double.IsFinite(data.BrowserWidth) &&
                 data.Sizes is { Length: 4 } && data.Sizes.All(v => v is >= 120 and <= 4096))
+            {
+                if (data.Version == 0 && data.Dual) data.Panes[2].Side = Edge.Browser;
+                data.Version = 1;
                 return data;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        return new();
+        return new() { Version = 1 };
     }
 
     public void SaveLayout()

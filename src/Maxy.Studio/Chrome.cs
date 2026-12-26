@@ -166,6 +166,7 @@ sealed partial class Studio
         Shortcut("V / Ctrl + Shift + 左键", "移动工具下拖动，吸附顶点 / 表面");
         Shortcut("F / 双击层级对象", "聚焦选中对象");
         Shortcut("Enter / Esc", "检查器中确认 / 取消输入，失焦也会确认");
+        Shortcut("Shift + Space", "最大化鼠标所在面板，再按一次还原");
         Shortcut("Ctrl + D / Ctrl + S", "复制选中对象 / 保存场景");
         Heading("试玩");
         Shortcut("Ctrl + P / F5", "运行或停止，停止时还原临时修改");

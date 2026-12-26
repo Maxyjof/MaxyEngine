@@ -61,39 +61,20 @@ sealed partial class Studio
 
     void HierarchyMenu(Control anchor, bool row)
     {
-        var menu = new ContextMenu { Placement = row ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft };
-        var options = menu.Items;
-        if (row)
-        {
-            var add = new MenuItem { Header = "添加对象", IsEnabled = view.Game == null };
-            menu.Items.Add(add);
-            options = add.Items;
-            menu.Items.Add(new Separator());
-            void Command(string caption, Action run, string key)
-            {
-                var item = new MenuItem { Header = caption, InputGesture = KeyGesture.Parse(key) };
-                item.Click += (_, _) => run();
-                menu.Items.Add(item);
-            }
-            if (view.Game == null)
-            {
-                Command("复制", Duplicate, "Ctrl+D");
-                Command("删除", Delete, "Delete");
-            }
-            Command("聚焦", view.FrameSelection, "F");
-        }
-        foreach (var prefab in project.Module.Prefabs)
-        {
-            var item = new MenuItem { Header = prefab.Title, Icon = ObjectGlyph(prefab) };
-            item.Click += (_, _) => { sceneFolded = false; Add(prefab); };
-            options.Add(item);
-        }
+        if (row) { ObjectMenu(true).Open(anchor); return; }
+        var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        PopulateNodeKinds(menu.Items);
         menu.Open(anchor);
     }
 
     Control Hierarchy()
     {
         var panel = new Grid { Background = Ink(PanelColor), RowDefinitions = new("26,*"), ClipToBounds = true };
+        view.SceneContext = (hit, ground) =>
+        {
+            if (hit >= 0 && !view.Selection.Contains(hit)) Select([hit], false);
+            ObjectMenu(hit >= 0, true, ground).Open(view);
+        };
         var filter = SearchField(search, "搜索对象或组件");
         search.TextChanged += (_, _) => Tree();
         search.KeyDown += (_, e) =>
@@ -119,12 +100,19 @@ sealed partial class Studio
         Put(panel, toolbar, 0);
         tree.Spacing = 0;
         tree.Margin = new Thickness(0);
-        Put(panel, new ScrollViewer
+        var scroll = new ScrollViewer
         {
-            Content = tree,
+            Content = tree, Background = Brushes.Transparent,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        }, 0, 1);
+        };
+        scroll.ContextRequested += (_, e) =>
+        {
+            if (e.Handled) return;
+            e.Handled = true;
+            ObjectMenu(false).Open(scroll);
+        };
+        Put(panel, scroll, 0, 1);
         return panel;
     }
 
@@ -237,6 +225,7 @@ sealed partial class Studio
                 {
                     e.Handled = true;
                     if (!view.Selection.Contains(index)) Select([index], false);
+                    selectionAnchor = node.Id;
                     HierarchyMenu(tree, true);
                 };
                 cell.PointerPressed += (_, e) =>

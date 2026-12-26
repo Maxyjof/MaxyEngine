@@ -14,7 +14,8 @@ namespace Maxy.Studio;
 
 sealed partial class Studio : Window
 {
-    const string Mint = "83B5ED", White = "E2E2E2", Gray = "C0C0C0", PanelColor = "383838", Dark = "202020", Blue = "416181", Inset = "2A2A2A";
+    const string Mint = EditorTheme.Accent, White = EditorTheme.Text, Gray = EditorTheme.Secondary,
+        PanelColor = EditorTheme.Panel, Dark = EditorTheme.Seam, Blue = EditorTheme.Selection, Inset = EditorTheme.Inset;
     static SolidColorBrush Ink(string hex) => new(Color.Parse("#" + hex));
     static TextBlock Label(string text, string color = White, double size = 13, bool bold = false) => new()
     {
@@ -37,11 +38,11 @@ sealed partial class Studio : Window
         var b = new Button
         {
             Content = text,
-            Background = Ink(accent ? Blue : "555555"),
+            Background = Ink(accent ? Blue : EditorTheme.ButtonFace),
             Foreground = Ink(White),
             Padding = new Thickness(10, 5),
-            FontSize = 12,
-            CornerRadius = new CornerRadius(2),
+            FontSize = EditorTheme.ControlFont,
+            CornerRadius = EditorTheme.ControlRadius,
             Focusable = false,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
@@ -157,6 +158,7 @@ sealed partial class Studio : Window
         stateBadge.Children.Add(stateLight);
         stateBadge.Children.Add(fileState);
         brand.Children.Add(stateBadge);
+        brand.Children.Add(restorePanel);
         var transport = Row(1);
         play = Command(PlayPath, "运行", "运行项目   F5", Toggle, true);
         pause = Command(PausePath, "暂停", "暂停或继续   空格", Pause);
@@ -197,6 +199,8 @@ sealed partial class Studio : Window
             tab.BorderThickness = new Thickness(0, 2, 0, 0);
             tab.Padding = new Thickness(9, 0, 9, 2);
         }
+        FocusHeader(sceneTab, new(3));
+        FocusHeader(gameTab, new(3));
         tabs.Children.Add(sceneTab); tabs.Children.Add(gameTab);
         var tools = Row(2); tools.HorizontalAlignment = HorizontalAlignment.Left;
         gridButton = Command(GridPath, "网格", "地面网格", () => { });
@@ -272,7 +276,7 @@ sealed partial class Studio : Window
     }
     void Refresh(bool rebuild = true)
     {
-        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.6";
+        Title = $"{(saved != EditableScene ? "* " : "")}{project.Name}   /   Maxy 0.3.7";
         SyncFileState();
         back.IsEnabled = undo.Count > 0; forward.IsEnabled = redo.Count > 0;
         back.Opacity = back.IsEnabled ? 1 : .36; forward.Opacity = forward.IsEnabled ? 1 : .36;
@@ -485,12 +489,14 @@ sealed partial class Studio : Window
                 view.Time = delay = 0; last = clock.Elapsed.TotalSeconds;
                 Transport();
                 Log("试玩中   ·   可调整检查器，停止后还原   ·   Ctrl+P 停止"); Tab(true);
+                FocusGameOnPlay();
             }
             catch (Exception e) { Log(e.GetBaseException().Message, LogLevel.Error, e.ToString()); return; }
         }
         else
         {
             try { view.Game.Dispose(); } catch (Exception ex) { Log(ex.GetBaseException().Message, LogLevel.Error, ex.ToString()); }
+            if (automaticMaximize) dock.RestoreMaximized();
             view.Game = null; keys.Clear(); view.ReleaseSession(); second?.ReleaseSession();
             view.Scene = beforePlay!; beforePlay = null; drag = null;
             playUndo.Clear(); playRedo.Clear();
@@ -521,9 +527,10 @@ sealed partial class Studio : Window
         if (e.Key == Key.P && mods == (ctrl | KeyModifiers.Shift)) { CommitInspectorEdit(); Pause(); e.Handled = true; return; }
         if (e.Key == Key.P && mods == (ctrl | KeyModifiers.Alt)) { CommitInspectorEdit(); OneStep(); e.Handled = true; return; }
         if (e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox) return;
-        if (e.Source is ListBoxItem or ListBox) return;
+        if (AssetBrowserFocused || e.Source is ListBoxItem or ListBox) return;
         if (mods == ctrl && e.Key == Key.Z) Restore(undo, redo);
         else if ((mods == ctrl && e.Key == Key.Y) || (mods == (ctrl | KeyModifiers.Shift) && e.Key == Key.Z)) Restore(redo, undo);
+        else if (mods == KeyModifiers.None && e.Key == Key.F2 && !view.GameTab && view.Game == null) RenameSelection();
         else if (mods == ctrl && e.Key == Key.D) Duplicate();
         else if (mods == ctrl && e.Key == Key.F) { search.Focus(); search.SelectAll(); }
         else if (mods != KeyModifiers.None) return;
@@ -596,9 +603,12 @@ sealed partial class Studio : Window
             if (Program.Args.Contains("--inspect"))
             {
                 view.VerifyNavigation();
+                await VerifyContextMenus(Shot);
                 view.VerifyMeshSnap(name => { UpdateGameView(); Shot(name); });
                 view.VerifyOutline();
                 await VerifyToolbarSizing(Shot);
+                await VerifyAssetBrowser(Shot);
+                await VerifyControlTheme(Shot);
                 await VerifySceneToolbar(Shot);
                 await VerifyGizmos(Shot);
                 await VerifyPreferences(dir);
@@ -610,6 +620,8 @@ sealed partial class Studio : Window
             if (Program.Args.Contains("--layouts"))
             {
                 dock.SetDual(true); await Task.Delay(600); Shot("dual");
+                await dock.VerifyDocking(Shot);
+                await VerifyPanelFocus(Shot);
                 await VerifySyncedViews(Shot);
                 double before = view.Time; OneStep();
                 if (!paused || view.Time <= before || second?.Game != view.Game) throw new Exception("Dual playback failed");

@@ -203,38 +203,69 @@ sealed partial class Studio
                 Focusable = false
             };
             Describe(more, name + " · 组件菜单");
-            more.Click += (_, _) =>
+            ContextMenu BuildSectionMenu()
             {
                 var menu = new ContextMenu();
+                var target = scene.Items[selected];
                 if (behaviour != null)
                 {
                     var path = Path.Combine(project.Root, "Code", behaviour + ".cs");
                     if (HasCodeProject && File.Exists(path))
+                        menu.Items.Add(NodeCommand("在 Rider 中编辑脚本", CodeIcon, () => OpenSource(path)));
+                    bool enabled = !target.DisabledComponents.Contains(behaviour);
+                    menu.Items.Add(NodeCommand(enabled ? "禁用组件" : "启用组件", CodeIcon,
+                        () => { if (Current()) SetEnabled(behaviour, !enabled); }));
+                    menu.Items.Add(NodeCommand("恢复脚本默认值", RefreshIcon,
+                        () => { if (Current()) Component(behaviour, new()); }));
+                    menu.Items.Add(NodeCommand("复制组件值", CopyNodeIcon, () =>
                     {
-                        var edit = new MenuItem { Header = "在 Rider 中编辑脚本" };
-                        edit.Click += (_, _) => OpenSource(path);
-                        menu.Items.Add(edit);
-                    }
-                    var reset = new MenuItem { Header = "恢复脚本默认值" };
-                    reset.Click += (_, _) => { if (Current()) Component(behaviour, new()); };
-                    menu.Items.Add(reset);
+                        if (Current()) copiedFields = (behaviour, new(target.Components[behaviour]));
+                    }));
+                    var values = copiedFields;
+                    var catalog = Playback.Catalog(project.Module);
+                    menu.Items.Add(NodeCommand("粘贴组件值", PasteNodeIcon, () =>
+                    {
+                        if (Current() && values is { } source) Component(behaviour, new(source.Values));
+                    }, values is { } copy && copy.Type == behaviour &&
+                       catalog.TryGetValue(behaviour, out var fieldsByName) && copy.Values.Keys.All(fieldsByName.ContainsKey)));
                 }
-                if (execute != null && (!playing || (behaviour == null && icon != code)))
+                else if (icon == axes)
                 {
-                    var item = new MenuItem { Header = command };
-                    item.Click += (_, _) => { if (Current()) execute(); };
-                    menu.Items.Add(item);
+                    TransformCommands(menu.Items, [target], Current);
+                    menu.Items.Add(new Separator());
+                    menu.Items.Add(NodeCommand("重置位置", MovePath, () =>
+                    {
+                        if (Current()) Change(target with { X = 0, Y = 0, Z = 0 });
+                    }));
+                    menu.Items.Add(NodeCommand("重置旋转", RotatePath, () =>
+                    {
+                        if (Current()) Change(target with { Pitch = 0, Yaw = 0, Roll = 0 });
+                    }));
+                    menu.Items.Add(NodeCommand("重置缩放", ScalePath, () =>
+                    {
+                        if (Current()) Change(target with { Scale = 1, ScaleY = 1, ScaleZ = 1 });
+                    }, project.Module.Prefabs.Any(p => p.Kind == target.Kind && !p.FixedSize)));
                 }
-                var fold = new MenuItem { Header = fields.IsVisible ? "折叠" : "展开" };
-                fold.Click += (_, _) => ToggleFold();
-                menu.Items.Add(fold);
+                if (execute != null && command != null)
+                    menu.Items.Add(NodeCommand(command, icon == code ? DeleteNodeIcon : RefreshIcon,
+                        () => { if (Current()) execute(); }, !playing || icon != code));
+                if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+                bool expanded = fields.IsVisible;
+                menu.Items.Add(NodeCommand(expanded ? "折叠" : "展开", expanded ? FoldNodeIcon : UnfoldNodeIcon, ToggleFold));
                 if (sectionFolds.Count > 1)
-                {
-                    var all = new MenuItem { Header = fields.IsVisible ? "全部折叠" : "全部展开" };
-                    all.Click += (_, _) => FoldAll(!fields.IsVisible);
-                    menu.Items.Add(all);
-                }
-                menu.Open(more);
+                    menu.Items.Add(NodeCommand(expanded ? "全部折叠" : "全部展开", expanded ? FoldNodeIcon : UnfoldNodeIcon,
+                        () => FoldAll(!expanded)));
+                return menu;
+            }
+            more.Tag = "Section." + name;
+            more.CommandParameter = (Func<ContextMenu>)BuildSectionMenu;
+            more.Click += (_, _) => BuildSectionMenu().Open(more);
+            header.ContextRequested += (_, e) =>
+            {
+                e.Handled = true;
+                var menu = BuildSectionMenu();
+                menu.Placement = PlacementMode.Pointer;
+                menu.Open(header);
             };
             inspector.Children.Add(new Border
             {
@@ -324,6 +355,11 @@ sealed partial class Studio
         kind.Margin = new Thickness(5, 0, 0, 0);
         var identity = new StackPanel { Spacing = 3, Children = { nameField, kind } };
         body.Add(Columns("41,9,*", preview, new Border(), identity));
+        preview.ContextRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (Current()) ObjectMenu(true).Open(preview);
+        };
 
 
         if (!def.RootOnly)
