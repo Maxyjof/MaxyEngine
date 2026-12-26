@@ -2,7 +2,7 @@
 
 用 C# 写游戏，也可以从编辑器里的空场景开始。Windows x64，.NET 10，Vulkan 1.3。这个版本提供三个能编辑、试玩和独立导出的项目，默认进入项目管理页。
 
-[环境与实时光照](Docs/22-Lighting.md) · [参数单位与悬停帮助](Docs/21-ParameterHelp.md) · [0.3.9 表达式、层级与编辑器扩展](Docs/20-Studio-0.3.9.md) · [0.3.8 对象图标、启用状态与 OrbitLab](Docs/19-Studio-0.3.8.md) · [0.3.7 面板停靠与项目浏览](Docs/18-Studio-0.3.7.md) · [0.3.6 控制台与编辑器布局](Docs/17-Studio-0.3.6.md) · [0.3.5 刚体监视、性能分析与场景工具](Docs/16-Studio-0.3.5.md) · [0.3.4 双视图调试与数值编辑](Docs/15-Studio-0.3.4.md) · [0.3.3 编辑器和快捷键](Docs/12-Studio-0.3.3.md) · [MCP 连接和自定义技能](Docs/13-MCP.md) · [无窗口 CLI](Docs/14-CLI.md)
+[渲染路线与验收](Docs/25-Rendering-Roadmap.md) · [环境与实时光照](Docs/22-Lighting.md) · [参数单位与悬停帮助](Docs/21-ParameterHelp.md) · [0.3.9 表达式、层级与编辑器扩展](Docs/20-Studio-0.3.9.md) · [0.3.8 对象图标、启用状态与 OrbitLab](Docs/19-Studio-0.3.8.md) · [0.3.7 面板停靠与项目浏览](Docs/18-Studio-0.3.7.md) · [0.3.6 控制台与编辑器布局](Docs/17-Studio-0.3.6.md) · [0.3.5 刚体监视、性能分析与场景工具](Docs/16-Studio-0.3.5.md) · [0.3.4 双视图调试与数值编辑](Docs/15-Studio-0.3.4.md) · [0.3.3 编辑器和快捷键](Docs/12-Studio-0.3.3.md) · [MCP 连接和自定义技能](Docs/13-MCP.md) · [无窗口 CLI](Docs/14-CLI.md)
 
 ## 第一次运行
 

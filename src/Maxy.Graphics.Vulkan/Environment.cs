@@ -10,7 +10,11 @@ public sealed unsafe partial class Renderer
     private HostBuffer fallback, voxels, probes;
     private Vertex[] lastMesh = [];
     private LightingSettings? lastLighting;
-    private uint[]? occupancy;
+    private const int CellCount = 128 * 64 * 128;
+    public const int ProbeCount = 32 * 16 * 32;
+    private uint[]? occupancy, nextOccupancy, dirtyIndices;
+    public int LastUpdatedProbes { get; private set; }
+    public int LastVoxelBytes { get; private set; }
     public LightingSettings Lighting { get; set; } = new();
     public bool SupportsRealtimeGI => supportsCompute;
     public long ProbeUpdates { get; private set; }
@@ -36,7 +40,7 @@ public sealed unsafe partial class Renderer
         var module = Shader("probe.comp");
         try
         {
-            if (voxels.Handle.Handle == 0) voxels = NewBuffer(128*64*128*4, BufferUsageFlags.StorageBufferBit);
+            if (voxels.Handle.Handle == 0) voxels = NewBuffer((CellCount + ProbeCount + 1)*4, BufferUsageFlags.StorageBufferBit);
             if (probes.Handle.Handle == 0) probes = NewBuffer(32*16*32*64, BufferUsageFlags.StorageBufferBit, true);
             BindStorage(voxels, probes);
             fixed (byte* main = "main\0"u8)
@@ -75,31 +79,50 @@ public sealed unsafe partial class Renderer
             2 => new(.55f, .58f, .64f, 0),
             _ => new(1, .89f, .75f, 0)
         };
+        LastUpdatedProbes = LastVoxelBytes = 0;
         if (!active) return false;
         // Cache geometry independently of camera movement. Never read back the GPU field.
         bool changed = lastLighting == null || !MemoryMarshal.AsBytes(mesh).SequenceEqual(MemoryMarshal.AsBytes(lastMesh.AsSpan()));
-        if (!changed && lastLighting is { } prior &&
+        bool sameLight = lastLighting is { } prior &&
             prior.SunElevation == l.SunElevation && prior.SunAzimuth == l.SunAzimuth &&
             prior.SunIntensity == l.SunIntensity && prior.Shadows == l.Shadows &&
-            prior.Ambient == l.Ambient && prior.SkyPreset == l.SkyPreset) return false;
+            prior.Ambient == l.Ambient && prior.SkyPreset == l.SkyPreset;
+        if (!changed && sameLight) return false;
         EnsureProbes();
+        var mapped = new Span<uint>(voxels.Address, CellCount + ProbeCount + 1);
+        LastUpdatedProbes = ProbeCount;
         if (changed)
         {
-            occupancy ??= new uint[128*64*128];
-            Voxelizer.Fill(mesh, occupancy);
-            occupancy.AsSpan().CopyTo(new Span<uint>(voxels.Address, occupancy.Length));
+            nextOccupancy ??= new uint[CellCount];
+            Voxelizer.Fill(mesh, nextOccupancy);
+            if (sameLight)
+            {
+                dirtyIndices ??= new uint[ProbeCount];
+                LastUpdatedProbes = ProbeChanges.Collect(occupancy!, nextOccupancy, sun,
+                    l.Shadows && l.SunIntensity > 0, dirtyIndices, mapped, out var bytes);
+                LastVoxelBytes = bytes;
+                if (LastUpdatedProbes is > 0 and < ProbeCount)
+                    dirtyIndices.AsSpan(0, LastUpdatedProbes).CopyTo(mapped[(CellCount + 1)..]);
+            }
+            else
+            {
+                nextOccupancy.AsSpan().CopyTo(mapped);
+                LastVoxelBytes = CellCount * sizeof(uint);
+            }
+            (occupancy, nextOccupancy) = (nextOccupancy, occupancy);
             if (lastMesh.Length != mesh.Length) lastMesh = new Vertex[mesh.Length];
             mesh.CopyTo(lastMesh);
         }
         lastLighting = l;
-        return true;
+        mapped[CellCount] = (uint)LastUpdatedProbes;
+        return LastUpdatedProbes != 0;
     }
 
     private void TraceProbes()
     {
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, probePipeline);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, layout, 0, 1, in set, 0, null);
-        vk.CmdDispatch(cmd, 8, 4, 8);
+        vk.CmdDispatch(cmd, (uint)(LastUpdatedProbes + 63) / 64, 1, 1);
         MemoryBarrier barrier = new()
         {
             SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.ShaderWriteBit,

@@ -76,6 +76,8 @@ sealed partial class Viewport : Control, IDisposable
         }
     }
     public long RenderedFrames { get; private set; }
+    public int UpdatedProbes { get; private set; }
+    public int VoxelBytes { get; private set; }
     public int TriangleCount { get; private set; }
     public int PixelWidth => bitmap?.PixelSize.Width ?? 0;
     public int PixelHeight => bitmap?.PixelSize.Height ?? 0;
@@ -646,6 +648,8 @@ sealed partial class Viewport : Control, IDisposable
             MeshMilliseconds = Game != null && revision == LastRevision ? 0 : Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             using (var frame = bitmap!.Lock())
                 renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: false);
+            UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes : -1;
+            VoxelBytes = renderer.LastVoxelBytes;
             TriangleCount = mesh.Length / 3; RenderedFrames++;
             FrameMilliseconds = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
             drawn = Scene; drawnTab = GameTab; drawnCamera = camera; drawnGrid = grid; drawnGame = Game != null; drawnTime = Time;

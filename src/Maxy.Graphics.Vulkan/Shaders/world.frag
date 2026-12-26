@@ -5,7 +5,23 @@ layout(location=1) in vec3 world;
 layout(location=2) in vec3 lightPos;
 layout(location=0) out vec4 result;
 layout(binding=1) uniform sampler2D shadow;
+layout(std430,binding=2) readonly buffer Geometry { uint cells[]; };
 layout(std430,binding=3) readonly buffer Volume { Irradiance field[]; };
+
+bool visibleProbe(vec3 biasedPoint,ivec3 probe){
+    // Adjacent probes are four voxels apart. Four samples along the segment
+    // advance at most one cell per axis and include the probe itself.
+    // Start from the normal-biased receiver, outside its own surface voxel.
+    vec3 from=biasedPoint*4.;
+    vec3 to=vec3(probe)*4.+2.;
+    for(int k=1;k<=4;k++){
+        vec3 v=mix(from,to,float(k)*.25);
+        if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) return false;
+        ivec3 c=ivec3(v);
+        if(cells[c.x+128*(c.y+64*c.z)]!=0u) return false;
+    }
+    return true;
+}
 
 vec4 indirect(vec3 n) {
     vec3 p=world+vec3(16,4,16)+n*.38;
@@ -20,12 +36,13 @@ vec4 indirect(vec3 n) {
         ivec3 off=ivec3(i&1,(i>>1)&1,i>>2);
         ivec3 c=clamp(cell+off,ivec3(0),ivec3(31,15,31));
         vec3 w=mix(1.-f,f,vec3(off));
-        Irradiance a=field[c.x+32*(c.y+16*c.z)];
         // Bias interpolation toward probes on the visible side of a surface.
         float front=smoothstep(-.21,.18,dot(vec3(c)+.5-p,n)+.38);
-        w.x*=front;
-        weight+=w.x*w.y*w.z;
-        value+=(a.base+2.*(a.dx*n.x+a.dy*n.y+a.dz*n.z))*w.x*w.y*w.z;
+        float contribution=front*w.x*w.y*w.z;
+        if(contribution<=0. || !visibleProbe(p,c)) continue;
+        Irradiance a=field[c.x+32*(c.y+16*c.z)];
+        weight+=contribution;
+        value+=(a.base+2.*(a.dx*n.x+a.dy*n.y+a.dz*n.z))*contribution;
     }
     return clamp(value/max(.01,weight),vec4(0),vec4(3,3,3,1))*fade;
 }

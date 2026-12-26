@@ -10,7 +10,7 @@ sealed partial class Studio
     // The timer dispatches Step before scheduling paint. Pair its measurements with the
     // completed paints read on the next timer tick. Never count a cached image twice.
     readonly record struct RenderSample(int Draws, double Mesh, double Driver, double? Gpu,
-        int Triangles, int Width, int Height)
+        int Triangles, int Width, int Height, int Probes = -1, int VoxelBytes = 0)
     {
         public static RenderSample Read(Viewport? camera, ref long prior)
         {
@@ -19,7 +19,7 @@ sealed partial class Studio
             prior = camera.RenderedFrames;
             if (draws == 0) return default;
             return new((int)draws, camera.MeshMilliseconds, Math.Max(0, camera.FrameMilliseconds - camera.MeshMilliseconds),
-                camera.GpuMilliseconds, camera.TriangleCount, camera.PixelWidth, camera.PixelHeight);
+                camera.GpuMilliseconds, camera.TriangleCount, camera.PixelWidth, camera.PixelHeight, camera.UpdatedProbes, camera.VoxelBytes);
         }
     }
     readonly record struct ProfileFrame(long Id, double Interval, double Simulation, int Steps,
@@ -30,7 +30,7 @@ sealed partial class Studio
         public double? Gpu => (SceneView.Draws > 0 && SceneView.Gpu == null || GameView.Draws > 0 && GameView.Gpu == null ||
             GameView.Draws + SceneView.Draws == 0) ? null : SceneView.Gpu.GetValueOrDefault() + GameView.Gpu.GetValueOrDefault();
         public string Csv() => FormattableString.Invariant(
-            $"{Id},{Interval:R},{Simulation:R},{Steps},{SceneView.Draws},{SceneView.Mesh:R},{SceneView.Driver:R},{SceneView.Gpu:R},{SceneView.Triangles},{GameView.Draws},{GameView.Mesh:R},{GameView.Driver:R},{GameView.Gpu:R},{GameView.Triangles},{Heap:R},{Allocated},{G0},{G1},{G2}");
+            $"{Id},{Interval:R},{Simulation:R},{Steps},{SceneView.Draws},{SceneView.Mesh:R},{SceneView.Driver:R},{SceneView.Gpu:R},{SceneView.Triangles},{GameView.Draws},{GameView.Mesh:R},{GameView.Driver:R},{GameView.Gpu:R},{GameView.Triangles},{Heap:R},{Allocated},{G0},{G1},{G2},{SceneView.Probes},{SceneView.VoxelBytes},{GameView.Probes},{GameView.VoxelBytes}");
     }
 
     sealed class ProfileHistory
@@ -61,7 +61,7 @@ sealed partial class Studio
         public string[] Csv()
         {
             var rows = new string[Count + 1];
-            rows[0] = "tick,interval_ms,simulation_ms,steps,scene_draws,scene_mesh_ms,scene_driver_ms,scene_gpu_ms,scene_triangles,game_draws,game_mesh_ms,game_driver_ms,game_gpu_ms,game_triangles,heap_mib,allocated_bytes,gen0,gen1,gen2";
+            rows[0] = "tick,interval_ms,simulation_ms,steps,scene_draws,scene_mesh_ms,scene_driver_ms,scene_gpu_ms,scene_triangles,game_draws,game_mesh_ms,game_driver_ms,game_gpu_ms,game_triangles,heap_mib,allocated_bytes,gen0,gen1,gen2,scene_probes,scene_voxel_bytes,game_probes,game_voxel_bytes";
             for (int i = 0; i < Count; ++i) rows[i + 1] = this[i].Csv();
             return rows;
         }
@@ -225,6 +225,7 @@ sealed partial class Studio
             Section(title);
             Field("分辨率 / 绘制", "该视图渲染图像的像素宽高，以及此次更新期间的重绘次数。");
             Field("三角形 / 顶点", "该视图最近一次绘制的三角形数量。顶点数按每个三角形三个顶点计算，包含重复顶点。");
+            Field("GI 探针 / 上传", "最近一次绘制更新的探针数和体素上传量。零表示沿用缓存，完整更新为 16,384 个探针。上传量不含探针索引和网格。");
             Field("提交 / GPU   ms", "该视图最近一次绘制的提交与回读耗时、GPU 绘制耗时。两项可能重叠。");
         }
         Section("托管内存");
@@ -274,6 +275,7 @@ sealed partial class Studio
             {
                 Set(r.Draws == 0 ? "未重绘" : $"{r.Width} × {r.Height}  /  {r.Draws}");
                 Set(r.Draws == 0 ? "—" : $"{r.Triangles:N0} / {r.Triangles * 3:N0}");
+                Set(r.Draws == 0 ? "—" : r.Probes < 0 ? "关闭" : $"{r.Probes:N0} / {r.VoxelBytes / 1024.0:0.#} KiB");
                 Set(r.Draws == 0 ? "—" : $"{r.Driver:F2} / {(r.Gpu?.ToString("F2") ?? "—")}");
             }
             Camera(selected.SceneView);
