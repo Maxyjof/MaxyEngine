@@ -6,7 +6,8 @@ using Buffer = Silk.NET.Vulkan.Buffer;
 
 namespace Maxy.Rendering;
 
-public readonly record struct Vertex(Vector3 Position, Vector3 Color);
+public readonly record struct Vertex(Vector3 Position, Vector3 Color, float Metallic = 0,
+    float Roughness = .7f, Vector3 Normal = default);
 
 /// <summary>One Vulkan 1.3 offscreen renderer. Calls and disposal must be serialized on the owner thread.</summary>
 public sealed unsafe partial class Renderer : IDisposable
@@ -68,7 +69,9 @@ public sealed unsafe partial class Renderer : IDisposable
         if (result != Result.Success) throw new InvalidOperationException($"{operation}: {result}");
     }
 
-    public Renderer()
+    public Renderer() : this(allowRayQuery: true) { }
+
+    public Renderer(bool allowRayQuery)
     {
         try
         {
@@ -120,7 +123,8 @@ public sealed unsafe partial class Renderer : IDisposable
             DeviceQueueCreateInfo q = new() { SType = StructureType.DeviceQueueCreateInfo, QueueCount = 1, QueueFamilyIndex = family, PQueuePriorities = &priority };
             PhysicalDeviceVulkan13Features required = new() { SType = StructureType.PhysicalDeviceVulkan13Features, DynamicRendering = true };
             DeviceCreateInfo dc = new() { SType = StructureType.DeviceCreateInfo, PNext = &required, PQueueCreateInfos = &q, QueueCreateInfoCount = 1 };
-            Check(vk.CreateDevice(gpu, in dc, null, out device));
+            if (!allowRayQuery || !supportsCompute || !TryCreateRayDevice(dc))
+                Check(vk.CreateDevice(gpu, in dc, null, out device));
             vk.CurrentDevice = device;
             vk.GetDeviceQueue(device, family, 0, out queue);
             CommandPoolCreateInfo pc = new() { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = family, Flags = CommandPoolCreateFlags.TransientBit };
@@ -146,12 +150,14 @@ public sealed unsafe partial class Renderer : IDisposable
         catch { Dispose(); throw; }
     }
 
-    private DeviceMemory Allocate(MemoryRequirements req, MemoryPropertyFlags flags)
+    private DeviceMemory Allocate(MemoryRequirements req, MemoryPropertyFlags flags, bool deviceAddress = false)
     {
         for (uint i = 0; i < heaps.MemoryTypeCount; i++)
         {
             if ((req.MemoryTypeBits & (1u << (int)i)) == 0 || (heaps.MemoryTypes[(int)i].PropertyFlags & flags) != flags) continue;
             MemoryAllocateInfo ai = new() { SType = StructureType.MemoryAllocateInfo, AllocationSize = req.Size, MemoryTypeIndex = i };
+            MemoryAllocateFlagsInfo address = new() { SType = StructureType.MemoryAllocateFlagsInfo, Flags = MemoryAllocateFlags.DeviceAddressBit };
+            if (deviceAddress) ai.PNext = &address;
             Check(vk.AllocateMemory(device, in ai, null, out var memory));
             return memory;
         }
@@ -173,8 +179,9 @@ public sealed unsafe partial class Renderer : IDisposable
                 BufferUsageFlags.StorageBufferBit => MemoryPropertyFlags.DeviceLocalBit,
                 _ => 0
             });
-            try { b.Memory = Allocate(req, preferred); }
-            catch (NotSupportedException) when (preferred != mapped) { b.Memory = Allocate(req, mapped); }
+            bool address = (usage & BufferUsageFlags.ShaderDeviceAddressBit) != 0;
+            try { b.Memory = Allocate(req, preferred, address); }
+            catch (NotSupportedException) when (preferred != mapped) { b.Memory = Allocate(req, mapped, address); }
             Check(vk.BindBufferMemory(device, b.Handle, b.Memory, 0));
             if (!local) Check(vk.MapMemory(device, b.Memory, 0, bytes, 0, &b.Address));
             return b;
@@ -240,6 +247,7 @@ public sealed unsafe partial class Renderer : IDisposable
         if (device.Handle != 0)
         {
             vk.DeviceWaitIdle(device);
+            DisposeReflections();
             DisposeScreen();
             vk.DestroyCommandPool(device, pool, null);
             vk.DestroyFence(device, fence, null);
@@ -315,7 +323,7 @@ public sealed unsafe partial class Renderer : IDisposable
         vk.CmdBeginRendering(cmd, in info);
         vk.CmdSetViewport(cmd, 0, 1, in viewport);
         vk.CmdSetScissor(cmd, 0, 1, in region);
-        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : worldPipeline);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, shadow ? lightPipeline : activeWorldPipeline);
         if (count != 0) vk.CmdDraw(cmd, count, 1, 0, 0);
         if (!shadow && !transparent && !preview)
         {
@@ -351,7 +359,9 @@ public sealed unsafe partial class Renderer : IDisposable
         if (vertices.Size < bytes)
         {
             Release(ref vertices);
-            vertices = NewBuffer(BitOperations.RoundUpToPowerOf2(Math.Max(65536UL, bytes)), BufferUsageFlags.VertexBufferBit);
+            vertices = NewBuffer(BitOperations.RoundUpToPowerOf2(Math.Max(65536UL, bytes)),
+                BufferUsageFlags.VertexBufferBit | BufferUsageFlags.StorageBufferBit |
+                (SupportsRayQuery ? BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr : 0));
         }
         if (bytes != 0)
             fixed (Vertex* src = mesh) System.Buffer.MemoryCopy(src, vertices.Address, vertices.Size, bytes);
@@ -359,6 +369,7 @@ public sealed unsafe partial class Renderer : IDisposable
         var matrices = (Matrix4x4*)uniforms.Address;
         matrices[0] = camera;
         bool updateProbes = PrepareEnvironment(mesh, camera, distance < 0);
+        PrepareReflections(mesh, distance < 0 || transparent);
         PrepareScreen(camera, distance < 0 || transparent);
         if (grid && gridPipeline.Handle == 0) gridPipeline = NewPipeline(false, true);
         Vector3 origin = default;
@@ -374,6 +385,7 @@ public sealed unsafe partial class Renderer : IDisposable
             vk.CmdResetQueryPool(cmd, timestamps, 0, 2);
             vk.CmdWriteTimestamp(cmd, PipelineStageFlags.TopOfPipeBit, timestamps, 0);
         }
+        if (UsingHardwareRayTracing) BuildRayScene();
         ulong offset = 0;
         if (bytes != 0) vk.CmdBindVertexBuffers(cmd, 0, 1, in vertices.Handle, in offset);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, layout, 0, 1, in set, 0, null);

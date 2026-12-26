@@ -13,18 +13,22 @@ public sealed unsafe partial class Renderer
             AddressModeW = SamplerAddressMode.ClampToEdge
         };
         Check(vk.CreateSampler(device, in sc, null, out sampler));
-        var bindings = stackalloc DescriptorSetLayoutBinding[4];
+        var bindings = stackalloc DescriptorSetLayoutBinding[7];
         bindings[0] = new(0, DescriptorType.UniformBuffer, 1, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit);
         bindings[1] = new(1, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit);
         bindings[2] = new(2, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit | ShaderStageFlags.FragmentBit);
         bindings[3] = new(3, DescriptorType.StorageBuffer, 1, ShaderStageFlags.ComputeBit | ShaderStageFlags.FragmentBit);
-        DescriptorSetLayoutCreateInfo lc = new() { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 4, PBindings = bindings };
+        bindings[4] = new(4, DescriptorType.StorageBuffer, 1, ShaderStageFlags.FragmentBit);
+        bindings[5] = new(5, DescriptorType.StorageBuffer, 1, ShaderStageFlags.FragmentBit);
+        if (SupportsRayQuery) bindings[6] = new(6, DescriptorType.AccelerationStructureKhr, 1, ShaderStageFlags.FragmentBit);
+        DescriptorSetLayoutCreateInfo lc = new() { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = SupportsRayQuery ? 7u : 6u, PBindings = bindings };
         Check(vk.CreateDescriptorSetLayout(device, in lc, null, out setLayout));
-        var sizes = stackalloc DescriptorPoolSize[3];
+        var sizes = stackalloc DescriptorPoolSize[4];
         sizes[0] = new(DescriptorType.UniformBuffer, 1);
         sizes[1] = new(DescriptorType.CombinedImageSampler, 1);
-        sizes[2] = new(DescriptorType.StorageBuffer, 2);
-        DescriptorPoolCreateInfo pc = new() { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PoolSizeCount = 3, PPoolSizes = sizes };
+        sizes[2] = new(DescriptorType.StorageBuffer, 4);
+        if (SupportsRayQuery) sizes[3] = new(DescriptorType.AccelerationStructureKhr, 1);
+        DescriptorPoolCreateInfo pc = new() { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 1, PoolSizeCount = SupportsRayQuery ? 4u : 3u, PPoolSizes = sizes };
         Check(vk.CreateDescriptorPool(device, in pc, null, out descriptors));
         var sl = setLayout;
         DescriptorSetAllocateInfo sa = new() { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = descriptors, DescriptorSetCount = 1, PSetLayouts = &sl };
@@ -67,28 +71,30 @@ public sealed unsafe partial class Renderer
             return module;
         }
     }
-    private Pipeline NewPipeline(bool shadow, bool grid = false, bool sky = false)
+    private Pipeline NewPipeline(bool shadow, bool grid = false, bool sky = false, string world = "world.frag")
     {
         var vert = Shader(shadow ? "shadow.vert" : sky ? "sky.vert" : grid ? "grid.vert" : "world.vert");
         ShaderModule frag = default;
         try
         {
-            if (!shadow) frag = Shader(sky ? "sky.frag" : grid ? "grid.frag" : "world.frag");
+            if (!shadow) frag = Shader(sky ? "sky.frag" : grid ? "grid.frag" : world);
             fixed (byte* main = "main\0"u8)
             {
                 var stages = stackalloc PipelineShaderStageCreateInfo[2];
                 stages[0] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.VertexBit, Module = vert, PName = main };
                 stages[1] = new() { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.FragmentBit, Module = frag, PName = main };
-                VertexInputBindingDescription binding = new(0, 24, VertexInputRate.Vertex);
-                var attrs = stackalloc VertexInputAttributeDescription[2];
+                VertexInputBindingDescription binding = new(0, (uint)sizeof(Vertex), VertexInputRate.Vertex);
+                var attrs = stackalloc VertexInputAttributeDescription[4];
                 attrs[0] = new(0, 0, Format.R32G32B32Sfloat, 0);
                 attrs[1] = new(1, 0, Format.R32G32B32Sfloat, 12);
+                attrs[2] = new(2, 0, Format.R32G32Sfloat, 24);
+                attrs[3] = new(3, 0, Format.R32G32B32Sfloat, 32);
                 PipelineVertexInputStateCreateInfo input = new()
                 {
                     SType = StructureType.PipelineVertexInputStateCreateInfo,
                     VertexBindingDescriptionCount = grid || sky ? 0u : 1u,
                     PVertexBindingDescriptions = &binding,
-                    VertexAttributeDescriptionCount = grid || sky ? 0u : shadow ? 1u : 2u,
+                    VertexAttributeDescriptionCount = grid || sky ? 0u : shadow ? 1u : 4u,
                     PVertexAttributeDescriptions = attrs
                 };
                 PipelineInputAssemblyStateCreateInfo assembly = new() { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };

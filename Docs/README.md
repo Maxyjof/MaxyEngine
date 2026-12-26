@@ -17,7 +17,7 @@
 
 首版提前接入 Jolt，在 Avalonia 中绘制斜投影视口，完成专用编辑器与小游戏。原方案 B 的 Stride 实验仍待验证。2D 首选 Box2D 3.x，BepuPhysics 用作 3D 对照。原始路线图中未落地的功能继续作为提案。
 
-[渲染路线与验收](25-Rendering-Roadmap.md) · [探针可见性与局部更新](26-Probes.md) · [级联与距离场](27-Cascades.md) · [联机设计与回环验证](28-Networking.md) · [屏幕追踪与时空降噪](29-ScreenGI.md)
+[渲染路线与验收](25-Rendering-Roadmap.md) · [探针可见性与局部更新](26-Probes.md) · [级联与距离场](27-Cascades.md) · [联机设计与回环验证](28-Networking.md) · [屏幕追踪与时空降噪](29-ScreenGI.md) · [物理材质与实时反射](30-Pbr-Reflections.md)
 
 [环境与实时光照](22-Lighting.md) · [GI 研究](23-GI-Research.md) · [虚拟几何评估](24-VirtualGeometry.md)
 

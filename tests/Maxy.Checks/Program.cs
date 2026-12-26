@@ -204,13 +204,14 @@ using (IGameModule sandbox = new Sandbox.GameModule())
     CheckSpeed(sandbox, gallery, "Visitor", 4.5f);
     var copy = new Node("Second", "Visitor");
     var two = new Document([.. gallery.Items, copy]);
-    if (sandbox.Fields(two, copy).Length != 0) throw new Exception("Uncontrolled visitor shows speed");
+    if (!sandbox.Fields(two, copy).Select(f => f.Key).SequenceEqual(["Metallic", "Roughness"]))
+        throw new Exception("Uncontrolled visitor should only expose surface controls");
     var actor = gallery.Items.Single(n => n.Kind == "Visitor");
     var single = new Document([actor]);
     using (var walk = Playback.Start(sandbox, single))
     {
         walk.Step(Vector2.UnitX);
-        var speed = sandbox.Fields(single, actor).Single();
+        var speed = sandbox.Fields(single, actor).Single(f => f.Key == "MoveSpeed");
         var faster = new Document([speed.Write(actor, 12)]);
         Playback.ApplyEdit(sandbox, walk, single, faster);
         var start = Playback.Build(sandbox, faster, walk, 0)[^1].Position;
@@ -224,6 +225,36 @@ using (IGameModule sandbox = new Sandbox.GameModule())
     var before = sandbox.Build(still, session, 0, true).ToArray();
     session.Step(Vector2.UnitX);
     if (!before.SequenceEqual(sandbox.Build(still, session, 0, true))) throw new Exception("Moved non-visitor");
+    if (before.Any(v => v.Metallic != 0 || v.Roughness != .7f)) throw new Exception("Wrong default material");
+    var sphere = new Node("Sample", "Sphere", ScaleY: 2f, ScaleZ: .5f);
+    var sample = new Document([sphere]);
+    var surface = sandbox.Fields(sample, sphere);
+    foreach (var field in surface)
+    {
+        foreach (var invalid in new[] { -.01f, 1.01f })
+        {
+            var bad = sphere with { Parameters = new() { [field.Key] = invalid } };
+            try { sandbox.Validate(new Document([bad])); throw new Exception($"Accepted {field.Key} = {invalid}"); }
+            catch (InvalidDataException) { }
+        }
+    }
+    var metal = surface.Single(f => f.Key == "Metallic").Write(sphere, 1);
+    var polished = surface.Single(f => f.Key == "Roughness").Write(metal, .125f);
+    var edited = new Document([polished]);
+    using var play = Playback.Start(sandbox, sample);
+    Playback.ApplyEdit(sandbox, play, sample, edited);
+    var geometry = ((ISceneGeometry)sandbox).WorldVertices(edited, null, 0, 0);
+    var runtime = Playback.Build(sandbox, edited, play, 0);
+    if (geometry.Length == 0 || !runtime.TakeLast(geometry.Length).SequenceEqual(geometry) ||
+        !sandbox.Build(edited, null, 0, true).SequenceEqual(geometry))
+        throw new Exception("Sandbox preview, picking and game vertices disagree");
+    foreach (var vertex in geometry)
+    {
+        var expected = Vector3.Normalize((vertex.Position - new Vector3(0, 1.1f, 0)) / (sphere.Scaling * sphere.Scaling));
+        if (vertex.Metallic != 1 || vertex.Roughness != .125f || !(Vector3.Distance(expected, vertex.Normal) < .0001f))
+            throw new Exception("Edited material or transformed sphere normal was lost");
+    }
+    Console.WriteLine("PASS Sandbox material defaults, bounds, live updates and nonuniform normals");
 }
 Console.WriteLine("PASS module speed fields / invalid values / stationary exhibits");
 
@@ -231,8 +262,8 @@ static ObjectField CheckSpeed(IGameModule module, Document doc, string kind, flo
 {
     module.Validate(doc);
     var actor = doc.Items.Single(n => n.Kind == kind);
-    var field = doc.Items.SelectMany(n => module.Fields(doc, n)).Single();
-    if (module.Fields(doc, actor).Single() != field || field.Key != "MoveSpeed" || actor.Parameters[field.Key] != expected
+    var field = doc.Items.SelectMany(n => module.Fields(doc, n)).Single(f => f.Key == "MoveSpeed");
+    if (module.Fields(doc, actor).Single(f => f.Key == "MoveSpeed") != field || actor.Parameters[field.Key] != expected
         || field.Read(actor with { Parameters = new() }) != expected) throw new Exception($"Invalid {kind} controls");
     var invalid = actor with { Parameters = new() { [field.Key] = field.Max + 1 } };
     try

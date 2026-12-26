@@ -90,6 +90,9 @@ sealed partial class Viewport : Control, IDisposable
     }
     public string Adapter => renderer.Adapter;
     public bool SupportsRealtimeGI => renderer.SupportsRealtimeGI;
+    public bool SupportsRayQuery => renderer.SupportsRayQuery;
+    public bool ReflectionsActive { get; private set; }
+    public bool UsingHardwareRayTracing { get; private set; }
     public Document Scene = new([]);
     public IPlaySession? Game;
     public bool GameTab
@@ -659,6 +662,9 @@ sealed partial class Viewport : Control, IDisposable
             using (var frame = bitmap!.Lock())
                 renderer.Draw(mesh, camera, GameTab ? 19 : Distance, grid, size.Width, size.Height, frame.Address, frame.RowBytes, transparent: false);
             if (renderer.ScreenHistoryLength == 0) settleFrames = 0;
+            // Thumbnails share the renderer. Keep statistics from the viewport draw.
+            ReflectionsActive = renderer.ReflectionsActive;
+            UsingHardwareRayTracing = renderer.UsingHardwareRayTracing;
             UpdatedProbes = Lighting.RealtimeGI && SupportsRealtimeGI ? renderer.LastUpdatedProbes + renderer.LastFarUpdatedProbes : -1;
             VoxelBytes = renderer.LastVoxelBytes + renderer.LastFarVoxelBytes;
             TriangleCount = mesh.Length / 3; RenderedFrames++;

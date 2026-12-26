@@ -67,6 +67,10 @@ Console.WriteLine($"Matte bounce {bounced}, disabled {occlusionOnly}");
 if(bounced.X<=occlusionOnly.X+3 || bounced.X-occlusionOnly.X<=bounced.Y-occlusionOnly.Y)
     throw new Exception("No diffuse red bounce");
 renderer.Lighting=renderer.Lighting with { Bounce=1 };
+var conductor = matte.Select((v,i) => i < 6 ? v : v with { Metallic = 1 }).ToArray();
+var metalBounce = Draw(conductor);
+Console.WriteLine($"Metal wall {metalBounce}");
+if (metalBounce.X >= bounced.X - 2) throw new Exception("Metal wall retained diffuse bounce");
 foreach(var label in new[]{"basic","cached","changed"})
 {
     renderer.Lighting=renderer.Lighting with {RealtimeGI=label!="basic"};

@@ -5,7 +5,8 @@ public sealed record LightingSettings(
     bool RealtimeGI = false, bool Sky = true, bool Shadows = true, int SkyPreset = 0,
     float SunElevation = 54, float SunAzimuth = 238, float SunIntensity = 1,
     float Ambient = 1, float Bounce = 1, float Fog = 1, float Exposure = 1,
-    bool ScreenGI = true, bool Denoise = true, float ScreenStrength = 1)
+    bool ScreenGI = true, bool Denoise = true, float ScreenStrength = 1,
+    bool Reflections = false, bool HardwareRayTracing = false)
 {
 
     public void Validate()

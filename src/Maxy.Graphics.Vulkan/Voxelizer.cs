@@ -41,6 +41,9 @@ internal static class Voxelizer
             int sn = (int)MathF.Round(n[u]/n[w] * 4) + 4;
             int tn = (int)MathF.Round(n[v]/n[w] * 4) + 4;
             uint packed = (color.X > 1.01f ? 255u : (uint)(1 + w * 81 + sn + 9 * tn)) << 24;
+            // Only diffuse albedo contributes to probe bounce. Keep emissive cells independent.
+            if (color.X <= 1.01f)
+                color *= 1 - Math.Clamp((mesh[i].Metallic + mesh[i + 1].Metallic + mesh[i + 2].Metallic) / 3, 0, 1);
             color = Vector3.Clamp(color, Vector3.Zero, Vector3.One) * 255 + new Vector3(.5f);
             packed |= (uint)color.X | (uint)color.Y << 8 | (uint)color.Z << 16;
 

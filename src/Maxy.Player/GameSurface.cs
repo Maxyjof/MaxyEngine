@@ -16,6 +16,9 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     private WriteableBitmap? bitmap;
     public string Adapter => renderer.Adapter;
     public int ScreenHistoryLength => renderer.ScreenHistoryLength;
+    public bool SupportsRayQuery => renderer.SupportsRayQuery;
+    public bool ReflectionsActive => renderer.ReflectionsActive;
+    public bool UsingHardwareRayTracing => renderer.UsingHardwareRayTracing;
     public long NearProbeWrites { get; private set; }
     public long FarProbeWrites { get; private set; }
     public PixelSize TargetSize => bitmap?.PixelSize ?? default;

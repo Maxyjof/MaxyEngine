@@ -666,7 +666,13 @@ sealed partial class Studio : Window
                         var standard = new Maxy.Rendering.LightingSettings();
                         var gi = standard with { RealtimeGI = true };
                         var sunset = gi with { SkyPreset = 1, SunElevation = 10, SunAzimuth = 218 };
-                        foreach (var (name, lighting) in new[] { ("lighting-basic", standard), ("lighting-gi", gi), ("lighting-sunset", sunset) })
+                        var reflected = gi with { Reflections = true };
+                        foreach (var (name, lighting) in new[]
+                        {
+                            ("lighting-basic", standard), ("lighting-gi", gi),
+                            ("lighting-software", reflected), ("lighting-ray", reflected with { HardwareRayTracing = true }),
+                            ("lighting-sunset", sunset)
+                        })
                         {
                             var game = second ?? throw new Exception("Missing game preview");
                             long a = view.RenderedFrames, b = game.RenderedFrames;
@@ -679,6 +685,12 @@ sealed partial class Studio : Window
                                     await Task.Delay(40);
                                 if (view.ScreenHistoryLength < 3 || game.ScreenHistoryLength < 3)
                                     throw new Exception("Screen GI failed to converge in both views");
+                            }
+                            foreach (var viewport in new[] { view, game })
+                            {
+                                bool hardware = lighting.Reflections && lighting.HardwareRayTracing && viewport.SupportsRayQuery;
+                                if (viewport.ReflectionsActive != lighting.Reflections || viewport.UsingHardwareRayTracing != hardware)
+                                    throw new Exception($"Unexpected reflection path in {(viewport.GameTab ? "game" : "scene")} view: {name}");
                             }
                             Shot(name);
                             if (view.Lighting != lighting || game.Lighting != lighting ||

@@ -103,12 +103,34 @@ sealed partial class Studio
         status.Text = previousStatus;
         Restore(undo, redo); Restore(undo, redo);
         if (view.Scene != saved) throw new Exception("Inspector undo failed");
-        int target = Array.FindIndex(saved.Items, n => project.Module.Fields(saved, n).Length > 0);
+        bool HasController(Node n) => project.Module.Fields(saved, n).Any(f => f.Key is not ("Metallic" or "Roughness"));
+        int target = Array.FindIndex(saved.Items, HasController);
         if (target >= 0)
         {
             Select([target], false); await Task.Delay(130); screenshot("controller");
         }
-        int plain = Array.FindIndex(saved.Items, n => project.Module.Fields(saved, n).Length == 0 && project.Module.Prefabs.First(p => p.Kind == n.Kind).Scriptable);
+        int sample = Array.FindIndex(saved.Items, n => n.Kind == "Sphere" &&
+            project.Module.Fields(saved, n).Any(f => f.Key == "Metallic"));
+        if (sample >= 0)
+        {
+            Select([sample], false);
+            await Task.Delay(130);
+            screenshot("material");
+            TextBox Field(string key) => inspector.GetVisualDescendants().OfType<TextBox>().Single(t => Equals(t.Tag, key));
+            var material = saved.Items[sample].Parameters;
+            float metal = material.GetValueOrDefault("Metallic") == 0 ? 1 : 0;
+            float rough = material.GetValueOrDefault("Roughness", .7f) == .75f ? .25f : .75f;
+            Blur(Field("Metallic"), metal == 0 ? "0" : "1");
+            Blur(Field("Roughness"), rough == .75f ? "3/4" : "1/4");
+            var changed = view.Scene.Items[sample].Parameters;
+            if (changed["Metallic"] != metal || changed["Roughness"] != rough)
+                throw new Exception("Material edits failed");
+            await Task.Delay(130);
+            screenshot("material-edited");
+            Restore(undo, redo); Restore(undo, redo);
+            if (view.Scene != saved) throw new Exception("Material undo failed");
+        }
+        int plain = Array.FindIndex(saved.Items, n => !HasController(n) && project.Module.Prefabs.First(p => p.Kind == n.Kind).Scriptable);
         if (plain >= 0)
         {
             Select([plain], false); await Task.Delay(130); screenshot("object");

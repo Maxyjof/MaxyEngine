@@ -1,6 +1,7 @@
 using Maxy.Runtime;
 using Maxy.Rendering;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using static System.MathF;
 
 namespace Sandbox;
@@ -24,9 +25,13 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     ];
     public string[] Scripts => [];
     private static readonly ObjectField VisitorSpeed = new("访客控制", "MoveSpeed", "步行速度", 4.5f, 1, 12, "m/s") { Tooltip = "控制访客步行时每秒移动的距离。" };
+    private static readonly ObjectField Metallic = new("表面材质", "Metallic", "金属度", 0, 0, 1)
+        { Tooltip = "控制表面的金属特性。木材和塑料用 0，裸露金属用 1。金属用底色为反射着色。" };
+    private static readonly ObjectField Roughness = new("表面材质", "Roughness", "粗糙度", .7f, 0, 1)
+        { Tooltip = "控制反射的清晰度。接近 0 时高光集中，接近 1 时高光宽而柔和。" };
     private static Node? Controlled(Document scene) => scene.Items.FirstOrDefault(n => n.Kind == "Visitor");
     public ObjectField[] Fields(Document scene, Node node) =>
-        node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed] : [];
+        node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed, Metallic, Roughness] : [Metallic, Roughness];
     private readonly Dictionary<string, Vertex[]> models;
     private readonly List<Vertex> frame = new(40000);
     private readonly Vertex[] floor;
@@ -42,7 +47,11 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         scene.Validate();
         if (Controlled(scene) is { } visitor) _ = VisitorSpeed.Read(visitor);
         foreach (var item in scene.Items)
+        {
             if (!models.ContainsKey(item.Kind)) throw new InvalidDataException($"未知预制体 {item.Kind}");
+            _ = Metallic.Read(item);
+            _ = Roughness.Read(item);
+        }
     }
 
     public IPlaySession Start(Document scene)
@@ -60,9 +69,9 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         foreach (var node in scene.Items)
         {
             if (inactive.Contains(node.Id)) continue;
-            var m = GizmoMatrix(scene, game, node);
-            foreach (var v in models[node.Kind])
-                frame.Add(new Vertex(Vector3.Transform(v.Position, m), v.Color));
+            int start = frame.Count;
+            CollectionsMarshal.SetCount(frame, start + models[node.Kind].Length);
+            WriteMesh(node, GizmoMatrix(scene, game, node), CollectionsMarshal.AsSpan(frame)[start..]);
         }
         return frame;
     }
@@ -71,8 +80,24 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     {
         var node = scene.Items[index];
         if (scene.InactiveIds().Contains(node.Id)) return [];
-        var matrix = GizmoMatrix(scene, game, node);
-        return models[node.Kind].Select(v => new Vertex(Vector3.Transform(v.Position, matrix), v.Color)).ToArray();
+        var output = new Vertex[models[node.Kind].Length];
+        WriteMesh(node, GizmoMatrix(scene, game, node), output);
+        return output;
+    }
+
+    private void WriteMesh(Node node, Matrix4x4 matrix, Span<Vertex> output)
+    {
+        var mesh = models[node.Kind];
+        float metallic = Metallic.Read(node), roughness = Roughness.Read(node);
+        if (!Matrix4x4.Invert(matrix, out var inverse))
+            throw new InvalidDataException($"{node.Name} 的变换矩阵不可逆");
+        var normalMatrix = Matrix4x4.Transpose(inverse);
+        for (int i = 0; i < mesh.Length; i++)
+        {
+            ref readonly var v = ref mesh[i];
+            var normal = v.Normal == default ? default : Vector3.Normalize(Vector3.TransformNormal(v.Normal, normalMatrix));
+            output[i] = new Vertex(Vector3.Transform(v.Position, matrix), v.Color, metallic, roughness, normal);
+        }
     }
 
     public Matrix4x4 GizmoMatrix(Document scene, IPlaySession? game, Node node)
@@ -151,19 +176,24 @@ internal sealed class Mesh
         Quad(a, b, b + h, a + h, color); Quad(b, c, c + h, b + h, color);
         Quad(c, e, e + h, c + h, color); Quad(e, a, a + h, e + h, color);
     }
-    private void Surface(int u, int v, Func<float, float, Vector3> position, int color)
+    private void Surface(int u, int v, Func<float, float, Vector3> position, int color,
+        Func<float, float, Vector3>? normal = null)
     {
+        var tint = RGB(color);
+        Vertex Point(float a, float b) => new(position(a, b), tint, Normal: normal?.Invoke(a, b) ?? default);
         for (int i = 0; i < u; i++)
             for (int j = 0; j < v; j++)
             {
                 float a = (float)i / u, b = (float)(i + 1) / u, c = (float)j / v, d = (float)(j + 1) / v;
-                Quad(position(a, c), position(b, c), position(b, d), position(a, d), color);
+                var p = Point(a, c); var q = Point(b, c); var r = Point(b, d); var s = Point(a, d);
+                vertices.Add(p); vertices.Add(q); vertices.Add(r);
+                vertices.Add(p); vertices.Add(r); vertices.Add(s);
             }
     }
     private void Pillar(float y, float r, float top, float h, int color)
     {
         Vector3 Point(float u, float t) => new((r + (top - r) * t) * Cos(Tau * u), y + h * t, (r + (top - r) * t) * Sin(Tau * u));
-        Surface(24, 1, Point, color);
+        Surface(24, 1, Point, color, (u, _) => Vector3.Normalize(new(h * Cos(Tau * u), r - top, h * Sin(Tau * u))));
         for (int i = 0; i < 24; i++)
         {
             float a = i / 24f, b = (i + 1) / 24f;
@@ -201,7 +231,8 @@ internal sealed class Mesh
                 break;
             case "Cube": Box(0, 0, 0, 1, 1, 1, jade); break;
             case "Sphere":
-                Surface(20, 12, (u, v) => new Vector3(Cos(Tau * u) * Sin(PI * v), 1 - Cos(PI * v), Sin(Tau * u) * Sin(PI * v)) * .55f, brass);
+                static Vector3 Radial(float u, float v) => new(Cos(Tau * u) * Sin(PI * v), -Cos(PI * v), Sin(Tau * u) * Sin(PI * v));
+                Surface(32, 20, (u, v) => (Radial(u, v) + Vector3.UnitY) * .55f, brass, Radial);
                 break;
             case "Cone": Pillar(0, .58f, 0, 1.3f, 0xF28068); break;
             case "Cylinder": Pillar(0, .5f, .5f, 1, 0x456ED9); break;
@@ -210,7 +241,7 @@ internal sealed class Mesh
                 {
                     var r = .535f + .155f * Cos(Tau * v);
                     return new(r * Cos(Tau * u), .69f + r * Sin(Tau * u), .155f * Sin(Tau * v));
-                }, coral);
+                }, coral, (u, v) => new(Cos(Tau * v) * Cos(Tau * u), Cos(Tau * v) * Sin(Tau * u), Sin(Tau * v)));
                 break;
             case "Plinth":
                 Pillar(0, .98f, .98f, .09f, ink);

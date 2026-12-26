@@ -296,6 +296,7 @@ sealed partial class Studio
                 ("渲染目标", $"{size.Width} × {size.Height} px"),
                 ("视图总耗时", $"{camera.FrameMilliseconds:F2} ms"),
                 ("GPU 绘制", camera.GpuMilliseconds is double gpu ? $"{gpu:F2} ms" : "不可用"),
+                ("实时反射", !camera.ReflectionsActive ? "关闭" : camera.UsingHardwareRayTracing ? "硬件光追" : "软件追踪"),
                 ("三角形", $"{camera.TriangleCount:N0}"),
                 ("顶点数", $"{camera.TriangleCount * 3:N0}"),
                 ("场景对象", $"{camera.Scene.Items.Length:N0}"),

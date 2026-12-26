@@ -49,6 +49,8 @@ try
     Check(!preview.GetProperty("saved").GetBoolean() &&
         preview.GetProperty("data").GetProperty("parameters").GetProperty("MoveSpeed").GetSingle() == 6.25f, "Bad preview");
     Fail("set", "--id", guid, "--field", "MoveSpeed", "--value", "120", "--save");
+    Fail("set", "--id", "圆环", "--field", "Metallic", "--value", "1.01", "--save");
+    Fail("set", "--id", "圆环", "--field", "Roughness", "--value", "-0.01", "--save");
     Fail("set", "--id", guid, "--field", "Scale", "--value", "-1", "--save");
     Fail("set", "--id", guid, "--field", "X", "--value", "NaN", "--save");
     Fail("set", "--id", guid, "--field", "X", "--value", "3", "--save", "--save");
@@ -56,6 +58,8 @@ try
     Check(File.ReadAllText(scene) == original, "Preview or error persisted");
     Ok("set", "--id", guid, "--field", "X", "--value", "-1.7", "--save");
     Ok("set", "--id", guid, "--field", "MoveSpeed", "--value", "6.25", "--save");
+    Ok("set", "--id", "圆环", "--field", "Metallic", "--value", "1", "--save");
+    Ok("set", "--id", "圆环", "--field", "Roughness", "--value", "0.25", "--save");
     Ok("add-component", "--id", "圆环", "--component", "Spin", "--save");
     Ok("set", "--id", "圆环", "--component", "Spin", "--field", "Speed", "--value", "90", "--save");
     Ok("set", "--id", "圆环", "--component", "Spin", "--field", "enabled", "--value", "false", "--save");
@@ -64,6 +68,8 @@ try
     using (var loaded = GameProject.Open(project))
     {
         Check(loaded.Scene.Items[0].X == -1.7f && loaded.Scene.Items[0].Parameters["MoveSpeed"] == 6.25f, "Bad object fields");
+        var surface = loaded.Scene.Items[1].Parameters;
+        Check(surface["Metallic"] == 1 && surface["Roughness"] == .25f, "Bad material round trip");
         var result = SceneCommands.Execute(loaded, loaded.Scene, "set",
             JsonSerializer.SerializeToElement(new { id = "圆环", component = "Spin", field = "Speed", value = 24 }));
         Check(result.Updated!.Items[1].Components["Spin"]["Speed"] == 24 &&

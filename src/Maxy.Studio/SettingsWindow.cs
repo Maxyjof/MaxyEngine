@@ -95,8 +95,8 @@ sealed partial class Studio
                 await VerifySettingNumbers(dialog, file switch { "settings" => 2, "quality-settings" => 1, "lighting-settings" => 8, _ => 0 });
                 if (file == "lighting-settings")
                 {
-                    if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true })
-                        throw new Exception("环境光照页未开启屏幕追踪与降噪预览");
+                    if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true, Reflections: true, HardwareRayTracing: true })
+                        throw new Exception("环境光照页未开启屏幕追踪、降噪与实时反射预览");
                     var temp = Directory.CreateDirectory(Path.Combine(dir, "LightingRoundtrip")).FullName;
                     var draft = new BuildSettings { Lighting = view.Lighting };
                     draft.Save(temp);
@@ -123,7 +123,7 @@ sealed partial class Studio
             FontFamily = FontFamily,
             Icon = Icon,
             Width = 850,
-            Height = 636,
+            Height = 666,
             MinWidth = 680,
             MinHeight = 400,
             Background = Ink(PanelColor),
@@ -267,6 +267,14 @@ sealed partial class Studio
         Help(denoise, "时空降噪", "结合相邻像素与前几帧的采样，减少间接光中的噪点和闪烁。关闭可查看原始追踪结果。");
         var screenRow = Setting("屏幕空间 GI", screenHelp, Columns("118,*", screenGI, denoise));
         var strengthRow = NumberSetting("屏幕反弹强度", "只调整屏幕追踪补充的反弹光。设为 0 时仍保留世界空间探针的光照。", screenStrength, "倍", .01f, 0, 3, 150);
+        var reflections = ToggleField("启用反射");
+        var hardware = ToggleField("优先硬件光追");
+        var rayPath = Value("");
+        const string reflectionHelp = "在光滑表面追踪场景中物体的反射，包含画面外的物体。可独立于实时 GI 开启，会增加绘制开销。";
+        const string hardwareHelp = "优先使用 Vulkan Ray Query。设备不支持时自动改用软件追踪。关闭此选项可强制使用软件追踪。";
+        Help(reflections, "实时反射", reflectionHelp);
+        Help(hardware, "优先硬件光追", hardwareHelp);
+        Help(rayPath, "本机反射方式", "显示当前设置在本机上选择的反射方式。独立播放器会根据运行设备重新判断。");
         var sky = ToggleField("显示天空");
         var skyPreset = Options("晴空", "暖霞", "阴天");
         var shadows = ToggleField("投射实时阴影");
@@ -290,6 +298,7 @@ sealed partial class Studio
             bounceRow,
             screenRow,
             strengthRow,
+            Setting("实时反射", reflectionHelp, Columns("118,130,*", reflections, hardware, rayPath)),
             Setting("天空背景", "控制是否绘制天空背景。关闭后仍可单独调整太阳与环境光。", sky),
             Setting("天空预设", "选择晴空、暖霞或阴天的环境色调。太阳的位置由下方两个角度控制。", skyPreset),
             NumberSetting("环境光强度", "调节基础环境亮度。阴影过暗时可适当提高，过高会削弱明暗对比。", ambient, "倍", .01f, 0, 2, 150),
@@ -385,6 +394,8 @@ sealed partial class Studio
             screenGI.IsChecked = light.ScreenGI;
             denoise.IsChecked = light.Denoise;
             screenDraft.Reset(light.ScreenStrength);
+            reflections.IsChecked = light.Reflections;
+            hardware.IsChecked = light.HardwareRayTracing;
             sky.IsChecked = light.Sky;
             skyPreset.SelectedIndex = light.SkyPreset;
             shadows.IsChecked = light.Shadows;
@@ -450,6 +461,9 @@ sealed partial class Studio
             bool trace = realtime && screenGI.IsChecked == true;
             screenRow.IsEnabled = realtime;
             denoise.IsEnabled = trace;
+            hardware.IsEnabled = reflections.IsChecked == true;
+            rayPath.Text = !hardware.IsEnabled ? "" : hardware.IsChecked != true ? "本机软件追踪"
+                : view.SupportsRayQuery ? "本机硬件光追" : "本机回退到软件追踪";
             bool validBounce = bounceDraft.TryFloat(out float indirect);
             bool validScreen = screenDraft.TryFloat(out float gain);
             bounceRow.IsEnabled = realtime || !validBounce || indirect is < 0 or > 3;
@@ -482,6 +496,7 @@ sealed partial class Studio
                 Lighting = new LightingSettings
                 {
                     RealtimeGI = realtime, Sky = sky.IsChecked == true,
+                    Reflections = reflections.IsChecked == true, HardwareRayTracing = hardware.IsChecked == true,
                     ScreenGI = screenGI.IsChecked == true, Denoise = denoise.IsChecked == true, ScreenStrength = gain,
                     SkyPreset = skyPreset.SelectedIndex, Shadows = shadows.IsChecked == true,
                     SunElevation = sunHeight, SunAzimuth = direction, SunIntensity = strength,
@@ -544,6 +559,8 @@ sealed partial class Studio
         giMode.SelectionChanged += (_, _) => Check();
         screenGI.IsCheckedChanged += (_, _) => Check();
         denoise.IsCheckedChanged += (_, _) => Check();
+        reflections.IsCheckedChanged += (_, _) => Check();
+        hardware.IsCheckedChanged += (_, _) => Check();
         skyPreset.SelectionChanged += (_, _) => Check();
         sky.IsCheckedChanged += (_, _) => Check();
         shadows.IsCheckedChanged += (_, _) => Check();
@@ -571,6 +588,7 @@ sealed partial class Studio
             {
                 RealtimeGI = true, Sky = false, SkyPreset = 2, Shadows = false, SunElevation = 66.5f,
                 ScreenGI = true, Denoise = false, ScreenStrength = 1.5f,
+                Reflections = true, HardwareRayTracing = true,
                 SunAzimuth = 19, SunIntensity = 3, Ambient = .2f, Bounce = 1.6f, Fog = .6f, Exposure = .3f
             }};
             Populate(custom);
@@ -589,6 +607,15 @@ sealed partial class Studio
             if (Check()?.Lighting != (custom.Lighting with { RealtimeGI = false }) ||
                 bounceRow.IsEnabled || screenRow.IsEnabled || denoise.IsEnabled || strengthRow.IsEnabled)
                 throw new Exception("切换实时 GI 时丢失环境参数");
+            if (!hardware.IsEnabled || !HasHelp(reflections) || !HasHelp(hardware) || !HasHelp(rayPath))
+                throw new Exception("轻量模式未保留独立反射控制或缺少提示");
+            reflections.IsChecked = false;
+            if (hardware.IsEnabled || view.Lighting is not { Reflections: false, HardwareRayTracing: true })
+                throw new Exception("关闭反射时应禁用硬件选项并保留偏好");
+            reflections.IsChecked = true;
+            hardware.IsChecked = false;
+            if (view.Lighting is not { RealtimeGI: false, Reflections: true, HardwareRayTracing: false })
+                throw new Exception("软件反射预览未生效");
             elevation.Text = "90";
             if (Check() != null || save.IsEnabled) throw new Exception("太阳高度角校验未生效");
             elevation.Text = "180/4";
@@ -628,6 +655,7 @@ sealed partial class Studio
         {
             giMode.SelectedIndex = 1;
             screenGI.IsChecked = denoise.IsChecked = true;
+            reflections.IsChecked = hardware.IsChecked = true;
         }
         Check();
         return dialog;

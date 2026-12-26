@@ -1,5 +1,10 @@
 #version 450
+#ifdef HARDWARE
+#extension GL_EXT_ray_query : require
+#endif
 #include "environment.glsl"
+layout(location=3) in vec2 material;
+layout(location=4) in vec3 smoothNormal;
 layout(location=0) in vec3 color;
 layout(location=1) in vec3 world;
 layout(location=2) in vec3 lightPos;
@@ -62,9 +67,12 @@ vec4 indirect(vec3 n) {
     vec4 distantGI=sampleCascade(n,1,4.,farWeight);
     return mix(distantGI*farWeight,localGI,nearWeight);
 }
+#include "pbr.glsl"
 void main() {
     vec3 normal=normalize(cross(dFdy(world),dFdx(world)));
-    float diffuse=max(dot(normal,sun.xyz),0.);
+    vec3 view=normalize(world*invCamera[2].w-invCamera[2].xyz);
+    if(dot(smoothNormal,smoothNormal)>.0001) normal=normalize(smoothNormal);
+    if(dot(normal,view)<0.) normal=-normal;
     float visibility=1.;
     vec2 uv=lightPos.xy*vec2(.5,-.5)+.5;
     ivec2 center=ivec2(uv*textureSize(shadow,0));
@@ -77,7 +85,7 @@ void main() {
     vec4 gi=vec4(0);
     if(mode.z>.5) gi=indirect(normal);
     vec3 ambient=skyLight()*(.76+.24*normal.y)*(1.-gi.a*.89);
-    vec3 lit=color*(ambient+sunTint.rgb*.68*sun.w*diffuse*visibility+gi.rgb*energy.y);
+    vec3 lit=shade(normal,view,ambient+gi.rgb*energy.y,visibility);
     if(color.r>1.01) lit=color*.86;
     float fog=clamp(max((1./gl_FragCoord.w-options.y-6)/28,(-world.y-2.4)/6)*energy.z,0,1);
     result=vec4(displayColor(mix(lit,horizon(),fog*.96)),1.);
