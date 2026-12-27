@@ -110,14 +110,29 @@ sealed partial class GameWindow : Window
             if (looking?.Captured == surface) looking.Capture(null);
             looking = null;
         }
+        surface.Desk.Connect(surface, () => new Rect(surface.Bounds.Size), () => surface.PresentedCamera,
+            () => !paused && play.Result == null, ex => gameUI.CallbackError?.Invoke(ex));
+        surface.PointerWheelChanged += (_, e) =>
+        {
+            if (paused || play.Result != null || e.Delta.Y == 0) return;
+            var point = e.GetPosition(surface);
+            var uv = new Vector2((float)(point.X / surface.Bounds.Width), (float)(point.Y / surface.Bounds.Height));
+            try { e.Handled = surface.Press(uv, Playback.VisualState(project.Scene, play).Game, e.Delta.Y); }
+            catch (Exception ex) { gameUI.CallbackError?.Invoke(ex); }
+        };
         surface.PointerPressed += (_, e) =>
         {
+            if (surface.Desk.Dragging || looking != null) return;
             if (!paused && play.Result == null && surface.PresentedCamera != default &&
                 e.GetCurrentPoint(surface).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
             {
                 var point = e.GetPosition(surface);
                 var uv = new Vector2((float)(point.X / surface.Bounds.Width), (float)(point.Y / surface.Bounds.Height));
-                try { e.Handled = surface.Press(uv, Playback.VisualState(project.Scene, play).Game); }
+                try
+                {
+                    e.Handled = surface.Press(uv, Playback.VisualState(project.Scene, play).Game);
+                    if (e.Handled) surface.Desk.CaptureSlider(e.Pointer, surface);
+                }
                 catch (Exception ex) { gameUI.CallbackError?.Invoke(ex); }
                 return;
             }
@@ -167,6 +182,7 @@ sealed partial class GameWindow : Window
         Deactivated += (_, _) =>
         {
             EndLook();
+            surface.Desk.EndDrag();
             keys.Clear();
             if (ScriptLogSink == null && !settings.RunInBackground && verifyDirectory == null && play.Result == null) SetPaused(true);
         };
@@ -219,6 +235,7 @@ sealed partial class GameWindow : Window
 
     private void SetPaused(bool value)
     {
+        if (value) surface.Desk.EndDrag();
         paused = value;
         ReportPause(paused);
         lastTick = clock.Elapsed.TotalSeconds;
@@ -228,6 +245,7 @@ sealed partial class GameWindow : Window
 
     private void Restart()
     {
+        surface.Desk.EndDrag();
         play.Dispose();
         ResetInspection();
         play = Playback.Start(project.Module, project.Scene, ScriptLogSink);

@@ -350,19 +350,20 @@ sealed partial class Viewport : Control, IDisposable
     internal Maxy.Presentation.SurfaceCanvas Desk { get; } = new();
     internal void UpdateSurface(string path)
     {
+        if (Desk.Dragging && (Game?.Result != null || TopLevel.GetTopLevel(this) is Studio { GamePaused: true })) Desk.EndDrag();
         if (!Desk.Update(renderer, GameTab && Game != null ? Playback.VisualState(Scene, Game).Game : null, path)) return;
         displayDirty = true;
         InvalidateVisual();
     }
 
-    internal bool PressSurface(Point point)
+    internal bool PressSurface(Point point, double wheel = 0)
     {
         if (!GameTab || !drawnTab || !drawnGame || Game is not { Result: null } ||
             TopLevel.GetTopLevel(this) is Studio { GamePaused: true }) return false;
         var rect = GameImageBounds(GameRenderSize);
         if (!rect.Contains(point) || rect.Width <= 0 || rect.Height <= 0) return false;
         var uv = new Vector2((float)((point.X - rect.X) / rect.Width), (float)((point.Y - rect.Y) / rect.Height));
-        try { return Desk.Press(renderer, uv, drawnCamera, Playback.VisualState(Scene, Game).Game); }
+        try { return Desk.Press(renderer, uv, drawnCamera, Playback.VisualState(Scene, Game).Game, wheel); }
         catch (Exception e) { System.Diagnostics.Trace.TraceError(e.ToString()); return false; }
     }
 
@@ -384,6 +385,7 @@ sealed partial class Viewport : Control, IDisposable
 
     public void CancelNavigation()
     {
+        Desk.EndDrag();
         ClearSnapHover();
         if (gesture == Gesture.Drag && snapDrag != null) CancelMeshDrag();
         if (gesture is not (Gesture.Fly or Gesture.Orbit or Gesture.Pan or Gesture.Zoom or Gesture.GameLook)) return;
@@ -453,9 +455,12 @@ sealed partial class Viewport : Control, IDisposable
         PointerExited += (_, _) => { vertexHint = null; InvalidateVisual(); };
         LostFocus += (_, _) => CancelNavigation();
         DetachedFromVisualTree += (_, _) => CancelNavigation();
+        Desk.Connect(this, () => GameImageBounds(GameRenderSize), () => drawnCamera,
+            () => GameTab && Game is { Result: null } && TopLevel.GetTopLevel(this) is not Studio { GamePaused: true },
+            ex => Trace.TraceError(ex.ToString()));
         PointerWheelChanged += (_, e) =>
         {
-            if (GameTab) return;
+            if (GameTab) { if (e.Delta.Y != 0) e.Handled = PressSurface(e.GetPosition(this), e.Delta.Y); return; }
             contextStart = 0;
             if (gesture == Gesture.Fly) FlySpeed *= Pow(1.25f, (float)e.Delta.Y);
             else Distance = Math.Clamp(Distance * Pow(.9f, (float)e.Delta.Y), 1, 75);
@@ -470,7 +475,13 @@ sealed partial class Viewport : Control, IDisposable
             var props = e.GetCurrentPoint(this).Properties;
             if (GameTab)
             {
-                if (props.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed) { e.Handled = PressSurface(origin); return; }
+                if (Desk.Dragging) return;
+                if (props.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
+                {
+                    e.Handled = PressSurface(origin);
+                    if (e.Handled) Desk.CaptureSlider(e.Pointer, this);
+                    return;
+                }
                 if (!props.IsRightButtonPressed || LookTarget == null) return;
                 gesture = Gesture.GameLook;
                 captured = e.Pointer;

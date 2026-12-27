@@ -109,8 +109,8 @@ public sealed partial class GameCanvas : Grid
         }
     }
 
-    internal bool EnabledInTree(UI.Element element) =>
-        elements.Any(pair => pair.Value == element && pair.Key.IsEffectivelyEnabled);
+    internal Control? ViewFor(UI.Element element) =>
+        elements.FirstOrDefault(pair => pair.Value == element).Key;
 
     public Control? ControlFor(string id) => named.GetValueOrDefault(id);
 

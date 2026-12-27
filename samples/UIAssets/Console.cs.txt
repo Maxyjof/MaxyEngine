@@ -6,8 +6,46 @@
         public GameUI.Root SurfaceUI { get; private set; } = new();
         private GameUI.Button signGuide = null!, signList = null!;
 
+        public IReadOnlyList<IUiSurfaceSource> Surfaces { get; private set; } = [];
+
+        private sealed class Controls : IUiSurfaceSource
+        {
+            public UiSurface Surface { get; } = new(
+                Matrix4x4.CreateRotationX(-.82f) * Matrix4x4.CreateRotationY(-.12f) *
+                Matrix4x4.CreateTranslation(1.35f, 1.32f, 4.65f), new(2.85f, 2.48f), new(176, 154));
+            public GameUI.Root SurfaceUI { get; }
+            public int SurfaceRevision { get; private set; }
+
+            public Controls(Tour tour)
+            {
+                var title = new GameUI.Label($"步行速度   {tour.speed:F1}")
+                    { Id = "speedText", FontSize = 17, Bold = true, Color = "#FFDC92" };
+                var speed = new GameUI.Slider(tour.speed, 1, 10, value =>
+                {
+                    tour.speed = (float)value;
+                    title.Text = $"步行速度   {value:F1}";
+                    SurfaceRevision++;
+                }) { Id = "walkSpeed" };
+                var lockSpeed = new GameUI.Toggle("锁定速度", false, locked =>
+                {
+                    speed.Enabled = !locked;
+                    SurfaceRevision++;
+                }) { Id = "speedLock" };
+                var hints = new GameUI.Scroll(
+                    new GameUI.Label("滚轮查看操作提示"),
+                    new GameUI.Label("WASD  移动游客"),
+                    new GameUI.Label("拖动滑块调整速度"),
+                    new GameUI.Label("左侧服务台打开目录"))
+                    { Id = "tipsScroll", Height = 28 };
+                SurfaceUI = new(new GameUI.Panel(GameUI.Anchor.Center,
+                    new GameUI.Column(title, speed, lockSpeed, hints) { Spacing = 3 })
+                    { Width = 176, Padding = 8, Margin = 0, Background = "#312C36", Radius = 10 });
+            }
+        }
+
         private void CreateSign()
         {
+            Surfaces = [this, new Controls(this)];
             signGuide = new("收起指南", () => toggle.Clicked()) { Id = "signGuide", Height = 36 };
             signList = new("展品目录", Catalogue) { Id = "signList", Height = 36 };
             var heading = new GameUI.Label("海岸服务台") { FontSize = 18, Color = "#94F5DD", Bold = true };

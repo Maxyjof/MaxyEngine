@@ -31,7 +31,22 @@ $d = Resolve-Path src/Maxy.Studio/bin/Release/net10.0/win-x64
 
 Studio 和播放器把控件离屏绘制到预乘透明度的 BGRA 缓冲区，Vulkan 按场景深度合成。屏幕 HUD 优先接收输入。三维按钮用最近一帧的可见像素和相机矩阵拾取，透明区、被不透明几何挡住的区域和禁用按钮不触发。实现 IUiSurfaceSource 时由控件处理点击，旧版 IUiSurfaceInput 仅供自绘几何使用。
 
-目前每个会话支持一个三维面板，交互限按钮按下。文本输入、键盘焦点、拖动和滚轮请放在屏幕 HUD。内容更新会重绘整张面板，需要支持计算着色器的 Vulkan 队列。
+海岸示例的第二块三维面板控制游客的步行速度。按住滑块并拖出面板，数值仍会跟随指针，直到松手。勾选「锁定速度」后滑条禁用。把鼠标移到下方的操作提示上，滚轮可以翻阅提示。按 WASD 对比速度变化。
+
+### 同时显示多个面板
+
+会话实现 `IUiSurfaceGroup`，通过 `Surfaces` 提供 0 到 8 个 `IUiSurfaceSource`。已有单面板会话可保留原来的接口，在初始化完成后将自身和新面板加入列表。实现两个接口时只读取列表。以下代码摘自[示例工程生成器](../samples/UIAssets/Console.cs.txt)的初始化流程。
+
+```csharp
+public IReadOnlyList<IUiSurfaceSource> Surfaces { get; private set; } = [];
+
+// 在 CreateSign 中调用。this 提供服务台，Controls 提供速度面板。
+Surfaces = [this, new Controls(this)];
+```
+
+每个面板各自持有控件树与版本号。绘制时按每个像素的深度从远到近合成，完全透明处可点击后面的面板，半透明处由前面的面板接收输入。深度完全相同时，列表靠后的面板优先。拖动开始后捕获指针，移出轨道会把数值限制在范围内。移除面板、禁用滑块、失去捕获或暂停会结束拖动。
+
+目前支持 Button、Toggle、Slider 和 Scroll 滚轮操作。文本输入、键盘焦点和复杂列表交互请放在屏幕 HUD。内容更新会重绘发生变化的面板，移动同尺寸面板可复用原像素。需要支持计算着色器的 Vulkan 队列，所有面板的 BGRA 字节总量须在显卡单个存储缓冲区范围内。
 
 ## 展品目录和指南
 
@@ -49,10 +64,11 @@ foreach ($name in "UiAssets","UiImages","UiSurface","UiInstances","WorldUI") {
 dotnet run -c Release --file tests/Verify-UiDocument.cs --artifacts-path work/assets-UiDocument -- $d
 ```
 
-Studio 验证覆盖按钮分离、目录主题、卸载重开、滚动、淡入淡出和双视图。运行以下命令可检查显卡深度遮挡和独立播放器的按钮拾取。播放器验证按按钮中心投影坐标调用输入处理程序，完成后检查导出目录中的 game.png。
+Studio 验证覆盖双面板拾取、滑条拖动、速度锁定、提示滚动、目录主题、卸载重开、淡入淡出和双视图。运行以下命令可检查显卡深度遮挡和独立播放器的开关拾取。播放器验证按开关中心投影坐标调用输入处理程序，完成后检查导出目录中的 game.png。
 
 ```powershell
+dotnet run -c Release --project tests/Maxy.UiSurface.Checks
 dotnet run -c Release --file tests/Verify-UiCompositor.cs --artifacts-path work/ui-gpu
 $export = & "$d/Tools/Cli/Maxy.Cli.exe" export --project $demo | ConvertFrom-Json
-& $export.data.executable --verify --verify-surface signList
+& $export.data.executable --verify --verify-surface speedLock
 ```

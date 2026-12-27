@@ -1,4 +1,4 @@
-partial class Tour : ILiveEditSession, ILookInput, IUiController, IUiSurfaceSource, IGameUI
+partial class Tour : ILiveEditSession, ILookInput, IUiController, IUiSurfaceSource, IUiSurfaceGroup, IGameUI
     {
         [BindUI("guide")] private GameUI.Panel guide = null!;
         [BindUI("openGuide")] private GameUI.Button toggle = null!;

@@ -15,7 +15,7 @@ sealed class GameSurface(BuildSettings settings) : Control, IDisposable
     private readonly Renderer renderer = new() { Lighting = settings.Lighting };
     private WriteableBitmap? bitmap;
     internal Maxy.Presentation.SurfaceCanvas Desk { get; } = new();
-    internal bool Press(Vector2 uv, IPlaySession? session) => Desk.Press(renderer, uv, camera, session);
+    internal bool Press(Vector2 uv, IPlaySession? session, double wheel = 0) => Desk.Press(renderer, uv, camera, session, wheel);
     private Matrix4x4 camera;
     internal Matrix4x4 PresentedCamera => camera;
 #if MAXY_NETWORK

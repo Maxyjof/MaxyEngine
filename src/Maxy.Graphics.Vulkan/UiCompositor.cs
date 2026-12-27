@@ -11,98 +11,148 @@ public sealed unsafe partial class Renderer
     private DescriptorSet uiSet;
     private Pipeline uiPipeline;
     private HostBuffer uiUniforms, uiPixels, uiMask;
-    private Matrix4x4 uiWorld;
-    private Vector2 uiSize, uiTextureSize;
-    private int uiLeft, uiTop, uiWidth, uiHeight;
-    private bool uiActive, uiDoubleSided;
+    public const int MaxUiSurfaces = 8;
+    public readonly record struct UiLayer(Matrix4x4 World, Vector2 Size, int Width, int Height,
+        bool DoubleSided, ReadOnlyMemory<byte> Pixels, int Revision = 0);
 
-    /// <summary>Bind a centered, front-facing (+Z) panel with tightly packed premultiplied BGRA pixels.</summary>
+    private readonly UiLayer[] uiLayers = new UiLayer[MaxUiSurfaces];
+    private int uiCount, uiLeft, uiTop, uiWidth, uiHeight;
+    private bool uiActive;
+
     public void SetUiSurface(Matrix4x4 world, Vector2 size, ReadOnlySpan<byte> bgra, int width, int height, bool doubleSided = false)
-    {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        if (!supportsCompute) throw new NotSupportedException("World UI requires a compute queue.");
-        if (width <= 0 || height <= 0 || bgra.Length != (long)width * height * 4 || bgra.Length > storageLimit)
-            throw new ArgumentException("Invalid UI texture dimensions or buffer size.", nameof(bgra));
-        SetUiSurfacePose(world, size, doubleSided);
-        if (uiPixels.Size != (ulong)bgra.Length)
-        {
-            Release(ref uiPixels);
-            uiPixels = NewBuffer((ulong)bgra.Length, BufferUsageFlags.StorageBufferBit);
-        }
-        bgra.CopyTo(new Span<byte>(uiPixels.Address, bgra.Length));
-        uiTextureSize = new(width, height);
-    }
+        => SetUiSurfaces([new(world, size, width, height, doubleSided, bgra.ToArray())]);
 
-    public void SetUiSurfacePose(Matrix4x4 world, Vector2 size, bool doubleSided = false)
+    private static void ValidatePose(Matrix4x4 world, Vector2 size)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
         if (!(size.X > 0 && size.Y > 0 && float.IsFinite(size.X) && float.IsFinite(size.Y)))
             throw new ArgumentOutOfRangeException(nameof(size));
         if (world.M14 != 0 || world.M24 != 0 || world.M34 != 0 || world.M44 != 1 ||
             !float.IsFinite(world.GetDeterminant()) || !Matrix4x4.Invert(world, out _))
             throw new ArgumentException("Expected an invertible affine transform.", nameof(world));
+    }
+
+    /// <summary>Premultiplied BGRA. Increment Revision when editing an existing pixel buffer in place.</summary>
+    public void SetUiSurfaces(ReadOnlySpan<UiLayer> layers)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (layers.Length == 0) { ClearUiSurface(); return; }
+        if (layers.Length > MaxUiSurfaces) throw new ArgumentOutOfRangeException(nameof(layers));
+        if (!supportsCompute) throw new NotSupportedException("World UI requires a compute queue.");
+        long total = 0;
+        foreach (var layer in layers)
+        {
+            ValidatePose(layer.World, layer.Size);
+            if (layer.Width <= 0 || layer.Height <= 0 || (long)layer.Width * layer.Height * 4 != layer.Pixels.Length)
+                throw new ArgumentException("Invalid UI texture dimensions or buffer size.", nameof(layers));
+            total += layer.Pixels.Length;
+        }
+        if (total > int.MaxValue || (ulong)total > storageLimit)
+            throw new ArgumentException("Combined UI pixels exceed the storage buffer limit.", nameof(layers));
+
         uiActive = false;
-        uiWorld = world;
-        uiDoubleSided = doubleSided;
-        uiSize = size;
+        bool resize = uiPixels.Size != (ulong)total;
+        if (resize)
+        {
+            Release(ref uiPixels);
+            uiPixels = NewBuffer((ulong)total, BufferUsageFlags.StorageBufferBit);
+        }
+        int offset = 0, previousOffset = 0;
+        for (int i = 0; i < layers.Length; ++i)
+        {
+            var layer = layers[i];
+            var old = uiLayers[i];
+            if (resize || offset != previousOffset || !layer.Pixels.Equals(old.Pixels) || layer.Revision != old.Revision)
+                layer.Pixels.Span.CopyTo(new Span<byte>((byte*)uiPixels.Address + offset, layer.Pixels.Length));
+            previousOffset += old.Pixels.Length;
+            offset += layer.Pixels.Length;
+            uiLayers[i] = layer;
+        }
+        Array.Clear(uiLayers, layers.Length, MaxUiSurfaces - layers.Length);
+        uiCount = layers.Length;
+    }
+
+    public void SetUiSurfacePose(Matrix4x4 world, Vector2 size, bool doubleSided = false)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ValidatePose(world, size);
+        uiActive = false;
+        uiLayers[0] = uiLayers[0] with { World = world, Size = size, DoubleSided = doubleSided };
     }
 
     public void ClearUiSurface()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         uiActive = false;
+        uiCount = 0;
+        Array.Clear(uiLayers);
         if (uiPixels.Size != 0) Release(ref uiPixels);
         if (uiMask.Size != 0) Release(ref uiMask);
     }
 
-    /// <summary>Coverage after clipping, texture alpha and opaque scene depth in the latest Draw.</summary>
-    public bool UiVisibleAt(Vector2 viewportUv)
+    public bool UiVisibleAt(Vector2 viewportUv) => UiSurfaceAt(viewportUv) >= 0;
+
+    /// <summary>Zero-based frontmost nontransparent panel in the last draw, or -1.</summary>
+    public int UiSurfaceAt(Vector2 viewportUv)
     {
-        if (!uiActive || disposed || !(viewportUv.X is >= 0 and < 1 && viewportUv.Y is >= 0 and < 1)) return false;
+        if (!uiActive || disposed || !(viewportUv.X is >= 0 and < 1 && viewportUv.Y is >= 0 and < 1)) return -1;
         int x = (int)(viewportUv.X * width) - uiLeft, y = (int)(viewportUv.Y * height) - uiTop;
-        return (uint)x < uiWidth && (uint)y < uiHeight && ((uint*)uiMask.Address)[y * uiWidth + x] != 0;
+        return (uint)x < uiWidth && (uint)y < uiHeight ? (int)((uint*)uiMask.Address)[y * uiWidth + x] - 1 : -1;
     }
 
-    private bool UiBounds(Matrix4x4 transform)
+    private static void IncludeUiBounds(Matrix4x4 transform, Vector2 uiSize, ref Vector2 min, ref Vector2 max)
     {
-        Vector2 min = Vector2.One, max = Vector2.Zero;
         for (int i = 0; i < 4; i++)
         {
             var corner = new Vector4(((i & 1) - .5f) * uiSize.X, ((i >> 1) - .5f) * uiSize.Y, 0, 1);
             var clip = Vector4.Transform(corner, transform);
-            // Crossing the eye plane makes a projected corner box unreliable.
             if (clip.W <= 0) { min = Vector2.Zero; max = Vector2.One; break; }
             var uv = new Vector2(.5f + .5f * clip.X / clip.W, .5f - .5f * clip.Y / clip.W);
             min = Vector2.Min(min, uv);
             max = Vector2.Max(max, uv);
         }
-        uiLeft = (int)(Math.Max(0, min.X) * width);
-        uiTop = (int)(Math.Max(0, min.Y) * height);
-        uiWidth = (int)MathF.Ceiling(Math.Min(1, max.X) * width) - uiLeft;
-        uiHeight = (int)MathF.Ceiling(Math.Min(1, max.Y) * height) - uiTop;
-        return uiWidth > 0 && uiHeight > 0;
     }
 
     private void PrepareUi(Matrix4x4 camera, bool preview)
     {
         uiActive = false;
-        if (preview || uiPixels.Size == 0 || output.Size > storageLimit) return;
-        var transform = uiWorld * camera;
-        if (!Matrix4x4.Invert(transform, out var inverse) || !UiBounds(transform)) return;
+        if (preview || uiCount == 0 || output.Size > storageLimit) return;
         if (uiLayout.Handle == 0) CreateUiPipeline();
+        // std140: bounds, count, then 96 bytes per panel. Keep in sync with ui.comp.
+        var header = (int*)uiUniforms.Address;
+        Vector2 min = Vector2.One, max = Vector2.Zero;
+        int offset = 0, count = 0;
+        for (int i = 0; i < uiCount; i++)
+        {
+            var layer = uiLayers[i];
+            var transform = layer.World * camera;
+            if (Matrix4x4.Invert(transform, out var inverse))
+            {
+                IncludeUiBounds(transform, layer.Size, ref min, ref max);
+                var data = header + 8 + 24 * count++;
+                *(Matrix4x4*)data = inverse;
+                *(Vector4*)(data + 16) = new(layer.Size, layer.Width, layer.Height);
+                data[20] = offset;
+                data[21] = i + 1;
+                data[22] = layer.DoubleSided ? 1 : 0;
+            }
+            offset += layer.Pixels.Length / 4;
+        }
+        uiLeft = (int)(Math.Max(0, min.X) * width);
+        uiTop = (int)(Math.Max(0, min.Y) * height);
+        uiWidth = (int)MathF.Ceiling(Math.Min(1, max.X) * width) - uiLeft;
+        uiHeight = (int)MathF.Ceiling(Math.Min(1, max.Y) * height) - uiTop;
+        if (uiWidth <= 0 || uiHeight <= 0) return;
+        header[0] = uiLeft;
+        header[1] = uiTop;
+        header[2] = uiWidth;
+        header[3] = uiHeight;
+        header[4] = count;
         ulong bytes = (ulong)uiWidth * (ulong)uiHeight * 4;
         if (uiMask.Size < bytes)
         {
             Release(ref uiMask);
             uiMask = NewBuffer(Math.Min(storageLimit, BitOperations.RoundUpToPowerOf2(bytes)), BufferUsageFlags.StorageBufferBit);
         }
-        var data = (Vector4*)uiUniforms.Address;
-        // Reflect only the local depth axis for a back view. UVs stay in the authored frame.
-        if (uiDoubleSided && inverse.M33 * inverse.M44 > inverse.M43 * inverse.M34)
-            inverse *= Matrix4x4.CreateScale(1, 1, -1);
-        *(Matrix4x4*)data = inverse;
-        data[4] = new(uiSize, uiTextureSize.X, uiTextureSize.Y);
-        data[5] = new(uiLeft, uiTop, uiWidth, uiHeight);
         BindUi();
         uiActive = true;
     }
@@ -128,6 +178,7 @@ public sealed unsafe partial class Renderer
 
     private void DisposeUi()
     {
+        Array.Clear(uiLayers);
         Release(ref uiPixels);
         Release(ref uiMask);
         Release(ref uiUniforms);
@@ -157,7 +208,7 @@ public sealed unsafe partial class Renderer
         PipelineLayoutCreateInfo pl = new() { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &sl };
         Check(vk.CreatePipelineLayout(device, in pl, null, out uiLayout));
         uiPipeline = ComputePipeline("ui.comp", uiLayout);
-        uiUniforms = NewBuffer(96, BufferUsageFlags.UniformBufferBit);
+        uiUniforms = NewBuffer(32 + 96 * MaxUiSurfaces, BufferUsageFlags.UniformBufferBit);
     }
 
     private void BindUi()
