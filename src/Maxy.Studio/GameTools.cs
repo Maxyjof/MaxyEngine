@@ -314,6 +314,7 @@ sealed partial class Studio
                 details.Add(("光追实例 / BLAS", $"{camera.RayInstanceCount:N0} / {camera.RayBlasCount:N0}"));
             details.AddRange([
                 ("实时反射", !camera.ReflectionsActive ? "关闭" : camera.UsingHardwareRayTracing ? "硬件光追" : "软件追踪"),
+                ("太阳阴影", !camera.Lighting.Shadows ? "关闭" : camera.UsingHardwareRayTracing && camera.Lighting.RayTracedShadows ? "光追软阴影" : "过滤阴影贴图"),
                 ("提交顶点", $"{camera.SubmittedTriangles * 3L:N0}"),
                 ("场景对象", $"{camera.Scene.Items.Length:N0}"),
                 ("逻辑时间", $"{(camera.Game == null ? 0 : camera.Time):F2} s"),

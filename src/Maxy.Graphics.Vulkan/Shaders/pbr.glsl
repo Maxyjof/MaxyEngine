@@ -32,6 +32,21 @@ vec3 shade(vec3 n,vec3 v,vec3 diffuseLight,float shadowFactor){
     env=mix(env,skyLight(),a);
 #if defined(HARDWARE) || defined(SOFTWARE)
     float gloss=1.-smoothstep(.05,.65,rough);
+#ifdef HARDWARE
+    // Integrate a rotated four-point pixel footprint on curved mirrors. A single
+    // reflection ray can skip narrow highlights on small, high-curvature objects.
+    vec3 dx=dFdx(r),dy=dFdy(r);
+    if(gloss>0. && metal>.3 && dot(dx,dx)+dot(dy,dy)>.00004){
+        vec3 sum=vec3(0);
+        for(int i=0;i<4;i++){
+            vec3 offset=(i<2 ? .375*dx+.125*dy : .125*dx-.375*dy)*(i%2==0 ? 1. : -1.);
+            vec3 hit;
+            bool found=reflectedColor(world+n*.002,normalize(r+offset),hit);
+            sum+=found ? hit : env;
+        }
+        env=mix(env,sum*.25,gloss);
+    } else
+#endif
     if(gloss>0.){
         vec3 hit;
         if(reflectedColor(world+n*.002,r,hit)) env=mix(env,hit,gloss);

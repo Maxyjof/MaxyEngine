@@ -43,10 +43,24 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         { Tooltip = "控制表面的金属特性。木材和塑料用 0，裸露金属用 1。金属用底色为反射着色。" };
     private static readonly ObjectField Roughness = new("表面材质", "Roughness", "粗糙度", .7f, 0, 1)
         { Tooltip = "控制反射的清晰度。接近 0 时高光集中，接近 1 时高光宽而柔和。" };
+    private static readonly ObjectField Red = new("展馆材质", "Red", "红", 0, 0, 4)
+        { Tooltip = "线性颜色。红色通道超过 1.01 时按引擎的发光材质处理。" };
+    private static readonly ObjectField Green = new("展馆材质", "Green", "绿", 0, 0, 4);
+    private static readonly ObjectField Blue = new("展馆材质", "Blue", "蓝", 0, 0, 4);
     private static Node? Controlled(Document scene) => scene.Items.FirstOrDefault(n => n.Kind == "Visitor");
     public ObjectField[] Fields(Document scene, Node node) =>
-        node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed, Metallic, Roughness] : [Metallic, Roughness];
+        node.Kind == "Visitor" && Controlled(scene)?.Id == node.Id ? [VisitorSpeed, Metallic, Roughness] :
+        node.Parameters.ContainsKey("Red") ? [Metallic, Roughness, Red, Green, Blue] : [Metallic, Roughness];
     private readonly Dictionary<string, Vertex[]> models;
+    private readonly Dictionary<string, Vertex[]> detailed = [];
+    private Vertex[] Model(Node node)
+    {
+        if (!node.Parameters.ContainsKey("ExhibitDetail")) return models[node.Kind];
+        if (!detailed.TryGetValue(node.Kind, out var mesh))
+            detailed.Add(node.Kind, mesh = new Mesh(true).Create(node.Kind));
+        return mesh;
+    }
+
     private readonly MotionMesh frame = new(40000);
     private readonly Vertex[] floor;
 
@@ -67,16 +81,35 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
                 throw new InvalidDataException($"{item.Name} 属于玩家模板，无法单独同步");
             _ = Metallic.Read(item);
             _ = Roughness.Read(item);
+            if (item.Parameters.ContainsKey("Red"))
+            {
+                _ = Red.Read(item);
+                _ = Green.Read(item);
+                _ = Blue.Read(item);
+            }
         }
     }
 
-    static int ViewMode(Document scene) => (int)(Controlled(scene)?.Parameters.GetValueOrDefault("ViewMode") ?? 0);
+    static bool Exhibit(Document scene) => scene.Items.Any(n => n.Parameters.GetValueOrDefault("ExhibitFloor") == 1);
+    static int ViewMode(Document scene) => Exhibit(scene) ? 4 : (int)(Controlled(scene)?.Parameters.GetValueOrDefault("ViewMode") ?? 0);
 
+
+    public (Vector3 Target, float Yaw, float Pitch, float Distance)? EditorOrbit(Document scene) =>
+        Exhibit(scene) ? (new Vector3(0, 1.55f, 0), 0, .18f, 10.5f) : null;
 
     public Matrix4x4 Projection(Document scene, IPlaySession? game, float aspect)
     {
         aspect = Max(.1f, aspect);
         var mode = ViewMode(scene);
+        if (mode == 4)
+        {
+            var orbit = game as Tour;
+            float angle = orbit?.Yaw ?? 0, elevation = orbit?.Pitch ?? .18f;
+            var target = new Vector3(0, 1.55f, 0);
+            var eyeDir = new Vector3(Sin(angle)*Cos(elevation), Sin(elevation), Cos(angle)*Cos(elevation));
+            return Matrix4x4.CreateLookAt(target + eyeDir * (orbit?.Radius ?? 11), target, Vector3.UnitY)
+                * Matrix4x4.CreatePerspectiveFieldOfView(.73f, aspect, .06f, 120);
+        }
         if (mode == 0 || Controlled(scene) is not { } actor) return default;
         var center = GizmoMatrix(scene, game, actor).Translation;
         if (mode == 3)
@@ -106,14 +139,14 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     public List<Vertex> Build(Document scene, IPlaySession? game, float time, bool preview)
     {
         frame.BeginFrame();
-        if (!preview) frame.AddRange(floor);
+        if (!preview && !Exhibit(scene)) frame.AddRange(floor);
         // The walked offset is in world space. Propagate it to descendants without editing the authored scene.
         var inactive = scene.InactiveIds();
         foreach (var node in scene.Items)
         {
             if (inactive.Contains(node.Id)) continue;
             int start = frame.Count;
-            CollectionsMarshal.SetCount(frame, start + models[node.Kind].Length);
+            CollectionsMarshal.SetCount(frame, start + Model(node).Length);
             var pose = GizmoMatrix(scene, game, node);
             WriteMesh(node, pose, CollectionsMarshal.AsSpan(frame)[start..]);
             if (!preview) frame.Objects.Add(new(node.Id, start, frame.Count - start, pose));
@@ -125,23 +158,25 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     {
         var node = scene.Items[index];
         if (scene.InactiveIds().Contains(node.Id)) return [];
-        var output = new Vertex[models[node.Kind].Length];
+        var output = new Vertex[Model(node).Length];
         WriteMesh(node, GizmoMatrix(scene, game, node), output);
         return output;
     }
 
     private void WriteMesh(Node node, Matrix4x4 matrix, Span<Vertex> output)
     {
-        var mesh = models[node.Kind];
+        var mesh = Model(node);
         float metallic = Metallic.Read(node), roughness = Roughness.Read(node);
         if (!Matrix4x4.Invert(matrix, out var inverse))
             throw new InvalidDataException($"{node.Name} 的变换矩阵不可逆");
         var normalMatrix = Matrix4x4.Transpose(inverse);
+        Vector3? tint = node.Parameters.TryGetValue("Red", out float red)
+            ? new(red, node.Parameters.GetValueOrDefault("Green"), node.Parameters.GetValueOrDefault("Blue")) : null;
         for (int i = 0; i < mesh.Length; i++)
         {
             ref readonly var v = ref mesh[i];
             var normal = v.Normal == default ? default : Vector3.Normalize(Vector3.TransformNormal(v.Normal, normalMatrix));
-            output[i] = new Vertex(Vector3.Transform(v.Position, matrix), v.Color, metallic, roughness, normal);
+            output[i] = new Vertex(Vector3.Transform(v.Position, matrix), tint ?? v.Color, metallic, roughness, normal);
         }
     }
 
@@ -163,7 +198,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
 
         void UpdateObstacles(Document scene, Node actor)
         {
-            if (mode == 0) return;
+            if (mode is 0 or 4) return;
             spawn = new(actor.X, actor.Z);
             obstacles.Clear();
             var inactive = scene.InactiveIds();
@@ -199,10 +234,17 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
             return Vector2.Clamp(position, new(-6.6f, -3.7f), new(6.6f, 4.6f));
         }
 
+        public float Radius { get; private set; } = 11;
         public float Yaw { get; private set; }
         public float Pitch { get; private set; }
         public void Look(float yawDelta, float pitchDelta)
         {
+            if (mode == 4)
+            {
+                Yaw = Math.Clamp(Yaw + yawDelta, -1.1f, 1.1f);
+                Pitch = Math.Clamp(Pitch + pitchDelta, .015f, 1.15f);
+                return;
+            }
             if (mode is not (1 or 2)) return;
             Yaw = IEEERemainder(Yaw + yawDelta, Tau);
             Pitch = Math.Clamp(Pitch + pitchDelta, -1.4f, mode == 2 ? .1f : 1.4f);
@@ -215,7 +257,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
         public Tour(Document doc)
         {
             mode = ViewMode(doc);
-            Pitch = InitialPitch(mode);
+            Pitch = mode == 4 ? .18f : InitialPitch(mode);
             var subject = Controlled(doc);
             if (subject == null) return;
             active = !doc.InactiveIds().Contains(subject.Id);
@@ -237,15 +279,21 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
             UpdateObstacles(next, visitor);
             speed = VisitorSpeed.Read(visitor);
             active = !next.InactiveIds().Contains(visitor.Id);
-            var prior = Controlled(previous)!;
+            if (Controlled(previous) is not { } prior) { Offset = default; return; }
             Offset = new(prior.X == visitor.X ? Offset.X : 0, prior.Z == visitor.Z ? Offset.Y : 0);
         }
 
-        public string Hud => name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
-        public string Hint => name != null && !active ? "访客已停用" : name == null ? "添加访客后可使用 WASD 移动" : mode is 1 or 2 ? "WASD 移动    右键拖动转向" : "WASD / 方向键    自由移动";
+        public string Hud => mode == 4 ? "光影展馆" : name == null ? "未设置访客" : $"Sandbox   /   {name}    ·    ΔX {Offset.X:0.0}     ΔZ {Offset.Y:0.0}";
+        public string Hint => mode == 4 ? "右键环绕 · A/D 转向 · W/S 推拉镜头" : name != null && !active ? "访客已停用" : name == null ? "添加访客后可使用 WASD 移动" : mode is 1 or 2 ? "WASD 移动    右键拖动转向" : "WASD / 方向键    自由移动";
         public string? Result => null;
         public void Step(Vector2 input)
         {
+            if (mode == 4)
+            {
+                Radius = Math.Clamp(Radius + input.Y * .065f, 5f, 13f);
+                Look(input.X * .013f, 0);
+                return;
+            }
             if (!active) return;
             if (input.LengthSquared() > 1) input = Vector2.Normalize(input);
             Offset += Vector2.Transform(input, Matrix3x2.CreateRotation(Yaw)) * (speed / 60f);
@@ -255,7 +303,7 @@ public sealed partial class GameModule : IGameModule, ISceneGeometry, IGizmoPose
     }
 }
 
-internal sealed class Mesh
+internal sealed class Mesh(bool detailed = false)
 {
     private readonly List<Vertex> vertices = [];
     private static Vector3 RGB(int rgb) => new Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255f;
@@ -293,10 +341,11 @@ internal sealed class Mesh
     private void Pillar(float y, float r, float top, float h, int color)
     {
         Vector3 Point(float u, float t) => new((r + (top - r) * t) * Cos(Tau * u), y + h * t, (r + (top - r) * t) * Sin(Tau * u));
-        Surface(24, 1, Point, color, (u, _) => Vector3.Normalize(new(h * Cos(Tau * u), r - top, h * Sin(Tau * u))));
-        for (int i = 0; i < 24; i++)
+        int sides = detailed ? 80 : 24;
+        Surface(sides, 1, Point, color, (u, _) => Vector3.Normalize(new(h * Cos(Tau * u), r - top, h * Sin(Tau * u))));
+        for (int i = 0; i < sides; i++)
         {
-            float a = i / 24f, b = (i + 1) / 24f;
+            float a = (float)i / sides, b = (float)(i + 1) / sides;
             Tri(new(0, y, 0), Point(a, 0), Point(b, 0), color);
             if (top > 0) Tri(new(0, y + h, 0), Point(b, 1), Point(a, 1), color);
         }
@@ -332,12 +381,12 @@ internal sealed class Mesh
             case "Cube": Box(0, 0, 0, 1, 1, 1, jade); break;
             case "Sphere":
                 static Vector3 Radial(float u, float v) => new(Cos(Tau * u) * Sin(PI * v), -Cos(PI * v), Sin(Tau * u) * Sin(PI * v));
-                Surface(32, 20, (u, v) => (Radial(u, v) + Vector3.UnitY) * .55f, brass, Radial);
+                Surface(detailed ? 80 : 32, detailed ? 48 : 20, (u, v) => (Radial(u, v) + Vector3.UnitY) * .55f, brass, Radial);
                 break;
             case "Cone": Pillar(0, .58f, 0, 1.3f, 0xF28068); break;
             case "Cylinder": Pillar(0, .5f, .5f, 1, 0x456ED9); break;
             case "Torus":
-                Surface(32, 10, (u, v) =>
+                Surface(detailed ? 96 : 32, detailed ? 40 : 10, (u, v) =>
                 {
                     var r = .535f + .155f * Cos(Tau * v);
                     return new(r * Cos(Tau * u), .69f + r * Sin(Tau * u), .155f * Sin(Tau * v));

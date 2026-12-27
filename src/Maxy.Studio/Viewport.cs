@@ -115,10 +115,10 @@ sealed partial class Viewport : Control, IDisposable
             field = value;
             if (!initialView) return;
             initialView = false;
-            if (module is IGameCamera camera && camera.TopDownEditor(value))
+            if (module is IGameCamera camera)
             {
-                Orthographic = true;
-                Reset();
+                Orthographic = camera.TopDownEditor(value);
+                if (Orthographic || camera.EditorOrbit(value) != null) Reset();
             }
         }
     } = new([]);
@@ -147,6 +147,12 @@ sealed partial class Viewport : Control, IDisposable
         if (Orthographic && module is IGameCamera camera && camera.TopDownEditor(Scene))
         {
             Target = Vector3.Zero; Pitch = 1.569f; Yaw = 0; Distance = 6 / Tan(VerticalFov * PI / 360);
+        }
+        else if (module is IGameCamera custom && custom.EditorOrbit(Scene) is { } orbit &&
+            float.IsFinite(orbit.Target.X + orbit.Target.Y + orbit.Target.Z + orbit.Yaw + orbit.Pitch + orbit.Distance) &&
+            Abs(orbit.Pitch) < PI / 2 && orbit.Distance > 0)
+        {
+            (Target, Yaw, Pitch, Distance) = orbit;
         }
         else
         {

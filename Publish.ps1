@@ -48,6 +48,7 @@ try {
     Copy-Item -LiteralPath "$Destination/Projects/Sandbox/Bin/Sandbox.dll" -Destination "$template/Bin"
     Copy-Item -LiteralPath "$Destination/Projects/Sandbox/Game.maxy" -Destination $template
     Copy-Item -LiteralPath 'samples/Sandbox/Main.scene' "$template/Gallery.scene"
+    Copy-Item -LiteralPath 'samples/Sandbox/RayGallery.scene' "$template/RayGallery.scene"
     Copy-Item -LiteralPath 'samples/Sandbox/Empty.scene' -Destination "$template/Main.scene"
     New-Item "$template/Code/SDK" -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath 'samples/Sandbox/GameModule.cs' -Destination "$template/Code"

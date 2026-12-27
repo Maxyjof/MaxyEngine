@@ -74,6 +74,7 @@ public sealed unsafe partial class Renderer
             2 => new(.55f, .58f, .64f, 0),
             _ => new(1, .89f, .75f, 0)
         };
+        u[16].W = l.RayTracedShadows ? 1 : 0;
         LastUpdatedProbes = LastVoxelBytes = LastFarUpdatedProbes = LastFarVoxelBytes = 0;
         if (!active) return false;
         // Snapping to a far-probe cell keeps both lattices world-aligned.

@@ -35,6 +35,7 @@ try {
     New-Item "$template/Code/SDK","$template/Bin" -ItemType Directory -Force|Out-Null
     Copy-Item 'samples/Sandbox/Game.maxy' $template
     Copy-Item 'samples/Sandbox/Main.scene' "$template/Gallery.scene"
+    Copy-Item 'samples/Sandbox/RayGallery.scene' "$template/RayGallery.scene"
     Copy-Item 'samples/Sandbox/Empty.scene' "$template/Main.scene"
     Copy-Item 'samples/Sandbox/GameModule.cs' "$template/Code"
     Copy-Item 'Templates/Game.csproj.template' "$template/Code/Game.csproj"

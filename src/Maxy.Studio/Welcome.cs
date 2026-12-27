@@ -111,7 +111,7 @@ sealed partial class Studio
             content.Children.Add(Box(packs, "222327", 12, 4));
             content.Children.Add(Label("起始资产", Gray, 12, true));
             content.Children.Add(Columns("30,*", VectorIcon(Cube, Mint, 15), Label("Main.scene    ·    " + t.SceneContent, White, 13)));
-            content.Children.Add(Columns("30,*", VectorIcon(CodeIcon, Mint, 15), Label(t.Dimension == "2D" ? "GameModule.cs    ·    角色移动、灌木碰撞与拾取计数" : "C# 示例脚本    ·    Orbit、Sway 和配套编辑器工具", White, 13)));
+            content.Children.Add(Columns("30,*", VectorIcon(CodeIcon, Mint, 15), Label(t.Dimension == "2D" ? "GameModule.cs    ·    角色移动、灌木碰撞与拾取计数" : t.Id == "ray-tracing" ? "GameModule.cs    ·    环绕镜头与材质参数" : "C# 示例脚本    ·    Orbit、Sway 和配套编辑器工具", White, 13)));
         }
 
         foreach (var group in ProjectTemplate.All.GroupBy(t => t.Dimension).OrderBy(g => g.Key))
@@ -125,7 +125,6 @@ sealed partial class Studio
                     "first-person" => "M1 10H6 M14 10H19 M10 1V6 M10 14V19 M10 4A6 6 0 1 1 9.99 4",
                     "third-person" => "M10 1A4 4 0 1 1 9.99 1 M3 19V16Q3 11 10 11Q17 11 17 16V19Z",
                     "top-down" => "M1 1H19V19H1Z M10 5L15 15L10 13L5 15Z",
-                    "gallery" => Catalogue.Single(p => p.Id == "gi").Icon,
                     "ray-tracing" => Catalogue.Single(p => p.Id == "ray").Icon,
                     "multiplayer" => PlayersIcon, _ => Cube
                 };
@@ -159,7 +158,7 @@ sealed partial class Studio
         if (verify) dialog.Opened += async (_, _) =>
         {
             if (current.Id != "empty") throw new Exception("Unexpected default template");
-            foreach (var id in ProjectTemplate.All.OrderBy(t => t.Id == "gallery").Select(t => t.Id))
+            foreach (var id in ProjectTemplate.All.OrderBy(t => t.Id == "ray-tracing").Select(t => t.Id))
             {
                 choices[id].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(180);
@@ -258,8 +257,8 @@ sealed partial class Studio
                 capture.Render(this);
                 string dir = Directory.CreateDirectory(Path.Combine(Program.Root, "Verification")).FullName;
                 capture.Save(Path.Combine(dir, "welcome.png"), new PngBitmapEncoderOptions());
-                string target = Path.Combine(dir, Guid.NewGuid().ToString("N"), "SunlitGarden");
-                if (await CreateFromTemplate(this, target, true) == null || !BuildSettings.Load(target).Lighting.RealtimeGI)
+                string target = Path.Combine(dir, Guid.NewGuid().ToString("N"), "RayGallery");
+                if (await CreateFromTemplate(this, target, true) == null || BuildSettings.Load(target).Lighting is not { RealtimeGI: true, RayTracedShadows: true, HardwareRayTracing: true })
                     throw new Exception("New project did not save the selected GI preset");
                 Close();
             };

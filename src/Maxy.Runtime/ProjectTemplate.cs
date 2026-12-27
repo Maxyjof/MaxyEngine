@@ -18,14 +18,19 @@ public sealed record ProjectTemplate(string Id, string Name, string Category, st
             "Gallery.scene", "访客、俯视镜头和展厅", new(), 3),
         new("multiplayer", "多人游戏", "联机", "从顶栏「联机」启动双人试玩。检查日晷上的网络组件，调整同步策略。",
             "Gallery.scene", "多人出生点与联网日晷", new() { Packages = new(Network: PackageMode.Enabled) }),
-        new("gallery", "实时全局光照", "渲染", "移动展品即可观察间接光和软件反射的变化，无需烘焙。", "Gallery.scene",
-            "访客、日晷、版画和长椅", new() { Lighting = new(RealtimeGI: true, Reflections: true) }),
-        new("ray-tracing", "实时光追反射", "渲染", "优先使用 Vulkan Ray Query 计算实时镜面反射。不支持的设备自动回退到软件反射。",
-            "Gallery.scene", "金属球、日晷与光照展厅", new() { Lighting = new(RealtimeGI: true, Reflections: true, HardwareRayTracing: true) })
+        new("ray-tracing", "光影展馆", "渲染", "实时光追反射、软阴影、间接光和屏幕空间降噪。右键环绕，W/S 推拉镜头。", "RayGallery.scene",
+            "抛光石地、金属雕塑、发光灯带与材质球", new(Width: 1440, Height: 900, MaxRenderHeight: 1440)
+            {
+                Lighting = new(RealtimeGI: true, Reflections: true, HardwareRayTracing: true, RayTracedShadows: true,
+                    SunAzimuth: 305, SunElevation: 42, SunIntensity: 1.55f, Ambient: .74f, Bounce: 1.25f, Fog: 0)
+            })
     ]);
 
     public PackagePlan Preview => PackagePlan.Compose(Settings.Packages, Settings.Lighting, false, false, null);
 
-    public static ProjectTemplate Find(string id) => All.FirstOrDefault(t => t.Id == id)
+    // The UI tutorials use the original fixed camera and scene IDs. Keep their CLI shortcut out of the chooser.
+    public static ProjectTemplate Find(string id) => id == "gallery"
+        ? new("gallery", "海岸 UI 测试", "UI", "", "Gallery.scene", "", new() { Lighting = new(RealtimeGI: true, Reflections: true) })
+        : All.FirstOrDefault(t => t.Id == id)
         ?? throw new ArgumentException($"未知项目模板 {id}。可选项为 {string.Join(", ", All.Select(t => t.Id))}。");
 }

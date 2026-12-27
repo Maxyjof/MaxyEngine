@@ -10,8 +10,7 @@
 | 3D 玩法 | third-person | 第三人称跟随，WASD 与右键环绕 |
 | 3D 玩法 | top-down | 正交俯视跟随 |
 | 3D 联机 | multiplayer | 多人展厅，含网络日晷，从顶栏启动双人试玩 |
-| 3D 渲染 | gallery | 实时 GI、屏幕 GI 和软件反射 |
-| 3D 渲染 | ray-tracing | 额外启用硬件镜面反射，不支持时保留软件反射 |
+| 3D 渲染 | ray-tracing | 光影展馆，演示光追反射、太阳软阴影、实时 GI、屏幕 GI 和降噪 |
 
 三个 3D 玩法示例共用展厅，角色对展台、长椅、版画和场地边界做简化碰撞。还没有完整角色物理、第三人称镜头防遮挡。2D 模板用独立的平面像素绘制和 XZ 运动，尚无通用精灵图集和瓦片地图编辑器。模板图取自 Maxy 运行画面，使用裁切预览。
 
@@ -45,6 +44,19 @@ dotnet run -c Release --file tests/Verify-Templates.cs --artifacts-path work/cam
 
 packages 支持 --network、--maps、--prefabs、--gi、--screen、--reflection、--ray、--geometry，值为 auto、enabled 或 disabled。--web true 包含接口和网页，--api-only true 仅包含接口。两者互斥。不加 --save 仅预览。导出目录保留 Packages.txt。开发版播放器依赖本机 .NET 10。
 
-本次 Windows x64 开发版四种宿主字节数依次为 33,176,801、33,481,475、33,217,761、33,522,435。数字不含外置资源与游戏文件。八个模板均验证创建、实际导出、启动和包预览。另验 API 单独启用、全部增强着色器、关停资源、二级地图、网络预制体、冲突和未引用 DLL 排除。实测设备 RTX 4050 Laptop GPU 的光追模板启用了硬件反射。
+## 光影展馆
+
+选择「新建项目 → 3D → 光影展馆」。编辑器和游戏视图都从展台正面开始。按 F5 后，右键拖动环绕，A/D 水平转动，W/S 推拉镜头。通过「项目设置 → 环境与光照」逐项切换，使用相同机位对照效果。
+
+- 看金环内的镜球和地面倒影。旋转视角后，屏幕外的灯箱仍会出现在球面。修改金属度和粗糙度可以比较镜面、铜和素瓷。场景对象的「展馆材质」提供线性 RGB，红通道大于 1.01 时按现有发光材质处理。
+- 看中央展台、竖柱和格栅的投影。打开实时反射、优先硬件光追、投射实时阴影和光追软阴影，支持 Vulkan Ray Query 的设备会对太阳圆盘发射 4 至 12 条遮挡射线。不支持时自动回退到软件反射与过滤阴影贴图。关闭「光追软阴影」可单独对比阴影贴图。
+- 观察发光灯带附近的反弹光。切换实时 GI、屏幕空间 GI 与时空降噪。间接光使用体素探针与屏幕追踪，反射最多追踪两段。展馆没有开启全场景路径追踪。
+- 游戏统计面板显示反射和太阳阴影实际路径。导出后用 `Sandbox.exe --verify` 生成 performance.json，检查 UsingHardwareRayTracing 与 rayTracedShadows。meshVulkanAndReadback 含网格、绘制与回读耗时，不能直接当作显示帧率。
+
+新建项目列表只保留一个渲染模板。原来的 `gallery` CLI 名称仅供海岸 UI 教程复用原场景与绑定 ID。已有两个工程时，以下命令可复测硬件与软件路径及海岸展台探针连续性，不创建工程。
+
+```powershell
+dotnet run -c Release --file tests/Verify-RayGallery.cs --artifacts-path work/rt-gallery-test -- work/RayGallery work/CoastControl
+```
 
 参考 [Unity 项目清单](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)、[Unity 项目创建](https://docs.unity3d.com/ja/current/Manual/create-first-project.html)、[UE 游戏模板变体](https://dev.epicgames.com/documentation/unreal-engine/variants-in-game-templates)、[UE 插件管理](https://dev.epicgames.com/documentation/unreal-engine/working-with-plugins-in-unreal-engine)。

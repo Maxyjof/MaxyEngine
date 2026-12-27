@@ -7,7 +7,7 @@ public sealed record LightingSettings(
     float Ambient = 1, float Bounce = 1, float Fog = 1, float Exposure = 1,
     bool ScreenGI = true, bool Denoise = true, float ScreenStrength = 1,
     bool Reflections = false, bool HardwareRayTracing = false,
-    bool VirtualGeometry = false, float GeometryError = 2, int GeometryPages = 256)
+    bool VirtualGeometry = false, float GeometryError = 2, int GeometryPages = 256, bool RayTracedShadows = false)
 {
 
     public void Validate()

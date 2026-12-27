@@ -109,7 +109,7 @@ sealed partial class Studio
                 }
                 if (file == "lighting-settings")
                 {
-                    if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true, Reflections: true, HardwareRayTracing: true })
+                    if (view.Lighting is not { RealtimeGI: true, ScreenGI: true, Denoise: true, Reflections: true, HardwareRayTracing: true, RayTracedShadows: true })
                         throw new Exception("环境光照页未开启屏幕追踪、降噪与实时反射预览");
                     var temp = Directory.CreateDirectory(Path.Combine(dir, "LightingRoundtrip")).FullName;
                     var draft = new BuildSettings { Lighting = view.Lighting };
@@ -307,6 +307,8 @@ sealed partial class Studio
         var sky = ToggleField("显示天空");
         var skyPreset = Options("晴空", "暖霞", "阴天");
         var shadows = ToggleField("投射实时阴影");
+        var softShadows = ToggleField("光追软阴影");
+        Help(softShadows, "光追软阴影", "开启硬件光追和实时阴影后，对太阳圆盘多次采样。无 Ray Query 支持时使用过滤阴影贴图。");
         var elevation = Field();
         var azimuth = Field();
         var sun = Field();
@@ -337,7 +339,7 @@ sealed partial class Studio
             NumberSetting("太阳高度角", "太阳相对地平线的角度。降低高度角可以拉长地面上的影子。", elevation, "°", .25f, 5, 89, 150),
             NumberSetting("太阳方位角", "太阳相对世界坐标的水平方向。0° 位于 +Z，90° 位于 +X，360° 回到 +Z。", azimuth, "°", .5f, 0, 360, 150),
             NumberSetting("阳光强度", "调节太阳直射光。设为 0 时不再有直射光，环境光仍可保留。", sun, "倍", .01f, 0, 4, 150),
-            Setting("实时阴影", "让物体遮挡太阳直射光。可在轻量和高画质模式下独立切换。", shadows));
+            Setting("实时阴影", "让物体遮挡太阳直射光。可在轻量和高画质模式下独立切换。", Columns("145,*", shadows, softShadows)));
         lightingPage.Children.Add(Note(view.SupportsRealtimeGI
             ? "实时 GI 随视图焦点移动，近场宽 32 米，远场宽 128 米。取消会恢复原值。"
             : "当前 Vulkan 队列不支持计算着色器，实时 GI 将回退到轻量光照。"));
@@ -440,6 +442,7 @@ sealed partial class Studio
             sky.IsChecked = light.Sky;
             skyPreset.SelectedIndex = light.SkyPreset;
             shadows.IsChecked = light.Shadows;
+            softShadows.IsChecked = light.RayTracedShadows;
             elevationDraft.Reset(light.SunElevation);
             azimuthDraft.Reset(light.SunAzimuth);
             sunDraft.Reset(light.SunIntensity);
@@ -538,6 +541,7 @@ sealed partial class Studio
             screenRow.IsEnabled = realtime;
             denoise.IsEnabled = trace;
             hardware.IsEnabled = reflections.IsChecked == true;
+            softShadows.IsEnabled = hardware.IsEnabled && hardware.IsChecked == true && shadows.IsChecked == true;
             rayPath.Text = !hardware.IsEnabled ? "" : hardware.IsChecked != true ? "本机软件追踪"
                 : view.SupportsRayQuery ? "本机硬件光追" : "本机回退到软件追踪";
             bool validBounce = bounceDraft.TryFloat(out float indirect);
@@ -581,7 +585,7 @@ sealed partial class Studio
                     RealtimeGI = realtime, Sky = sky.IsChecked == true,
                     Reflections = reflections.IsChecked == true, HardwareRayTracing = hardware.IsChecked == true,
                     ScreenGI = screenGI.IsChecked == true, Denoise = denoise.IsChecked == true, ScreenStrength = gain,
-                    SkyPreset = skyPreset.SelectedIndex, Shadows = shadows.IsChecked == true,
+                    SkyPreset = skyPreset.SelectedIndex, Shadows = shadows.IsChecked == true, RayTracedShadows = softShadows.IsChecked == true,
                     SunElevation = sunHeight, SunAzimuth = direction, SunIntensity = strength,
                     Ambient = fill, Bounce = indirect, Fog = mist, Exposure = brightness
                 },
@@ -659,6 +663,7 @@ sealed partial class Studio
         skyPreset.SelectionChanged += (_, _) => Check();
         sky.IsCheckedChanged += (_, _) => Check();
         shadows.IsCheckedChanged += (_, _) => Check();
+        softShadows.IsCheckedChanged += (_, _) => Check();
         limits.SelectionChanged += (_, _) => Check();
         fullscreen.IsCheckedChanged += (_, _) => Check();
         hudEnabled.IsCheckedChanged += (_, _) => Check();
@@ -766,7 +771,7 @@ sealed partial class Studio
         {
             giMode.SelectedIndex = 1;
             screenGI.IsChecked = denoise.IsChecked = true;
-            reflections.IsChecked = hardware.IsChecked = true;
+            reflections.IsChecked = hardware.IsChecked = shadows.IsChecked = softShadows.IsChecked = true;
         }
         Check();
         return dialog;

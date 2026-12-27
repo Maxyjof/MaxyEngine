@@ -18,19 +18,28 @@ layout(std430,binding=3) readonly buffer Volume { Irradiance field[]; };
 const int probeCount=32*16*32;
 const int cellStride=128*64*128+1+2*probeCount;
 
-bool visibleProbe(vec3 biasedPoint,ivec3 probe,int level){
-    // Adjacent probes are four voxels apart. Four samples along the segment
-    // advance at most one cell per axis and include the probe itself.
-    // Start from the normal-biased receiver, outside its own surface voxel.
-    vec3 from=biasedPoint*4.;
-    vec3 to=vec3(probe)*4.+2.;
-    for(int k=1;k<=4;k++){
-        vec3 v=mix(from,to,float(k)*.25);
-        if(any(lessThan(v,vec3(0))) || any(greaterThanEqual(v,vec3(128,64,128)))) return false;
-        ivec3 c=ivec3(v);
-        if(cells[level*cellStride+c.x+128*(c.y+64*c.z)]!=0u) return false;
+// Filter occupancy in voxel-centre coordinates. A binary cell test made an entire
+// probe switch on/off at once as the receiver crossed a voxel boundary.
+float occupancy(vec3 v,int level) {
+    vec3 t=fract(v-.5);
+    ivec3 base=ivec3(floor(v-.5));
+    float blocked=0.;
+    for(int i=0;i<8;i++){
+        ivec3 off=ivec3(i&1,(i>>1)&1,i>>2);
+        ivec3 c=clamp(base+off,ivec3(0),ivec3(127,63,127));
+        vec3 w=mix(1.-t,t,vec3(off));
+        blocked+=w.x*w.y*w.z*float(cells[level*cellStride+c.x+128*(c.y+64*c.z)]!=0u);
     }
-    return true;
+    return blocked;
+}
+
+float probeVisibility(vec3 p,ivec3 probe,int level){
+    ivec3 target=probe*4+2;
+    if(cells[level*cellStride+target.x+128*(target.y+64*target.z)]!=0u) return 0.;
+    float blocked=0.;
+    for(int k=1;k<=3;k++)
+        blocked=max(blocked,occupancy(mix(p*4.,vec3(target),float(k)*.25),level));
+    return 1.-smoothstep(.02,.85,blocked);
 }
 
 vec4 sampleCascade(vec3 n,int level,float spacing,out float fade) {
@@ -54,12 +63,14 @@ vec4 sampleCascade(vec3 n,int level,float spacing,out float fade) {
         // Bias interpolation toward probes on the visible side of a surface.
         float front=smoothstep(-.21,.18,dot(vec3(c)+.5-p,n)+.38);
         float contribution=front*w.x*w.y*w.z;
-        if(contribution<=0. || !visibleProbe(p,c,level)) continue;
+        if(contribution<=0.) continue;
+        contribution*=probeVisibility(p,c,level);
         Irradiance a=field[level*probeCount+c.x+32*(c.y+16*c.z)];
         weight+=contribution;
         value+=(a.base+2.*(a.dx*n.x+a.dy*n.y+a.dz*n.z))*contribution;
     }
-    return clamp(value/max(.01,weight),vec4(0),vec4(3,3,3,1));
+    // Fade low-confidence interpolation into the ambient term without amplifying a lone probe.
+    return clamp(value/max(.001,weight),vec4(0),vec4(3,3,3,1))*smoothstep(0.,.24,weight);
 }
 vec4 indirect(vec3 n) {
     float nearWeight, farWeight;
@@ -75,13 +86,42 @@ void main() {
     if(dot(smoothNormal,smoothNormal)>.0001) normal=normalize(smoothNormal);
     if(dot(normal,view)<0.) normal=-normal;
     float visibility=1.;
-    vec2 uv=lightPos.xy*vec2(.5,-.5)+.5;
-    ivec2 center=ivec2(uv*textureSize(shadow,0));
-    if(mode.y>.5 && all(greaterThan(uv,vec2(.002))) && all(lessThan(uv,vec2(.998))) && lightPos.z<1) {
-        float sum=0;
-        for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
-            sum+=float(texelFetch(shadow,center+ivec2(i,j),0).r+.0015<lightPos.z);
-        visibility-=sum*.104;
+    if(mode.y>.5 && dot(normal,sun.xyz)>0.) {
+#ifdef HARDWARE
+        if(sunTint.w>.5) {
+            // Sample a finite sun disc. The penumbra grows with blocker distance.
+            vec3 tangent=normalize(cross(sun.xyz,vec3(0,1,0)));
+            vec3 bitangent=cross(sun.xyz,tangent);
+            vec3 origin=world+normal*.002;
+            float blocked=0.;
+            for(int i=0;i<12;i++){
+                float phi=float(i)*2.399963;
+                // Spread the first four samples across the disc before refining mixed coverage.
+                float radius=sqrt((float((i*5+2)%12)+.5)/12.);
+                vec3 ray=normalize(sun.xyz+.022*radius*(cos(phi)*tangent+sin(phi)*bitangent));
+                rayQueryEXT q;
+                rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,255,origin,.001,ray,100.);
+                while(rayQueryProceedEXT(q)) {}
+                blocked+=float(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT);
+                if(i==3 && (blocked==0. || blocked==4.)) { blocked*=3.; break; }
+            }
+            visibility=1.-blocked/12.;
+        } else
+#endif
+        {
+            vec2 uv=lightPos.xy*vec2(.5,-.5)+.5;
+            if(all(greaterThan(uv,vec2(.002))) && all(lessThan(uv,vec2(.998))) && lightPos.z<1.) {
+                vec2 texel=uv*textureSize(shadow,0)-.5;
+                ivec2 center=ivec2(floor(texel));
+                float sum=0.;
+                float bias=clamp(.00032/max(dot(normal,sun.xyz),.1),.00052,.0032);
+                for(int i=-1;i<=2;i++) for(int j=-1;j<=2;j++){
+                    vec2 w=max(vec2(0.),2.-abs(vec2(i,j)-fract(texel)));
+                    sum+=w.x*w.y*float(texelFetch(shadow,center+ivec2(i,j),0).r+bias<lightPos.z);
+                }
+                visibility=1.-sum/16.;
+            }
+        }
     }
     vec4 gi=vec4(0);
     if(mode.z>.5) gi=indirect(normal);

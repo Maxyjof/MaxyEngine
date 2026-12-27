@@ -28,10 +28,12 @@ function Test-Export([string]$variant, [string]$name=$variant) {
     if (!$player.WaitForExit(60000) -or $player.ExitCode) {throw "$variant failed to start"}
     $report=Get-Content "$destination/performance.json" -Raw | ConvertFrom-Json
     if ($report.showHud -or $report.showHints -or $report.projectUI -ne ($name -eq 'template-collect')) {throw "Unexpected UI in $name"}
+    if ($name -eq 'template-ray-tracing' -and (!$report.RealtimeGI -or !$report.ReflectionsActive -or
+        ($report.SupportsRayQuery -and (!$report.UsingHardwareRayTracing -or !$report.rayTracedShadows)))) {throw 'Incomplete lighting showcase'}
     "PASS $name export hash, dependency report and playback"
 }
 $recipes=(& $cli templates | ConvertFrom-Json).data
-if ($recipes.Count -ne 8 -or 'debug' -in $recipes.Id -or '2D' -notin $recipes.Dimension) {throw 'Missing templates'}
+if ($recipes.Count -ne 7 -or @($recipes | Where-Object Category -eq '渲染').Count -ne 1 -or 'debug' -in $recipes.Id -or '2D' -notin $recipes.Dimension) {throw 'Missing templates'}
 foreach ($recipe in $recipes) {
     $project="$o/$($recipe.Id)-sample"
     Invoke-ProjectCli new @('--template',$recipe.Id) | Out-Null

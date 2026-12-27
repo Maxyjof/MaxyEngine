@@ -408,6 +408,7 @@ sealed partial class GameWindow : Window
             surface.SupportsRayQuery,
             surface.ReflectionsActive,
             surface.UsingHardwareRayTracing,
+            rayTracedShadows = surface.UsingHardwareRayTracing && settings.Lighting is { Shadows: true, RayTracedShadows: true },
             surface.RayInstanceCount,
             surface.RayBlasCount,
             settings.Lighting.VirtualGeometry,

@@ -9,6 +9,9 @@ public interface IGameCamera
 
     /// <summary>Start editing this document in an orthographic XZ view, with -Z up.</summary>
     bool TopDownEditor(Document scene) => false;
+
+    /// <summary>Optional orbit framing for the initial scene view and Reset. Angles in radians.</summary>
+    (Vector3 Target, float Yaw, float Pitch, float Distance)? EditorOrbit(Document scene) => null;
 }
 
 /// <summary>Optional play-session input. Angles are in radians, positive to the right and up.</summary>
